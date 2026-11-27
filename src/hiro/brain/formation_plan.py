@@ -288,7 +288,10 @@ def format_report(plan: dict) -> str:
                 sp = f"，{'/'.join(o['sp_attrs'])} SP" if o.get("sp_attrs") else ""
                 share = f"推荐率 {o['share']:.0%}" if o.get("share") else "排行榜里没有"
                 swapped = "（为补 SP 换上）" if o.get("swapped_in") else ""
-                lines.append(f"{i}. {o['attr']} **{o['name']}** Lv{o['level']}，{share}{sp}{swapped}")
+                lv = f"Lv{o['level']}"
+                if o.get("level_now") is not None and o["level_now"] < o["level"]:
+                    lv = f"Lv{o['level_now']}（能升到 {o['level']}，先升级）"
+                lines.append(f"{i}. {o['attr']} **{o['name']}** {lv}，{share}{sp}{swapped}")
             else:
                 lines.append(
                     f"{i}. {o['attr']} **{o['name']}** Lv{o['level']}，价值 {o['value']}：{'；'.join(o['why'][:4])}"
@@ -315,9 +318,11 @@ def format_report(plan: dict) -> str:
             for w in sup.get("swaps") or []:
                 lines.append(f"为补 {w['for']} SP：{w['out']} → {w['in']}")
         if sup.get("missing"):
-            lines += ["", "### 缺的卡（推荐率高，你没有或等级低）", ""]
+            lines += ["", "### 缺的卡（推荐率高，你没有或要重复卡才能升上去）", ""]
             for m in sup["missing"]:
-                have = f"有，Lv{m['have']}/{m['full']}" if m.get("have") else "没有"
+                have = (
+                    f"有，现在最高只能到 Lv{m['reach']}/{m['full']}（再往上要重复卡突破）" if m.get("have") else "没有"
+                )
                 sp = f"，{'/'.join(m['sp_attrs'])} SP" if m.get("sp_attrs") else ""
                 inst = f"；现在顶替它的：{m['instead']}" if m.get("instead") else ""
                 lines.append(f"- {m['attr']} {m['name']}：推荐率 {m['share']:.0%}{sp}，{have}{inst}")

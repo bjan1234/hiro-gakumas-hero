@@ -33,6 +33,7 @@ type Summary struct {
 			Name      string   `json:"name"`
 			Attr      string   `json:"attr"`
 			Level     *int     `json:"level"`
+			LevelNow  *int     `json:"level_now"` // 推荐率选法：现在的等级（Level 是不用重复卡能升到的等级）
 			Why       []string `json:"why"`
 			Share     *float64 `json:"share"`
 			SPAttrs   []string `json:"sp_attrs"`
@@ -52,6 +53,7 @@ type Summary struct {
 			Share     float64  `json:"share"`
 			SPAttrs   []string `json:"sp_attrs"`
 			Have      *int     `json:"have"`
+			Reach     *int     `json:"reach"` // 不用重复卡能升到的等级
 			Full      *int     `json:"full"`
 			Instead   string   `json:"instead"`
 			InsteadID string   `json:"instead_id"`
@@ -266,7 +268,11 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			kit.Thumb(c, common.Shared.Sprite(h, "support-"+o.ID), 28, 28, 6)
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.Attr)).Shrink(0)
 			ui.Text(c, zh(o.ID, o.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
-			ui.Text(c, "Lv"+intStr(o.Level)).FontSize(11).TextColor(kit.Ink3)
+			lv := "Lv" + intStr(o.Level)
+			if o.LevelNow != nil && o.Level != nil && *o.LevelNow < *o.Level {
+				lv = "Lv" + intStr(o.LevelNow) + "，能升到 " + intStr(o.Level)
+			}
+			ui.Text(c, lv).FontSize(11).TextColor(kit.Ink3)
 			if p.Support.Method == "rate" {
 				share := "排行榜里没有"
 				if o.Share != nil {
@@ -318,7 +324,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 		}
 		if len(p.Support.Missing) > 0 {
 			kit.Section(c, "缺的卡")
-			kit.Note(c, "推荐率高、你没有或等级低的支援卡。")
+			kit.Note(c, "推荐率高、你没有或要重复卡突破才升得上去的支援卡（光是等级低、升级就够的不算）。")
 			for i, m := range p.Support.Missing {
 				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					kit.Thumb(c, common.Shared.Sprite(h, "support-"+m.ID), 28, 28, 6)
@@ -329,7 +335,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 						pill(c, t, kit.BrandT, kit.WarnInk)
 					}
 					if m.Have != nil {
-						pill(c, "有，Lv"+intStr(m.Have)+"/"+intStr(m.Full), kit.Surface2, kit.Ink2)
+						pill(c, "有，现在最高只能到 Lv"+intStr(m.Reach)+"/"+intStr(m.Full)+"（要重复卡突破）", kit.Surface2, kit.Ink2)
 					} else {
 						pill(c, "没有", kit.BadT, kit.Bad)
 					}

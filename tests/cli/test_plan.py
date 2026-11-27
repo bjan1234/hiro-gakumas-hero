@@ -105,6 +105,7 @@ def test_plan_uses_latest_inventories_and_writes_the_plan_file(run_cli, hiro_hom
         "name": "そろそろ焼けたかな？",
         "attr": "Da",
         "level": 60,
+        "level_now": None,
         "value": 20,
         "why": ["事件 Da+20"],
         "share": None,

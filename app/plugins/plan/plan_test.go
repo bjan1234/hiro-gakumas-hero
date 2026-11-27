@@ -198,7 +198,7 @@ func TestFormationCardUsesTilesTagAtEndMemoryIcon(t *testing.T) {
 const rateJSON = `{"created":"2026-11-27 20:00","idol":{"id":"i_card-skin-ttmr-3-0012","name":"月村手毬"},"main_attr":"Vo",
  "support":{"set":2,"method":"rate","share_source":"排行榜前 100（这张偶像卡）","sub_attr":"Da","sp_cards":{"Vo":2,"Da":1,"Vi":0},"sp_need":{"Vo":2,"Da":1},
   "own":[{"id":"s_card-2-0001","name":"一緒に行こう！","attr":"Vo","level":50,"share":0.93,"sp_attrs":[]},
-         {"id":"s_card-3-0070","name":"光に向かって","attr":"Vo","level":60,"share":null,"sp_attrs":["Vo","Da","Vi"],"swapped_in":true}],
+         {"id":"s_card-3-0070","name":"光に向かって","attr":"Vo","level":40,"level_now":1,"share":null,"sp_attrs":["Vo","Da","Vi"],"swapped_in":true}],
   "missing":[{"id":"s_card-3-0079","name":"やっと見つけたぞ！","attr":"Da","share":0.92,"sp_attrs":["Da"],"have":null,"full":60,"instead":"おいしい顔","instead_id":"s_card-3-0005"}]},
  "memory":{"set":1,"chosen":[]},"notes":[]}`
 
@@ -217,7 +217,7 @@ func TestRatePlanShowsShareSPAndMissing(t *testing.T) {
 		}
 		return false
 	}
-	for _, s := range []string{"推荐率 93%", "排行榜里没有", "全属性 SP", "为补 SP 换上", "声乐 SP 卡 2 / 2", "舞蹈 SP 卡 1 / 1", "缺的卡", "推荐率 92%", "舞蹈 SP", "没有", "现在顶替它的："} {
+	for _, s := range []string{"推荐率 93%", "排行榜里没有", "Lv1，能升到 40", "全属性 SP", "为补 SP 换上", "声乐 SP 卡 2 / 2", "舞蹈 SP 卡 1 / 1", "缺的卡", "推荐率 92%", "舞蹈 SP", "没有", "现在顶替它的："} {
 		if !has(s) {
 			t.Errorf("编成页没有 %q：%q", s, tt.Texts())
 		}

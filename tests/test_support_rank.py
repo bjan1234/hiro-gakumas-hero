@@ -144,3 +144,25 @@ def test_impossible_demand_reports_shortage(cards):
                *(cards(f"s_card-3-001{i}", "Da", sp=("Da",)) for i in range(1, 4)))  # fmt: skip
     r = sr.choose_by_rate(inv, {}, main="Vo", sub="Da", need_main=4, need_sub=3)
     assert r["sp_cards"]["Vo"] == 4 and r["sp_cards"]["Da"] == 1 and r["shortages"]
+
+
+def test_reachable_level_uses_break_cap(monkeypatch):
+    """用户 11-27：40 级以前很好升，难的是要重复卡的突破。按现在突破次数对应的等级上限算，不按现在的等级。"""
+    import hiro.state.context as ctx
+
+    rows = [{"rank": r, "levelLimit": lv} for r, lv in (("SupportCardLevelLimitRank_Unknown", 40),
+            ("SupportCardLevelLimitRank__1", 45), ("SupportCardLevelLimitRank__2", 50),
+            ("SupportCardLevelLimitRank__3", 55), ("SupportCardLevelLimitRank__4", 60))]  # fmt: skip
+
+    class Cat:
+        def one(self, table, cid):
+            return {"supportCardLevelLimitId": "lim"}
+
+        def by_id(self, table, lid):
+            return rows
+
+    monkeypatch.setattr(ctx, "catalog", lambda: Cat())
+    assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 1, "breaks": 0}) == 40
+    assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 1, "breaks": 4}) == 60
+    assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 52, "breaks": 2}) == 52
+    assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 1}) == 1  # 没记突破次数：按现在的等级

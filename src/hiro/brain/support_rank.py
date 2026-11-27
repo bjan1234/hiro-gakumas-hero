@@ -66,8 +66,30 @@ def sp_attrs(slot: ss.Slot) -> set[str]:
 
 
 def _level_ratio(slot: ss.Slot) -> float:
+    """推荐率按「能升到的等级 / 满级」折算（slot.level 已经是能升到的等级，见 reachable_level）。"""
     full = ss.guide_full_level(slot.card_id)
     return min(1.0, max(slot.level, 1) / full) if full else 1.0
+
+
+def reachable_level(entry: dict) -> int:
+    """不用重复卡就能升到的等级 = 现在突破次数对应的等级上限（主数据 SupportCardLevelLimit：SSR 不突破 40、每突破一次 +5 到 60，
+    SR 30 → 50，R 20 → 40）。用户 11-27：40 级以前很好升，难的是要重复卡的突破，所以排推荐率、算 SP 按这个等级，不按现在的等级。
+    库存没记突破次数、主数据查不到时按现在的等级。"""
+    level = int(entry.get("level") or 1)
+    try:
+        from hiro.state.context import catalog
+
+        c = catalog()
+        card = c.one("SupportCard", str(entry.get("support_card_id")))
+        rows = sorted(c.by_id("SupportCardLevelLimit", card["supportCardLevelLimitId"]), key=lambda r: r["levelLimit"])
+    except Exception:  # noqa: BLE001
+        return level
+    cap = None
+    if isinstance(entry.get("breaks"), int) and 0 <= entry["breaks"] < len(rows):
+        cap = rows[entry["breaks"]]["levelLimit"]
+    elif entry.get("limit_rank"):
+        cap = next((r["levelLimit"] for r in rows if r["rank"] == entry["limit_rank"]), None)
+    return max(level, int(cap)) if cap else level
 
 
 def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub: str, need_main: int = NEED_MAIN,
@@ -75,7 +97,12 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
     """库存 + 推荐率 → 编成方案（和 support_select.choose 同样的字段，另带 method / sp_cards / need / swaps / shortages）。
     调用方先用 support_select.using(main, plan) 设好主属性和方案（プラン不一致的卡由 make_slot 过滤）。"""
     inventory = ss.normalize_inventory(inventory)
-    own = [s for s in (ss.make_slot(e) for e in inventory.get("cards") or []) if s]
+    now: dict[str, int] = {}  # 现在的等级（方案里写「Lv1，能升到 40」）
+    entries = []
+    for e in inventory.get("cards") or []:
+        now[str(e.get("support_card_id"))] = int(e.get("level") or 1)
+        entries.append(dict(e, level=reachable_level(e)))  # 按不用重复卡能升到的等级算推荐率和 SP
+    own = [s for s in (ss.make_slot(e) for e in entries) if s]
     excluded = [{"support_card_id": e.get("support_card_id"), "rental": False, "why": ss.plan_mismatch(e)}
                 for e in inventory.get("cards") or [] if ss.plan_mismatch(e)]  # fmt: skip
     if not own:
@@ -134,6 +161,8 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
 
     def describe(s: ss.Slot) -> dict:
         d = ss._describe(s, sp)
+        if not s.rental:
+            d["level_now"] = now.get(s.card_id, s.level)
         d.update(share=shares.get(s.card_id), share_eff=round(shares.get(s.card_id, 0.0) * _level_ratio(s), 4),
                  sp_attrs=sorted(sp_attrs(s)), swapped_in=any(w["in_id"] == s.card_id for w in swaps))  # fmt: skip
         return d
@@ -157,8 +186,9 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
 
 
 def missing(shares: dict[str, float], inventory: dict, plan_ids: set[str], *, top: int = MISSING_TOP) -> list[dict]:
-    """推荐率前 top 张里你没有、或等级低（< 满级 × LOW_LEVEL）的卡：
-    [{id, name, attr, share, sp_attrs, have: None | 等级, full, instead}]。instead = 方案里同属性、推荐率最低的那张（现在顶替它的）。"""
+    """推荐率前 top 张里你没有、或不用重复卡能升到的等级太低（< 满级 × LOW_LEVEL，要靠重复卡突破）的卡：
+    [{id, name, attr, share, sp_attrs, have: None | 现在等级, reach: 能升到的等级, full, instead}]。
+    instead = 方案里同属性、推荐率最低的那张（现在顶替它的）。光是等级低、升级就够的不算缺。"""
     from hiro.state.context import catalog
 
     inv = {e.get("support_card_id"): e for e in ss.normalize_inventory(inventory).get("cards") or []}
@@ -174,7 +204,8 @@ def missing(shares: dict[str, float], inventory: dict, plan_ids: set[str], *, to
         full = ss.guide_full_level(cid)
         mine = inv.get(cid)
         level = int(mine.get("level") or 1) if mine else None
-        if mine and level is not None and (not full or level >= full * LOW_LEVEL):
+        reach = reachable_level(mine) if mine else None
+        if reach is not None and (not full or reach >= full * LOW_LEVEL):
             continue
         slot = ss.make_slot({"support_card_id": cid, "level": full or 60})
         if slot is None:  # プラン不一致：这个偶像用不了
@@ -184,5 +215,5 @@ def missing(shares: dict[str, float], inventory: dict, plan_ids: set[str], *, to
         # 已经在方案里（只是等级低）：没有谁在顶替它
         low = min(same) if same and cid not in plan_ids else None
         out.append({"id": cid, "name": slot.name, "attr": slot.attr, "share": share, "sp_attrs": sorted(sp_attrs(slot)),
-                    "have": level, "full": full, "instead": low[1] if low else None, "instead_id": low[2] if low else None})  # fmt: skip
+                    "have": level, "reach": reach, "full": full, "instead": low[1] if low else None, "instead_id": low[2] if low else None})  # fmt: skip
     return out
