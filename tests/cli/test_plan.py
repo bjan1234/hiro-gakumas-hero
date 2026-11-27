@@ -107,7 +107,11 @@ def test_plan_uses_latest_inventories_and_writes_the_plan_file(run_cli, hiro_hom
         "level": 60,
         "value": 20,
         "why": ["事件 Da+20"],
+        "share": None,
+        "sp_attrs": [],
+        "swapped_in": False,
     }
+    assert s["support"]["method"] == "value" and s["support"]["missing"] == []  # 旧方案（没有推荐率）照旧
     assert s["support"]["rental"]["estimated"] is True
     assert s["support"]["rental"]["id"] == "s_card-3-0000"  # 界面按编号配中文名和卡面
     assert s["memory"]["chosen"][0]["name"] == "ワクワクが止まらない" and s["memory"]["chosen"][0]["upgrade"] == 1

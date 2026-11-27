@@ -28,12 +28,33 @@ type Summary struct {
 		Set   *int   `json:"set"`
 		Error string `json:"error"`
 		Own   []struct {
-			ID    string   `json:"id"`
-			Name  string   `json:"name"`
-			Attr  string   `json:"attr"`
-			Level *int     `json:"level"`
-			Why   []string `json:"why"`
+			ID        string   `json:"id"`
+			Name      string   `json:"name"`
+			Attr      string   `json:"attr"`
+			Level     *int     `json:"level"`
+			Why       []string `json:"why"`
+			Share     *float64 `json:"share"`
+			SPAttrs   []string `json:"sp_attrs"`
+			SwappedIn bool     `json:"swapped_in"`
 		} `json:"own"`
+		// 按排行榜推荐率排 + SP 卡数量（method = "rate"，11-27 用户）；"value" = 旧的按估值选
+		Method      string         `json:"method"`
+		ShareSource string         `json:"share_source"`
+		SubAttr     string         `json:"sub_attr"`
+		SPCards     map[string]int `json:"sp_cards"`
+		SPNeed      map[string]int `json:"sp_need"`
+		Shortages   []string       `json:"shortages"`
+		Missing     []struct {
+			ID        string   `json:"id"`
+			Name      string   `json:"name"`
+			Attr      string   `json:"attr"`
+			Share     float64  `json:"share"`
+			SPAttrs   []string `json:"sp_attrs"`
+			Have      *int     `json:"have"`
+			Full      *int     `json:"full"`
+			Instead   string   `json:"instead"`
+			InsteadID string   `json:"instead_id"`
+		} `json:"missing"`
 		Rental *struct {
 			ID        string `json:"id"`
 			Name      string `json:"name"`
@@ -64,6 +85,8 @@ type state struct {
 	err      string
 	scenario int
 	attr     int // 0 自动 1 Vo 2 Da 3 Vi
+	spMain   int // 主属性 SP 卡至少几张（缺省 2）
+	spSub    int // 副属性 SP 卡至少几张（缺省 1）
 	busy     bool
 	// 重新出方案时填的编成号（CodeRabbit #88：按钮路径也要能补编成号）；slots 是读过的编成位现状
 	supSet, memSet string
@@ -99,7 +122,7 @@ func (s *state) emptySlots(mode, kind string) []int {
 
 // New 建编成方案插件。
 func New() *plugin.Plugin {
-	s := &state{scenario: 1, reg: map[string]*regSlots{}, regLoading: map[string]bool{}, regErr: map[string]string{}}
+	s := &state{scenario: 1, spMain: 2, spSub: 1, reg: map[string]*regSlots{}, regLoading: map[string]bool{}, regErr: map[string]string{}}
 	return &plugin.Plugin{
 		ID:    "plan",
 		Name:  "编成方案",
@@ -147,6 +170,25 @@ func New() *plugin.Plugin {
 	}
 }
 
+// spTag 是 SP 卡的小标签：「Da SP」，全属性 SP 写「全属性 SP」；不是 SP 卡返回 ""。
+func spTag(attrs []string) string {
+	if len(attrs) == 0 {
+		return ""
+	}
+	if len(attrs) >= 3 {
+		return "全属性 SP"
+	}
+	var out []string
+	for _, a := range attrs {
+		out = append(out, labels.Attr(a))
+	}
+	return strings.Join(out, "/") + " SP"
+}
+
+func pill(c *ui.Context, text string, bg, fg ui.Color) {
+	ui.Text(c, text).FontSize(11).TextColor(fg).Padding(1, 7).Radius(99).Background(bg).Shrink(0)
+}
+
 func intStr(p *int) string {
 	if p == nil {
 		return "?"
@@ -165,6 +207,9 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 	}
 	for _, m := range p.Memory.Chosen {
 		ids = append(ids, m.CardID)
+	}
+	for _, m := range p.Support.Missing {
+		ids = append(ids, m.ID, m.InsteadID)
 	}
 	ids = append(ids, p.Idol.ID)
 	names := common.Shared.Lookup(h, ids...)
@@ -220,6 +265,20 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.Attr)).Shrink(0)
 			ui.Text(c, zh(o.ID, o.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
 			ui.Text(c, "Lv"+intStr(o.Level)).FontSize(11).TextColor(kit.Ink3)
+			if p.Support.Method == "rate" {
+				share := "排行榜里没有"
+				if o.Share != nil {
+					share = fmt.Sprintf("推荐率 %.0f%%", *o.Share*100)
+				}
+				ui.Text(c, share).FontSize(11).TextColor(kit.Ink2)
+				if t := spTag(o.SPAttrs); t != "" {
+					pill(c, t, kit.BrandT, kit.WarnInk)
+				}
+				if o.SwappedIn {
+					pill(c, "为补 SP 换上", kit.Surface2, kit.Ink2)
+				}
+				return
+			}
 			if !compact && len(o.Why) > 0 {
 				ui.Spacer(c)
 				ui.Text(c, strings.Join(o.Why, "；")).FontSize(11).TextColor(kit.Ink3).MaxLines(1).Ellipsis("…").Shrink(1)
@@ -238,6 +297,46 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 				ui.Text(c, "估算").FontSize(11).TextColor(kit.Ink3)
 			}
 		})
+	}
+	if p.Support.Method == "rate" {
+		var have []string
+		for _, a := range []string{p.MainAttr, p.Support.SubAttr} {
+			if n, ok := p.Support.SPNeed[a]; ok {
+				have = append(have, fmt.Sprintf("%s SP 卡 %d / %d", labels.Attr(a), p.Support.SPCards[a], n))
+			}
+		}
+		if len(have) > 0 {
+			kit.Note(c, strings.Join(have, " · ")+"（全属性 SP 两边都算）")
+		}
+		for _, x := range p.Support.Shortages {
+			ui.Text(c, x).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+		}
+		if p.Support.ShareSource != "" {
+			kit.Note(c, "推荐率来自"+p.Support.ShareSource+"：按推荐率排、取前 5 张，SP 卡不够时把排名靠后的换成 SP 卡。")
+		}
+		if len(p.Support.Missing) > 0 {
+			kit.Section(c, "缺的卡")
+			kit.Note(c, "推荐率高、你没有或等级低的支援卡。")
+			for i, m := range p.Support.Missing {
+				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					kit.Thumb(c, common.Shared.Sprite(h, "support-"+m.ID), 28, 28, 6)
+					ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(m.Attr)).Shrink(0)
+					ui.Text(c, zh(m.ID, m.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
+					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(11).TextColor(kit.Ink2)
+					if t := spTag(m.SPAttrs); t != "" {
+						pill(c, t, kit.BrandT, kit.WarnInk)
+					}
+					if m.Have != nil {
+						pill(c, "有，Lv"+intStr(m.Have)+"/"+intStr(m.Full), kit.Surface2, kit.Ink2)
+					} else {
+						pill(c, "没有", kit.BadT, kit.Bad)
+					}
+					if m.Instead != "" {
+						ui.Text(c, "现在顶替它的："+m.Instead).FontSize(11).TextColor(kit.Ink3)
+					}
+				})
+			}
+		}
 	}
 	kit.Section(c, "回忆")
 	if p.Memory.Error != "" {
@@ -385,6 +484,13 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			kit.Note(c, "生成时间 "+s.plan.Created)
 		}
 	}
+	names := make([]string, len(scenarios))
+	for i, x := range scenarios {
+		names[i] = x[1]
+	}
+	kit.Section(c, "模式")
+	ui.Segmented(c, &s.scenario, names...)
+	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
 	kit.Section(c, "生成编成方案")
 	s.pick.Draw(c, h, "plan")
 	idol := s.pick.Chosen.ID
@@ -395,10 +501,18 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		}
 	}
 	ui.Segmented(c, &s.attr, "主属性自动", "Vo", "Da", "Vi")
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(c, "SP 卡至少：主属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+		ui.Segmented(c, &s.spMain, "0", "1", "2", "3", "4")
+		ui.Text(c, "副属性").FontSize(kit.FSmall).TextColor(kit.Ink2)
+		ui.Segmented(c, &s.spSub, "0", "1", "2", "3")
+	})
+	kit.Note(c, "全属性 SP 的卡主、副属性各算一张。有排行榜推荐率的模式才按这个选，没有时照旧按估值。")
 	s.setInputs(c, h)
 	ui.Row(c).Gap(8).Children(func() {
 		if kit.Secondary(c, "重新生成").Disabled(s.busy || idol == "").Clicked() {
-			args := []string{"plan", "formation", "--idol", idol}
+			args := []string{"plan", "formation", "--idol", idol, "--mode", scenarios[s.scenario][0],
+				"--sp-main", strconv.Itoa(s.spMain), "--sp-sub", strconv.Itoa(s.spSub)}
 			if s.attr > 0 {
 				args = append(args, "--main-attr", []string{"", "Vo", "Da", "Vi"}[s.attr])
 			}
@@ -424,12 +538,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 			})
 		}
 	})
-	kit.Section(c, "写入游戏")
-	names := make([]string, len(scenarios))
-	for i, x := range scenarios {
-		names[i] = x[1]
-	}
-	ui.Segmented(c, &s.scenario, names...)
+	kit.Section(c, "写入游戏（"+scenarios[s.scenario][1]+"）")
 	sc := scenarios[s.scenario][0]
 	ui.Row(c).Gap(8).Wrap().Children(func() {
 		if kit.Secondary(c, "读取编成位").Tooltip("仅读取游戏内编成位，不修改数据").Clicked() {

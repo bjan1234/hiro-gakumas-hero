@@ -42,7 +42,7 @@ func TestFormationCardShowsSupportsAndMemories(t *testing.T) {
 
 func TestWriteFormationAsksConfirm(t *testing.T) {
 	h, p := host(), New()
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 520, 900)
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 520, 1600)
 	if err := plugintest.ClickButton(tt, "写入游戏"); err != nil {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
@@ -64,7 +64,7 @@ func TestContextSummarizesPlan(t *testing.T) {
 // CR#11：对话里出了新的编成卡后，面板要重新读，不能还显示旧方案。
 func TestPanelReloadsAfterNewFormationCard(t *testing.T) {
 	h, p := host(), New()
-	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 520, 900)
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 520, 1600)
 	h.Resp["plan show"] = okRes(strings.Replace(planJSON, "2026-11-23 20:00", "2026-11-24 09:00", 1))
 	var card map[string]any
 	_ = decode(strings.Replace(planJSON, "2026-11-23 20:00", "2026-11-24 09:00", 1), &card)
@@ -191,5 +191,57 @@ func TestFormationCardUsesTilesTagAtEndMemoryIcon(t *testing.T) {
 	timing, ok3 := tt.Find("开局")
 	if !ok || !ok3 || timing.X <= mem.X {
 		t.Errorf("回忆用中文名、时机 tag 在行尾：%v %v %q", mem, timing, tt.Texts())
+	}
+}
+
+// 11-27 用户：按排行榜推荐率选 + SP 卡数量。编成页显示推荐率、SP 标签、为补 SP 换上的卡、SP 卡数和缺的卡。
+const rateJSON = `{"created":"2026-11-27 20:00","idol":{"id":"i_card-skin-ttmr-3-0012","name":"月村手毬"},"main_attr":"Vo",
+ "support":{"set":2,"method":"rate","share_source":"排行榜前 100（这张偶像卡）","sub_attr":"Da","sp_cards":{"Vo":2,"Da":1,"Vi":0},"sp_need":{"Vo":2,"Da":1},
+  "own":[{"id":"s_card-2-0001","name":"一緒に行こう！","attr":"Vo","level":50,"share":0.93,"sp_attrs":[]},
+         {"id":"s_card-3-0070","name":"光に向かって","attr":"Vo","level":60,"share":null,"sp_attrs":["Vo","Da","Vi"],"swapped_in":true}],
+  "missing":[{"id":"s_card-3-0079","name":"やっと見つけたぞ！","attr":"Da","share":0.92,"sp_attrs":["Da"],"have":null,"full":60,"instead":"おいしい顔","instead_id":"s_card-3-0005"}]},
+ "memory":{"set":1,"chosen":[]},"notes":[]}`
+
+func TestRatePlanShowsShareSPAndMissing(t *testing.T) {
+	h := plugintest.New(map[string]string{"plan show": rateJSON, "catalog lookup": `{"items":{"s_card-3-0005":{"name":"好吃的表情"}}}`,
+		"catalog sprite": `{"path":""}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	has := func(sub string) bool {
+		for _, x := range tt.Texts() {
+			if strings.Contains(x, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, s := range []string{"推荐率 93%", "排行榜里没有", "全属性 SP", "为补 SP 换上", "声乐 SP 卡 2 / 2", "舞蹈 SP 卡 1 / 1", "缺的卡", "推荐率 92%", "舞蹈 SP", "没有", "现在顶替它的："} {
+		if !has(s) {
+			t.Errorf("编成页没有 %q：%q", s, tt.Texts())
+		}
+	}
+}
+
+// 重新出方案带上模式（按这个模式的排行榜选）和 SP 卡数量。
+func TestReplanPassesModeAndSP(t *testing.T) {
+	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`,
+		"plan formation": `{"ok":true}`, "info formations": `{"items":[]}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "重新出方案"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	var got string
+	for _, c := range h.Calls {
+		if strings.HasPrefix(strings.Join(c, " "), "plan formation") {
+			got = strings.Join(c, " ")
+		}
+	}
+	if !strings.Contains(got, "--mode hajime --sp-main 2 --sp-sub 1") {
+		t.Errorf("重新出方案：%q", got)
 	}
 }

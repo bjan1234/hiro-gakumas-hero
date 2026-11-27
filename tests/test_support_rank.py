@@ -1,0 +1,126 @@
+"""支援卡编成：按排行榜推荐率排，再保证 SP 卡数量（hiro.brain.support_rank，用户 2026-11-27）。"""
+
+from hiro.brain import support_rank as sr
+from hiro.brain import support_select as ss
+
+import pytest
+
+
+def _slot(cid, attr, level=60, sp=()):
+    rate = dict.fromkeys(sp, 200)
+    return ss.Slot(cid, level, name=cid, attr=attr, sp_rate=rate)
+
+
+@pytest.fixture
+def cards(monkeypatch):
+    """库存里的卡：id → Slot（make_slot 直接查这张表，不碰主数据）。"""
+    table: dict[str, ss.Slot] = {}
+
+    def make_slot(entry, rental=False):
+        s = table.get(entry["support_card_id"])
+        if s is None:
+            return None
+        return ss.Slot(s.card_id, int(entry.get("level") or s.level), rental=rental, name=s.name, attr=s.attr,
+                       sp_rate=dict(s.sp_rate))  # fmt: skip
+
+    monkeypatch.setattr(ss, "make_slot", make_slot)
+    monkeypatch.setattr(ss, "plan_mismatch", lambda e: None)
+    monkeypatch.setattr(ss, "card_value", lambda s, sp: (float(s.level), []))
+    monkeypatch.setattr(ss, "formation_value", lambda slots: (0.0, {"Vo": 0.0, "Da": 0.0, "Vi": 0.0}))
+    monkeypatch.setattr(ss, "virtual_rentals", list)
+
+    def add(cid, attr, level=60, sp=()):
+        table[cid] = _slot(cid, attr, level, sp)
+        return {"support_card_id": cid, "level": level}
+
+    return add
+
+
+def _inv(*entries):
+    return {"cards": list(entries), "rentals": []}
+
+
+def _ids(r):
+    return [o["support_card_id"] for o in r["own"]]
+
+
+def test_ranks_by_share_and_level(cards):
+    inv = _inv(cards("s_card-3-0001", "Da"), cards("s_card-3-0002", "Da", level=30), cards("s_card-3-0003", "Vi"),
+               cards("s_card-3-0004", "Vo"), cards("s_card-3-0005", "Da"), cards("s_card-3-0006", "Da"))  # fmt: skip
+    shares = {
+        "s_card-3-0001": 0.9,
+        "s_card-3-0002": 0.8,
+        "s_card-3-0003": 0.5,
+        "s_card-3-0004": 0.3,
+        "s_card-3-0005": 0.2,
+    }
+    r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=0, need_sub=0)
+    # 0002 推荐率 0.8 但 Lv30 / 60：有效 0.4，排在 0003（0.5）后面；没有推荐率的 0006 排最后，不进前 5
+    assert _ids(r) == ["s_card-3-0001", "s_card-3-0003", "s_card-3-0002", "s_card-3-0004", "s_card-3-0005"]
+    assert r["method"] == "rate" and not r["swaps"]
+
+
+def test_swaps_in_sp_cards_until_counts_met(cards):
+    inv = _inv(*(cards(f"s_card-3-00{i:02d}", "Da") for i in range(1, 6)),
+               cards("s_card-3-0090", "Da", sp=("Da",)), cards("s_card-3-0091", "Da", sp=("Da",)),
+               cards("s_card-3-0092", "Vi", sp=("Vi",)))  # fmt: skip
+    shares = {f"s_card-3-00{i:02d}": 1 - i / 10 for i in range(1, 6)} | {"s_card-3-0090": 0.05}
+    r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=2, need_sub=1)
+    assert r["sp_cards"]["Da"] == 2 and r["sp_cards"]["Vi"] == 1 and not r["shortages"]
+    # 换下的是排名最靠后的非 SP 卡（0005、0004、0003），推荐率高的前两张留着
+    assert {"s_card-3-0001", "s_card-3-0002"} <= set(_ids(r))
+    assert [w["out_id"] for w in r["swaps"]] == ["s_card-3-0005", "s_card-3-0004", "s_card-3-0003"]
+    assert all(o["swapped_in"] == (o["support_card_id"] in ("s_card-3-0090", "s_card-3-0091", "s_card-3-0092"))
+               for o in r["own"])  # fmt: skip
+
+
+def test_all_attribute_sp_counts_for_both(cards):
+    """全属性 SP（例如「我们也要继续成长啊！」）主、副属性各算一张。"""
+    inv = _inv(cards("s_card-3-0001", "Da", sp=("Vo", "Da", "Vi")), cards("s_card-3-0002", "Da", sp=("Da",)),
+               *(cards(f"s_card-3-00{i:02d}", "Vo") for i in range(3, 8)))  # fmt: skip
+    shares = {
+        "s_card-3-0001": 0.9,
+        "s_card-3-0002": 0.8,
+        "s_card-3-0003": 0.7,
+        "s_card-3-0004": 0.6,
+        "s_card-3-0005": 0.5,
+    }
+    r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=2, need_sub=1)
+    assert r["sp_cards"]["Da"] == 2 and r["sp_cards"]["Vi"] == 1 and not r["swaps"]
+
+
+def test_fixing_sub_never_breaks_main(cards):
+    """补副属性 SP 时，不能把刚凑够的主属性 SP 卡换下去。"""
+    inv = _inv(cards("s_card-3-0001", "Da", sp=("Da",)), cards("s_card-3-0002", "Da", sp=("Da",)),
+               cards("s_card-3-0003", "Da"), cards("s_card-3-0004", "Da"), cards("s_card-3-0005", "Da"),
+               cards("s_card-3-0006", "Vi", sp=("Vi",)))  # fmt: skip
+    shares = {f"s_card-3-000{i}": 1 - i / 10 for i in range(1, 6)}
+    r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=2, need_sub=1)
+    assert r["sp_cards"] == {"Vo": 0, "Da": 2, "Vi": 1}
+    assert r["swaps"][0]["out_id"] == "s_card-3-0005"
+
+
+def test_shortage_is_reported(cards):
+    inv = _inv(*(cards(f"s_card-3-000{i}", "Da") for i in range(1, 7)), cards("s_card-3-0090", "Da", sp=("Da",)))
+    r = sr.choose_by_rate(inv, {"s_card-3-0001": 0.5}, main="Da", sub="Vi", need_main=2, need_sub=1)
+    assert r["sp_cards"]["Da"] == 1
+    assert any("Da SP 卡只有 1 张" in s for s in r["shortages"]) and any("Vi SP" in s for s in r["shortages"])
+
+
+def test_ranking_shares_ignores_in_run_guide_switches(monkeypatch):
+    """排行榜是数据：出编成方案时不看 HIRO_HIF_GUIDES / HIRO_GUIDES_HIRO（那两个管培育里按攻略做决定）。"""
+    from hiro.brain import guides
+
+    monkeypatch.delenv("HIRO_HIF_GUIDES", raising=False)
+    monkeypatch.delenv("HIRO_GUIDES_HIRO", raising=False)
+    monkeypatch.delenv("HIRO_PLAN_GUIDES", raising=False)
+    monkeypatch.setattr(guides, "enabled", lambda: True)
+    monkeypatch.setattr(guides, "idol_traits", lambda idol: (None, None))
+    entry = guides.Entry({"id": "stat.hif.x", "kind": "stat", "scope": {"mode": "hif", "idol_card": guides.HIRO_IDOL},
+                          "decision": "formation.support", "evidence": [{"kind": "ranking", "n": 100}],
+                          "content": {"prefer": [{"id": "s_card-3-0079", "stat": {"share": 0.92}}]}})  # fmt: skip
+    monkeypatch.setattr(guides, "entries", lambda mode: (entry,))
+    shares, src = sr.ranking_shares("hif", None, guides.HIRO_IDOL)
+    assert shares == {"s_card-3-0079": 0.92} and "这张偶像卡" in src
+    monkeypatch.setenv("HIRO_PLAN_GUIDES", "0")
+    assert sr.ranking_shares("hif", None, guides.HIRO_IDOL) == ({}, "")
