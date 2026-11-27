@@ -19,6 +19,7 @@ import (
 // Summary 是 plan formation / plan show 的返回（只取界面用到的）。
 type Summary struct {
 	Created  string `json:"created"`
+	Mode     string `json:"mode"` // 方案是给哪个模式出的：hajime / nia / hif（旧方案没有）
 	MainAttr string `json:"main_attr"`
 	Idol     struct {
 		ID   string `json:"id"`
@@ -84,9 +85,10 @@ type state struct {
 	loading  bool
 	err      string
 	scenario int
-	attr     int // 0 自动 1 Vo 2 Da 3 Vi
-	spMain   int // 主属性 SP 卡至少几张（缺省 2）
-	spSub    int // 副属性 SP 卡至少几张（缺省 1）
+	modeSet  bool // 编成页的模式已经按读到的方案定过（或用户自己选过）：不再跟着方案改
+	attr     int  // 0 自动 1 Vo 2 Da 3 Vi
+	spMain   int  // 主属性 SP 卡至少几张（缺省 2）
+	spSub    int  // 副属性 SP 卡至少几张（缺省 1）
 	busy     bool
 	// 重新出方案时填的编成号（CodeRabbit #88：按钮路径也要能补编成号）；slots 是读过的编成位现状
 	supSet, memSet string
@@ -423,6 +425,15 @@ func (s *state) load(h plugin.Host) {
 				return
 			}
 			s.err, s.plan = "", &p
+			if !s.modeSet && p.Mode != "" {
+				// 模式缺省跟着现在的方案走（自检：原来缺省是初，H.I.F 用户不改就点「重新出方案」会出一份初的）
+				for i, x := range scenarios {
+					if x[0] == p.Mode {
+						s.scenario = i
+					}
+				}
+			}
+			s.modeSet = true
 		}
 	})
 }
@@ -489,7 +500,11 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		names[i] = x[1]
 	}
 	kit.Section(c, "模式")
+	before := s.scenario
 	ui.Segmented(c, &s.scenario, names...)
+	if s.scenario != before {
+		s.modeSet = true
+	}
 	kit.Note(c, "初、N.I.A、H.I.F 的编成分开保存。按所选模式的排行榜推荐率生成方案，并写入该模式的编成。")
 	kit.Section(c, "生成编成方案")
 	s.pick.Draw(c, h, "plan")

@@ -124,3 +124,23 @@ def test_ranking_shares_ignores_in_run_guide_switches(monkeypatch):
     assert shares == {"s_card-3-0079": 0.92} and "这张偶像卡" in src
     monkeypatch.setenv("HIRO_PLAN_GUIDES", "0")
     assert sr.ranking_shares("hif", None, guides.HIRO_IDOL) == ({}, "")
+
+
+def test_no_endless_swap_between_same_attr_sp(cards):
+    """自检：前 5 张全是 SP 卡、主属性 SP 还差时，不能把同属性的 SP 卡换来换去（原来会死循环）。"""
+    inv = _inv(cards("s_card-3-0001", "Vi", sp=("Vi",)), cards("s_card-3-0002", "Vi", sp=("Vi",)),
+               cards("s_card-3-0003", "Vi", sp=("Vi",)), cards("s_card-3-0004", "Vo", sp=("Vo",)),
+               cards("s_card-3-0005", "Da", sp=("Da",)), cards("s_card-3-0006", "Vo", sp=("Vo",)),
+               cards("s_card-3-0007", "Vo", sp=("Vo",)))  # fmt: skip
+    shares = {f"s_card-3-000{i}": 1 - i / 10 for i in range(1, 6)}
+    r = sr.choose_by_rate(inv, shares, main="Vo", sub="Da", need_main=3, need_sub=1)
+    assert r["sp_cards"]["Vo"] == 3 and r["sp_cards"]["Da"] == 1
+    assert all(w["out_id"] in ("s_card-3-0001", "s_card-3-0002", "s_card-3-0003") for w in r["swaps"])
+
+
+def test_impossible_demand_reports_shortage(cards):
+    """主 4 + 副 3 超过 5 张、又没有全属性 SP：能凑多少凑多少，不够写进说明，不卡住。"""
+    inv = _inv(*(cards(f"s_card-3-000{i}", "Vo", sp=("Vo",)) for i in range(1, 6)),
+               *(cards(f"s_card-3-001{i}", "Da", sp=("Da",)) for i in range(1, 4)))  # fmt: skip
+    r = sr.choose_by_rate(inv, {}, main="Vo", sub="Da", need_main=4, need_sub=3)
+    assert r["sp_cards"]["Vo"] == 4 and r["sp_cards"]["Da"] == 1 and r["shortages"]

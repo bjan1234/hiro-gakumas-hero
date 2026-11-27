@@ -195,8 +195,9 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
             if use_rate:
                 sup.update(method="rate", share_source=share_src, sub_attr=r["sub_attr"], sp_cards=r["sp_cards"],
                            sp_need=r["need"], swaps=r["swaps"], shortages=r["shortages"])  # fmt: skip
-                ids = {o["support_card_id"] for o in r["own"]}
-                sup["missing"] = sr.missing(shares, support_inventory, ids)
+                ids = {str(o.get("support_card_id")) for o in r["own"] if isinstance(o, dict)}
+                with ss.using(r["main_attr"], info["plan"]):  # プラン不一致的判断按这个偶像的方案（不是缺省的广）
+                    sup["missing"] = sr.missing(shares, support_inventory, ids)
             if not has_rentals:
                 sup["rental_estimated"] = True
                 sup["rental_rule"] = {"attr": (r.get("rental") or {}).get("attr") or r["main_attr"],

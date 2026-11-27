@@ -245,3 +245,26 @@ func TestReplanPassesModeAndSP(t *testing.T) {
 		t.Errorf("重新出方案：%q", got)
 	}
 }
+
+// 自检：编成页的模式缺省跟着现在的方案走（原来缺省是初，H.I.F 的方案点「重新出方案」会出一份初的）。
+func TestReplanModeFollowsCurrentPlan(t *testing.T) {
+	h := plugintest.New(map[string]string{"plan show": strings.Replace(planJSON, `"created"`, `"mode":"hif","created"`, 1),
+		"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "plan formation": `{"ok":true}`, "info formations": `{"items":[]}`})
+	p := New()
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
+	tt.Frame()
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "重新出方案"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	var got string
+	for _, c := range h.Calls {
+		if strings.HasPrefix(strings.Join(c, " "), "plan formation") {
+			got = strings.Join(c, " ")
+		}
+	}
+	if !strings.Contains(got, "--mode hif") || !tt.HasText("写进游戏（H.I.F）") {
+		t.Errorf("模式没跟着方案：%q", got)
+	}
+}

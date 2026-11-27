@@ -30,8 +30,11 @@ def summarize(plan: dict) -> dict:
     """方案 → 界面编成卡和 agent 用的摘要。"""
     info, sup, mem = plan.get("idol") or {}, plan.get("support") or {}, plan.get("memory") or {}
     rental = sup.get("rental")
+    from hiro.state.modes import family
+
     return {
         "created": plan.get("created"),
+        "mode": family(plan.get("mode")) if plan.get("mode") else None,  # 方案是给哪个模式出的（hajime / nia / hif）
         "idol": {
             "id": info.get("idol_card_id"),
             "name": info.get("name"),

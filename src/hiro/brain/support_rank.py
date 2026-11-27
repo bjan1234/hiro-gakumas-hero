@@ -100,9 +100,12 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
                 shortages.append(f"{attr} SP 卡只有 {count(picked, attr)} 张（要 {need} 张）：你没有更多 {attr} SP 卡")
                 break
 
-            def keeps_needs(s: ss.Slot, picked=picked, cand=cand) -> bool:
-                """换下 s、换上 cand 以后，已经够数的属性不能变得不够。"""
+            def keeps_needs(s: ss.Slot, picked=picked, cand=cand, attr=attr) -> bool:
+                """换下 s、换上 cand 以后：这个属性的 SP 卡要真的变多（换下的不能也是这个属性的 SP 卡，
+                否则两张同属性 SP 卡会来回换、死循环），已经够数的属性不能变得不够。"""
                 rest = [x for x in picked if x is not s] + [cand]
+                if count(rest, attr) <= count(picked, attr):
+                    return False
                 return all(count(rest, a) >= min(n, count(picked, a)) for a, n in needs)
 
             out_cands = [s for s in picked if keeps_needs(s)]
@@ -171,14 +174,15 @@ def missing(shares: dict[str, float], inventory: dict, plan_ids: set[str], *, to
         full = ss.guide_full_level(cid)
         mine = inv.get(cid)
         level = int(mine.get("level") or 1) if mine else None
-        if mine and (not full or level >= full * LOW_LEVEL):
+        if mine and level is not None and (not full or level >= full * LOW_LEVEL):
             continue
         slot = ss.make_slot({"support_card_id": cid, "level": full or 60})
         if slot is None:  # プラン不一致：这个偶像用不了
             continue
         same = [(shares.get(p, 0.0), row["name"], p) for p, row in plan
                 if p != cid and ss.ATTR_OF.get(row.get("type")) == slot.attr]  # fmt: skip
-        low = min(same) if same else None
+        # 已经在方案里（只是等级低）：没有谁在顶替它
+        low = min(same) if same and cid not in plan_ids else None
         out.append({"id": cid, "name": slot.name, "attr": slot.attr, "share": share, "sp_attrs": sorted(sp_attrs(slot)),
                     "have": level, "full": full, "instead": low[1] if low else None, "instead_id": low[2] if low else None})  # fmt: skip
     return out
