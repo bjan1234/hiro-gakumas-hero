@@ -893,6 +893,11 @@ class Job:
             errors="replace",
             **kw,
         )
+        from hiro.cli import keep_awake
+
+        self._awake = keep_awake.shared()  # 跑着时不让系统自动睡眠；结束后再撑 2 分钟（跑完关游戏要几秒）
+        if self._awake is not None:
+            self._awake.acquire()
         self._save()
         self._tail_pos = 0
         self._frame_pos, self._frame_at, self._frame_pending = 0, 0.0, None
@@ -955,6 +960,8 @@ class Job:
                 if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:
                     tail = [*tail[-19:], line]
         code = self.proc.wait()
+        if (awake := getattr(self, "_awake", None)) is not None:
+            awake.release()
         center_dmm_window()
         self._read_steps()  # 最后几步
         self.flag.unlink(missing_ok=True)
