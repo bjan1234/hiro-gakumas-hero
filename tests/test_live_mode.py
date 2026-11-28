@@ -171,3 +171,24 @@ def test_auto_taps_skip_icon(tmp_path):
     assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=_live_frame(True)) == "skip"
     assert len(taps) == 1 and taps[0][0] > 1150 and taps[0][1] < 120
     assert d.step(W, H, CONFIRM, lambda x, y: taps.append((x, y)), shots) == "confirm" and taps[-1] == (780, 500)
+
+LIVE_END = [("0/50", (1140, 250)), ("ライブ終了確認", (450, 378)), ("Pライブを終了しますか?", (475, 459)), ("撮影可能枚数が残っています", (490, 494)),
+            ("キャンセル", (520, 599)), ("終了する", (801, 599))]  # fmt: skip
+
+
+def test_live_end_confirm_dialog():
+    """11-28 实机：点了跳过图标后是「ライブ終了確認：Pライブを終了しますか? 撮影可能枚数が残っています」，按钮「終了する」（没有「スキップ」字）。"""
+    assert lm.find_confirm(LIVE_END) == (801, 599)
+    assert lm.find_confirm([("キャンセル", (520, 599)), ("終了する", (801, 599))]) is None  # 没有问句不点
+
+
+def test_skip_icon_not_retapped_while_dialog_comes_up(tmp_path):
+    clk = Clock()
+    d, shots = _driver(_env(tmp_path, "auto"), clk)
+    taps = []
+    frame = _live_frame(True)
+    assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=frame) == "skip"
+    clk.t += 0.4
+    assert d.step(W, H, PLAYING, lambda x, y: taps.append((x, y)), shots, img=frame) is None  # 刚点过：等确认框
+    assert len(taps) == 1
+    assert d.step(W, H, LIVE_END, lambda x, y: taps.append((x, y)), shots, img=frame) == "confirm" and taps[-1] == (801, 599)

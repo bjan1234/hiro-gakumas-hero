@@ -12,7 +12,7 @@ LIVE 里游戏照样自动拍照，跳过不影响选照片（用户 11-21）。
 
 SKIP：横屏帧右上区域 OCR 认到「SKIP」字，或认出跳过图标（⏭，find_skip_icon，实机是没有字的图标）就点；都认不到时每 REVEAL_S 秒
 点一下屏幕中间（演出中点一下会显示菜单），最多 REVEAL_MAX 次。
-点了 SKIP 弹确认框时点「スキップ」/「はい」/「OK」/「決定」，不点キャンセル。
+点了 SKIP 弹确认框（「スキップしますか」或实机的「ライブ終了確認：Pライブを終了しますか?」）时点「スキップ」/「終了する」/「はい」/「OK」/「決定」，不点キャンセル。
 """
 
 from __future__ import annotations
@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 MODES = ("play", "watch", "pick", "auto")
 LIVE_START_TEXT = "TAPTOSTART"
 LIVE_INFO_TEXTS = ("作詞", "作曲", "編曲")
-CONFIRM_BUTTONS = ("スキップする", "スキップ", "はい", "OK", "決定")
+CONFIRM_BUTTONS = ("スキップする", "スキップ", "終了する", "はい", "OK", "決定")
+SKIP_RETAP_S = 3.0  # 点过跳过后这么久内不再点（等确认框出来；11-28 实机 1 秒点了 4 次）
 POLL_S = 3.0
 STARTED_POLLS = 2  # 连续这么多次不在曲目页 = 你点了开始
 REVEAL_S = 8.0
@@ -129,7 +130,11 @@ def find_skip_icon(img) -> tuple[int, int] | None:
 def find_confirm(items: Items) -> tuple[int, int] | None:
     """跳过确认框：画面上有「スキップ」字样的问句时，点确认按钮（不点キャンセル）。"""
     texts = [_norm(t) for t, _ in items]
-    if not any("スキップ" in t and ("?" in t or "？" in t or "しますか" in t) for t in texts):
+    asks_skip = any("スキップ" in t and ("?" in t or "？" in t or "しますか" in t) for t in texts)
+    # 实机（11-28 DMM）是「ライブ終了確認：Pライブを終了しますか? 撮影可能枚数が残っています」，按钮「キャンセル」「終了する」
+    asks_end = any("ライブ" in t and "終了しますか" in t for t in texts) or (
+        any("終了確認" in t for t in texts) and any("終了しますか" in t for t in texts))
+    if not (asks_skip or asks_end):
         return None
     for want in CONFIRM_BUTTONS:
         for t, c in items:
@@ -200,7 +205,7 @@ class LiveDriver:
 
     def _reset(self, now: float | None) -> None:
         self.first, self.last, self.watched, self.skip_this = now, now, False, False
-        self.reveal_at, self.reveals, self.skip_taps = now, 0, 0
+        self.reveal_at, self.reveals, self.skip_taps, self.skip_at = now, 0, 0, None
 
     def step(self, w: int, h: int, items: Items, tap: Callable[[int, int], object],
              shoot: Callable[[], tuple[int, int, Items]], img=None) -> str | None:  # fmt: skip
@@ -216,9 +221,13 @@ class LiveDriver:
                 tap(*c)
                 logger.info("LIVE：跳过确认框，点 %s", c)
                 return "confirm"
-            if (s := find_skip(w, h, items) or find_skip_icon(img)) is not None and self.skip_taps < REVEAL_MAX:
+            if (
+                (s := find_skip(w, h, items) or find_skip_icon(img)) is not None
+                and self.skip_taps < REVEAL_MAX
+                and (self.skip_at is None or now - self.skip_at >= SKIP_RETAP_S)
+            ):
                 tap(*s)
-                self.skip_taps += 1
+                self.skip_taps, self.skip_at = self.skip_taps + 1, now
                 logger.info("LIVE：点右上角 SKIP %s", s)
                 return "skip"
         p = start_point(w, h, items)
