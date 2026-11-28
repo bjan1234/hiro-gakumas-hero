@@ -952,16 +952,19 @@ class Job:
         tail: list[str] = []  # 出错原因从这里找（「停下：」/ ERROR 都在日志里）
         # 最后几行原样留着：句尾写「…，停下」的工具（G1-F2）和没接住的异常（traceback 尾行，游戏没开）不带上面的标记（#130 review）
         recent: deque[str] = deque(maxlen=20)
-        for line in self.proc.stdout:
-            line = line.rstrip("\n")
-            if line:
-                self.emit("log", line)
-                recent.append(line)
-                if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:
-                    tail = [*tail[-19:], line]
-        code = self.proc.wait()
-        if (awake := getattr(self, "_awake", None)) is not None:
-            awake.release()
+        try:
+            for line in self.proc.stdout:
+                line = line.rstrip("\n")
+                if line:
+                    self.emit("log", line)
+                    recent.append(line)
+                    if line.startswith("停下：") or "[ERROR]" in line or "[CRITICAL]" in line:
+                        tail = [*tail[-19:], line]
+            code = self.proc.wait()
+        finally:  # 读日志出错也要放开防睡眠（11-28 review：原来只在正常路径放，出错时机器一直不睡到服务退出）
+            if (awake := getattr(self, "_awake", None)) is not None:
+                self._awake = None
+                awake.release()
         center_dmm_window()
         self._read_steps()  # 最后几步
         self.flag.unlink(missing_ok=True)
