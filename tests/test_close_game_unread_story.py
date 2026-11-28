@@ -343,8 +343,10 @@ def test_kanji_only_game_page_recognized_by_classifier_resumes(tmp_path):
         r.run()
 
 
-def test_read_screen_records_page_name():
+def test_read_screen_records_page_name(monkeypatch):
     import numpy as np
+
+    monkeypatch.setattr("hiro.vision.ocr.screen_texts", lambda img: [])
 
     img = np.zeros((1280, 720, 3), np.uint8)
     s = us.read_screen(img, lambda im: type("Hit", (), {"name": "ALLOWANCE"})())
