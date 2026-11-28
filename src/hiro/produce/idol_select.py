@@ -17,7 +17,7 @@ from hiro.vision.ui_templates import box
 
 logger = logging.getLogger(__name__)
 
-MAX_PAGES = 20
+MAX_PAGES = 40  # 100 张卡约 25 行，一页挪约 1 行：原来 20 页翻不到底（11-28 用户 100 张）
 TOP_SWIPES = 8
 SWIPE_PX = 220  # 约 1 行，页间有重叠
 SETTLE = 1.2
@@ -34,6 +34,90 @@ def card_key(name: str) -> str:
     if name.endswith(".png"):
         name = name[: -len(".png")].rsplit("_", 1)[0]
     return name.replace("i_card-skin-", "").replace("i_card-", "")
+
+
+def has_image(skin_id: str) -> bool:
+    """偶像卡图库里有没有这张卡的图。图库是 kaa-game-data b9577da 版，之后的新卡没有图（11-28：【標】有村麻央等 11 张），
+    只能按名字认（tap_and_read / selected_by_name）。"""
+    want = card_key(skin_id)
+    return any(card_key(k) == want for k in idols._db()[0])
+
+
+def _bare(t: str) -> str:
+    return t.strip().strip("[]【】［］「」 ").strip()
+
+
+def card_names(skin_id: str) -> tuple[str, str] | None:
+    """主数据里这张卡的 (卡名, 角色姓名)，都按 idol_scan 的比法规整过；主数据不在或没这张卡 None。"""
+    from hiro.produce.idol_scan import _title_key
+    from hiro.vision.textnorm import fold
+
+    try:
+        from hiro.state.context import catalog
+
+        cat = catalog()
+        want = card_key(skin_id)
+        card = next((r for r in cat.rows_merged("IdolCard") if card_key(r["id"]) == want), None)
+        if card is None:
+            return None
+        ch = next((r for r in cat.rows_merged("Character") if r["id"] == card["characterId"]), None)
+    except Exception as e:  # noqa: BLE001  主数据不在：认不了名字
+        logger.info("主数据不可用，没法按名字认偶像卡：%s", e)
+        return None
+    if ch is None:
+        return None
+    return _title_key(_bare(card["name"])), fold(f"{ch['lastName']}{ch['firstName']}")
+
+
+def names_match(texts, names: tuple[str, str]) -> bool:
+    """一组文字里同时有这张卡的卡名和角色名（卡名可带 [] / 【】）。"""
+    from hiro.produce.idol_scan import _title_key
+    from hiro.vision.textnorm import fold
+
+    title, chara = names
+    return any(_title_key(_bare(t)) == title for t in texts) and any(fold(t) == chara for t in texts)
+
+
+def selected_by_name(texts, skin_id: str) -> bool:
+    """第 1 步右上的「[卡名] / 角色名」是不是 skin_id（图库没这张卡时用）。texts：[(文字, (x1, y1, x2, y2))]。"""
+    names = card_names(skin_id)
+    if names is None:
+        return False
+    top = [t for t, b in texts if (b[1] + b[3]) // 2 < 200 and (b[0] + b[2]) // 2 > 300]
+    return names_match(top, names)
+
+
+TAP_SETTLE = 0.8  # 点卡后顶部换成这张卡的时间（同 idol_scan）
+TAP_STEP = 100  # 点击点的行距：小于卡高（约 190），每行至少点到一次
+
+
+def _tap_points():
+    x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
+    return [(x + CARD_W // 2, y) for y in range(y0 + 60, y0 + h - 60, TAP_STEP) for x in COLS]
+
+
+def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, sleep: Callable,
+                 tried: list) -> Box | None:  # fmt: skip
+    """图库认不出的卡挨个点开，读顶部卡名 / 角色名（同 idol_scan 扫描）；是目标就返回卡位。
+    认得出的卡（图库里有，肯定不是目标）不点；点过的卡（描述子和 tried 里的很近）也不再点。"""
+    from hiro.produce.idol_scan import read_header
+
+    for x, y in _tap_points():
+        crop = img[max(0, y - CARD_H // 2) : y + CARD_H // 2, x - CARD_W // 2 : x + CARD_W // 2]
+        if crop.shape[0] < MIN_H or idols.query(crop, threshold=MATCH_THRESHOLD) is not None:
+            continue
+        desc = idols.descriptor(crop)
+        if any(0.5 * float(((d - desc) ** 2 / (d + desc + 1e-10)).sum()) < MATCH_THRESHOLD for d in tried):
+            continue
+        tried.append(desc)
+        tap(x, y)
+        sleep(TAP_SETTLE)
+        head = read_header(ocr())
+        if head is not None and names_match([head["title"], head["character"]], names):
+            logger.info("偶像 %s（图库没有）按名字认出：【%s】%s，在 (%d, %d)", "/".join(names), head["title"],
+                        head["character"], x, y)  # fmt: skip
+            return Box(x - CARD_W // 2, y - CARD_H // 2, x + CARD_W // 2, y + CARD_H // 2)
+    return None
 
 
 def find_on_page(img, skin_id: str) -> Box | None:
@@ -60,11 +144,21 @@ def find_on_page(img, skin_id: str) -> Box | None:
 
 
 def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[float], None] = _sleep,
-           progress: Callable[[str], None] = lambda why: None) -> Box | None:  # fmt: skip
+           progress: Callable[[str], None] = lambda why: None, tap: Callable | None = None,
+           ocr: Callable | None = None) -> Box | None:  # fmt: skip
     """回到顶部后逐页上滑找 skin_id；找到返回卡位（整帧坐标），翻到底 / 翻满 MAX_PAGES 页仍没有返回 None。
-    swipe(x1, y1, x2, y2, duration)。"""
+    swipe(x1, y1, x2, y2, duration)。
+    图库里没有这张卡的图时（新卡），给了 tap(x, y) 和 ocr()（→ [(文字, (x1, y1, x2, y2))]）就把图库认不出的卡点开读名字。"""
     x0, y0, w, h = box("Produce.BoxIdolOverviewIdols").xywh
     cx, bottom = x0 + w // 2, y0 + h
+    names = None
+    if not has_image(skin_id):
+        names = card_names(skin_id) if tap is not None and ocr is not None else None
+        if names is None:
+            logger.warning("偶像卡图库里没有 %s 的图，又没法按名字认（主数据没这张卡或没给点击 / OCR）", skin_id)
+            return None
+        logger.info("偶像卡图库里没有 %s 的图：图库认不出的卡挨个点开读名字（%s）", skin_id, " / ".join(names))
+    tried: list = []
     for _ in range(TOP_SWIPES):  # 回到顶部
         swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
         sleep(0.5)
@@ -72,7 +166,9 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     last_sig = None
     for page in range(MAX_PAGES):
         img = shoot()
-        if (hit := find_on_page(img, skin_id)) is not None:
+        if names is None and (hit := find_on_page(img, skin_id)) is not None:
+            return hit
+        if names is not None and (hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried)):
             return hit
         sig = img[y0:bottom:8, x0 : x0 + w : 8].tobytes()
         if sig == last_sig:

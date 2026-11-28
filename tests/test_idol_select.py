@@ -46,7 +46,8 @@ def test_locate_scrolls_to_top_then_finds_card():
     assert len(swipes) == idol_select.TOP_SWIPES  # 只回了顶部，第一屏就找到
 
 
-def test_locate_gives_up_at_list_end():
+def test_locate_gives_up_at_list_end(monkeypatch):
+    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)  # 按图找的路径（图库没图的另见 test_idol_select_by_name）
     blank = np.full((1280, 720, 3), 235, np.uint8)
     swipes = []
     assert (

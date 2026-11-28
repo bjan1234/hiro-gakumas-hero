@@ -202,9 +202,12 @@ IDOL_TRIES = 5
 
 def idol_selected(f, skin_id: str) -> bool:
     """第 1 步左上「已选偶像」框里是不是 skin_id（偶像卡图库，hiro.vision.idols）；skin_id 带不带 skin- 都行。"""
-    from hiro.produce.idol_select import card_key
+    from hiro.produce.idol_select import card_key, has_image, selected_by_name
     from hiro.vision import idols
 
+    if not has_image(skin_id):  # 图库没这张卡（新卡）：读右上「[卡名] / 角色名」（11-28 【標】有村麻央）
+        texts = getattr(f, "texts", None) or []
+        return selected_by_name([(t.text, tuple(int(v) for v in t.rect)) for t in texts], skin_id)
     x1, y1, x2, y2 = box("Produce.BoxSelectedIdol")
     hit = idols.query(f.img[y1:y2, x1:x2], threshold=IDOL_THRESHOLD)
     return hit is not None and card_key(hit[0]) == card_key(skin_id)
@@ -237,9 +240,12 @@ def select_idol(rt, skin_id: str) -> None:
 
     rt.drive(open_list, STEP_TIMEOUT, "打开偶像一览")
     pos = idol_select.locate(skin_id, shoot=lambda: rt.screen.shot().img, sleep=rt.sleep,
-                             swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d))  # fmt: skip
+                             swipe=lambda x1, y1, x2, y2, d: rt.device.swipe(x1, y1, x2, y2, duration=d),
+                             tap=rt.device.tap,
+                             ocr=lambda: [(t.text, tuple(int(v) for v in t.rect)) for t in rt.screen.shot().texts])  # fmt: skip
     if pos is None:
-        raise ResumeBlocked(f"偶像一览里找不到 {skin_id}")
+        why = "" if idol_select.has_image(skin_id) else "（这张卡偶像卡图库里没有图，按名字也没认出）"
+        raise ResumeBlocked(f"偶像一览里找不到 {skin_id}{why}")
 
     # 卡位只点一次：z6（11-19 10:37 DMM 3.6.0）点了「決定」后一览淡出几帧里「決定」还认得出，原来每帧都再点一次卡位中心 (104,898)，
     # 那时已回到第 1 步，正好点在底部轮播的 月村手毬 上，选成了她。之后只在一览本体还在时隔一会儿补点「決定」
