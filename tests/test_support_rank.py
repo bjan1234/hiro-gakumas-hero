@@ -166,3 +166,15 @@ def test_reachable_level_uses_break_cap(monkeypatch):
     assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 1, "breaks": 4}) == 60
     assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 52, "breaks": 2}) == 52
     assert sr.reachable_level({"support_card_id": "s_card-3-0001", "level": 1}) == 1  # 没记突破次数：按现在的等级
+
+
+def test_plan_writes_current_level_and_ranks_by_reachable(cards, monkeypatch):
+    """11-28 review：选卡按不用重复卡能升到的等级排，但写进方案的 level 是现在的等级（考试搜索、租借估价把它当真实等级），
+    能升到的等级另记 level_reach。"""
+    monkeypatch.setattr(sr, "reachable_level", lambda e: 60 if e["support_card_id"] == "s_card-3-0002" else int(e["level"]))
+    inv = _inv(cards("s_card-3-0001", "Da", level=60), cards("s_card-3-0002", "Da", level=1))
+    r = sr.choose_by_rate(inv, {"s_card-3-0001": 0.5, "s_card-3-0002": 0.9}, main="Da", sub="Vi", need_main=0, need_sub=0)
+    assert _ids(r)[0] == "s_card-3-0002"  # 按能升到的 60 级排：推荐率 0.9 在前
+    own = {o["support_card_id"]: o for o in r["own"]}
+    assert own["s_card-3-0002"]["level"] == 1 and own["s_card-3-0002"]["level_reach"] == 60
+    assert own["s_card-3-0002"]["level_now"] == 1 and own["s_card-3-0001"]["level"] == 60
