@@ -750,6 +750,73 @@ class HifCore:
                     fp[str(cid)] += 1  # 刷回忆删卡的正向名单（CodeRabbit #198）
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
+    LEGEND_PICK_READS = 3  # 「SELECT 獲得」候选没认全时重读几次
+    LEGEND_PICK_WAIT = 5.0  # 点「獲得」后等页面换掉的上限（秒）
+
+    def on_legend_card_pick(self, ctx=None):
+        """初 LEGEND 中間後的「SELECT 獲得」：几张卡（11-28 实机 5 张 SSR「完全無欠」「天下無双」…）里选一张拿。
+        卡格和选中核对同相談删卡弹窗（hiro.vision.deck.read_card_dialog）；选哪张交给选卡决策器（同三选一，只能拿、不能刷新 / 禁用）。
+        候选没认全重读；决策没给出能拿的、点了以后选中的不是那张、「獲得」没找到：都停下交给人，不选第一个（用户规则 3c）。"""
+        from hiro.vision.deck import read_card_dialog
+        from hiro.vision.ocr import screen_texts
+
+        t0 = time.monotonic()
+        img = device.screenshot()
+        dlg = read_card_dialog(img)
+        for _ in range(self.LEGEND_PICK_READS):
+            if dlg["cards"] and all(c.get("card_id") for c in dlg["cards"]):
+                break
+            sleep(1.0)
+            img = device.screenshot()
+            dlg = read_card_dialog(img)
+        cards = dlg["cards"]
+        if not cards:
+            self.s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
+            return
+        raw = {"options": [{"slot": i, "card_id": c.get("card_id"), "upgrade": c.get("upgrade") or 0} for i, c in enumerate(cards)],
+               "recommended": None, "rerolls_left": 0, "excludes_left": 0}  # fmt: skip
+        obs = self.s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        for _ in range(4):  # 同 on_select_card：等候选进 state（页面防抖）
+            if self.s.state.page_fields.get("candidates"):
+                break
+            obs = self.s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        d = self.deciders.decide("SELECT_CARD", self.s.state, n_options=len(cards))
+        self._note_fallback("SELECT_CARD", d)
+        i = self._pick_index(d, len(cards), -1)
+        if not 0 <= i < len(cards) or not cards[i].get("card_id"):
+            self._stop("LEGEND_CARD_PICK", f"「SELECT 獲得」决策没给出能拿的卡（{d.action}，来源 {d.source}）", obs=obs, decision=d)
+        want = cards[i]
+        x, y, w, h = want["rect"]
+        logger.info("「SELECT 獲得」选 %s ← %s：%s（候选 %s）", want.get("name"), d.source, d.reason,
+                    "、".join(str(c.get("name")) for c in cards))  # fmt: skip
+        ok = False
+        for _ in range(2):  # 点卡 → 核对选中的就是这张（详情栏 / 角框）
+            device.click(x + w // 2, y + h // 2)
+            sleep(1.0)
+            img = device.screenshot()
+            got = read_card_dialog(img).get("selected_card") or {}
+            if got.get("card_id") == want["card_id"]:
+                ok = True
+                break
+        if not ok:
+            self._stop("LEGEND_CARD_PICK", f"「SELECT 獲得」点了 {want.get('name')}，选中的读成 {got.get('name')}，不拿", obs=obs, decision=d)
+        btn = next((t for t in screen_texts(img) if t.text.strip().endswith("獲得") and t.rect.center.y > 1100), None)
+        if btn is None:
+            self._stop("LEGEND_CARD_PICK", "「SELECT 獲得」底部没找到「獲得」按钮", obs=obs, decision=d)
+        bx, by = int(btn.rect.center.x), int(btn.rect.center.y)
+        device.click(bx, by)
+        end, left = time.monotonic() + self.LEGEND_PICK_WAIT, False
+        while time.monotonic() < end:  # 等页面换掉（获得演出等交给主循环）
+            sleep(0.5)
+            if read_card_dialog(device.screenshot()).get("selected_card") is None:
+                left = True
+                break
+        res = ExecutionResult(Action.activate_effect(i), ok=left, taps=[[x + w // 2, y + h // 2], [bx, by]],
+                              waited_s=round(time.monotonic() - t0, 2), page_before="LEGEND_CARD_PICK")  # fmt: skip
+        self.rec.log("legend_card_pick", image=img, options=[c.get("name") for c in cards], choice=want.get("name"),
+                     source=d.source, reason=d.reason)  # fmt: skip
+        self.s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
+
     def _stage(self) -> str:
         mode = "qualify" if self.scenario == "qualify" else "main"
         return f"{mode}，已完成 {self.exam_count} 场考试"
