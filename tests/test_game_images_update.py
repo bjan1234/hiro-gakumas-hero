@@ -72,25 +72,25 @@ def test_adds_only_missing_and_verified(env):
     assert calls == [gu.API]
 
 
-def test_idol_db_reads_extra_after_pinned(env, monkeypatch):
-    import cv2
-    import numpy as np
+def test_overlay_merges_extra_after_pinned(env, monkeypatch):
+    """识别读合并目录：原图在前、同名用原图，只多出补来的新卡；没有补图时原样给原目录；原图变了合并目录重建。"""
+    import os
 
+    from hiro.defaults import assets as da
     from hiro.defaults.assets import PublicAssetSource
-    from hiro.vision import idols
 
-    img = np.zeros((40, 30, 3), np.uint8)
-    cv2.imwrite(str(env / "idol_cards" / "i_card-skin-aaaa-1-000_0.png"), img)
+    monkeypatch.setattr(da, "_OVERLAYS", {})
+    (env / "idol_cards" / "a_0.png").write_bytes(b"pinned a")
+    src = PublicAssetSource(kaa_game_data=env, bundled_assets="0")
+    assert src.game_data("idol_cards") == env / "idol_cards"  # 还没补图
     extra = env.parent / "game_data_extra" / "idol_cards"
     extra.mkdir(parents=True)
-    for n in ("i_card-skin-aaaa-1-000_0.png", "i_card-skin-bbbb-3-018_0.png"):
-        cv2.imwrite(str(extra / n), img + 50)
-    src = PublicAssetSource(kaa_game_data=env)
-    monkeypatch.setattr("hiro.plugins.get", lambda kind: src)
-    idols._db.cache_clear()
-    try:
-        keys, _ = idols._db()
-        assert sorted(keys) == ["i_card-skin-aaaa-1-000_0.png", "i_card-skin-bbbb-3-018_0.png"]
-        assert idols.query(img)[1] < 1e-6  # 同名的用原目录那张
-    finally:
-        idols._db.cache_clear()
+    (extra / "a_0.png").write_bytes(b"upstream a")
+    (extra / "b_0.png").write_bytes(b"new b")
+    d = src.game_data("idol_cards")
+    assert d != env / "idol_cards" and sorted(p.name for p in d.glob("*.png")) == ["a_0.png", "b_0.png", "old_0.png"]
+    assert (d / "a_0.png").read_bytes() == b"pinned a" and (d / "b_0.png").read_bytes() == b"new b"
+    (env / "idol_cards" / "c_0.png").write_bytes(b"pinned c")
+    os.utime(env / "idol_cards" / "c_0.png", (2e9, 2e9))
+    monkeypatch.setattr(da, "_OVERLAYS", {})  # 新进程
+    assert (src.game_data("idol_cards") / "c_0.png").read_bytes() == b"pinned c"

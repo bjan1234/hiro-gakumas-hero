@@ -4,8 +4,11 @@
 （2026-11-25 实测 edc305a，见 tools/assets/game_images.py）。新卡在旧版里根本没有图（11-28：用户 100 张偶像卡里 11 张没有，
 含【標】有村麻央，开局选不到），补进来只多了候选、不动已有的图。
 
-- 补到 <HIRO_KAA_GAME_DATA 的上一层>/game_data_extra/<类>/（HIRO_GAME_DATA_EXTRA 改位置），识别时排在原目录之后、同名不覆盖。
-- 现在只补 idol_cards（选偶像用，约 33 MB 的包）；技能卡的包 120 多 MB、而且换卡识别敏感，先不补（CATEGORIES）。
+- 补到 <HIRO_KAA_GAME_DATA 的上一层>/game_data_extra/<类>/（HIRO_GAME_DATA_EXTRA 改位置）；识别读的是原图 + 补图的合并目录
+  （hiro.defaults.assets._overlay，硬链接），同名用原图。
+- 补 idol_cards（选偶像，包约 33 MB）和 skill_cards（认卡，包约 120 MB，第一次下完之后上游不换版本就不再下）。
+  技能卡只补新卡、不换旧图，换卡识别按旧图调的阈值不受影响（11-28：【標】有村麻央的专属卡「受け止める光」原来没有图，
+  牌组读不全、考试里认不出这张卡）。
 - 每个文件按上游 manifest.json 的 md5 校验，对不上的不写。
 - 一天最多查一次（记在补图目录的 update.json）；HIRO_GAME_IMAGES_UPDATE=0 关掉。服务开着时后台每天查一次（hiro.cli.service）。
 
@@ -29,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 UPSTREAM = "kotonebot/kaa-game-data"
 API = f"https://api.github.com/repos/{UPSTREAM}/releases?per_page=10"
-CATEGORIES = ("idol_cards",)
+CATEGORIES = ("idol_cards", "skill_cards")
 CHECK_EVERY_S = 24 * 3600
 STATE = "update.json"
 UA = "hiro-gakumas-hero game-images-update"
