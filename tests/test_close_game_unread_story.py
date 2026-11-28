@@ -322,3 +322,31 @@ def test_game_close_refuses_while_stopping(monkeypatch):
         monkeypatch.setattr(client, "data", lambda what, s=state: {"current": {"state": s}})
         with pytest.raises(CliError, match="有任务在跑"):
             cmd_run._game_close({})
+
+
+def _paged(items, page):
+    s = us.Screen(items)
+    s.page = page
+    return s
+
+
+def test_kanji_only_game_page_recognized_by_classifier_resumes(tmp_path):
+    """11-28 DMM：剧情后是「活動支給」页，只有汉字（活動支給 / 審査基準），文字判不出，当成过场干等。
+    主循环判页认得出（ALLOWANCE）就算回到游戏；黑屏加载 / 剧情页不算。"""
+    allowance = ["活動支給", "審査基準", "30/33", "270"]
+    assert not us.is_game_page(allowance)
+    r = Rig(tmp_path, [COMMU, _paged(["…"], "LOADING"), _paged(allowance, "ALLOWANCE"), _paged(allowance, "ALLOWANCE")],
+            timeout="60")  # fmt: skip
+    assert r.run() == "left" and r.t <= 5 * us.POLL_S
+    r = Rig(tmp_path, [COMMU] + [_paged(["…"], "LOADING")] * 10 + [_paged(COMMU, "commu")] * 30, timeout="60")
+    with pytest.raises(us.UnreadStoryTimeout):  # 加载 / 剧情页名不算回到游戏
+        r.run()
+
+
+def test_read_screen_records_page_name():
+    import numpy as np
+
+    img = np.zeros((1280, 720, 3), np.uint8)
+    s = us.read_screen(img, lambda im: type("Hit", (), {"name": "ALLOWANCE"})())
+    assert s.page == "ALLOWANCE" and s.portrait
+    assert us.read_screen(img).page is None

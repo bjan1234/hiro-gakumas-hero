@@ -120,7 +120,7 @@ def unread_confirm(rt) -> bool:
 
         return go
 
-    got = unread_story.handle(cancel=tap("キャンセル"), confirm=tap("決定"), texts=lambda: unread_story.read_screen(rt.screen.shot().img),
+    got = unread_story.handle(cancel=tap("キャンセル"), confirm=tap("決定"), texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
                               snap=lambda: rt.screen.shot().img, sleep=rt.sleep)  # fmt: skip
     logger.warning("未读剧情确认框：%s", got)
     if rt.session is not None:
