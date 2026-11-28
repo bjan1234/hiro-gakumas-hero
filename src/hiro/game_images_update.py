@@ -52,7 +52,9 @@ def extra_dir() -> Path:
 
 
 def _get(url: str, timeout: float = 60) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/octet-stream, application/json"})
+    req = urllib.request.Request(
+        url, headers={"User-Agent": UA, "Accept": "application/octet-stream, application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310  固定的 https 地址
         return r.read()
 

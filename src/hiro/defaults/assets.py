@@ -154,7 +154,9 @@ class PublicAssetSource:
         """公开游戏图的原图目录：idol_cards（选偶像，hiro.vision.idols）/ skill_cards（卡面图库 hiro.vision.card_db、卡格缩略图）
         / drinks（饮料图标）。随仓库素材包里同类的图合成过底色，特征和原图不同，这几处要原图。
         补过新卡（game_data_extra）时给的是合并目录（_overlay）：原图在前、只多出原图没有的新卡。"""
-        return _overlay(self._first_dir(self.kaa / category), self.game_data_extra(category), self._overlay_root() / category)
+        return _overlay(
+            self._first_dir(self.kaa / category), self.game_data_extra(category), self._overlay_root() / category
+        )
 
     def _extra_root(self) -> Path:
         raw = os.environ.get("HIRO_GAME_DATA_EXTRA")

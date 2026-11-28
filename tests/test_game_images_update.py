@@ -5,9 +5,9 @@ import io
 import json
 import zipfile
 
-import pytest
-
 from hiro import game_images_update as gu
+
+import pytest
 
 pytestmark = pytest.mark.synthetic
 
