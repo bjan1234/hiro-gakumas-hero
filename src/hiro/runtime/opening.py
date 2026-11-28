@@ -389,7 +389,7 @@ def step2(
         if nav.find(f, "Produce.TextStepIndicator3") is not None:
             return True
         if (m := _next_enabled(f, "Produce.Step2.ButtonNext")) is not None:
-            nav.tap_match(rt, m)
+            _tap_next_once(rt, f, "Produce.TextStepIndicator2", m, 2)
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 2 步点次へ")
@@ -440,7 +440,7 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
             if (m := nav.find(f, "Produce.RentAvailableConfirmButton")) is not None:
                 nav.tap_match(rt, m)
         elif (m := nav.find(f, "Produce.Step3.ButtonNext")) is not None:
-            nav.tap_match(rt, m)
+            _tap_next_once(rt, f, "Produce.TextStepIndicator3", m, 3)
         return None
 
     rt.drive(next_step, STEP_TIMEOUT, "第 3 步点次へ")
@@ -537,6 +537,25 @@ def _press_finals_start(rt) -> bool:
 
 
 STEP1_RETAP_S = 5.0  # 点过第 1 步「次へ」后这么久内不再点（等页面换掉，同 KAA prepare_hif_main 点完等 5 秒）
+
+
+def _tap_next_once(rt, f, indicator: str, m, step: int) -> bool:
+    """第 2 / 3 步的「次へ」：同 _tap_step1_next，认出本步的步骤指示器才点，点过 STEP1_RETAP_S 秒内不再点。
+    11-28 DMM：第 2 步点了次へ，下一帧是切到第 3 步的过渡（指示器还没换、次へ还在原处）又点了一下，落在第 3 步的次へ上：
+    回忆没换到编成 18、没租借就弹「レンタル可能（レンタルメモリーを編成せず次へ進みますか）」，卡 20 秒停下。
+    第 3 步同理会点到第 4 步同一位置的「プロデュース開始」。"""
+    if nav.find(f, indicator) is None:
+        return False
+    now = rt.clock()
+    taps = getattr(rt, "_next_tap_at", None)
+    if taps is None:
+        taps = rt._next_tap_at = {}
+    if (last := taps.get(step)) is not None and now - last < STEP1_RETAP_S:
+        return False
+    logger.info("第 %d 步：点次へ %s", step, tuple(m.rect.center))
+    nav.tap_match(rt, m)
+    taps[step] = now
+    return True
 
 
 def _tap_step1_next(rt, f) -> bool:
