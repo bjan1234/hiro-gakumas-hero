@@ -102,9 +102,13 @@ def _write_setup(home, *, mem_scanned, plan_created, produce_ended=None):
         )
 
 
-def test_write_refused_when_a_produce_finished_after_memory_scan(run_cli, hiro_home):
+def test_write_refused_when_a_produce_finished_after_memory_scan(run_cli, hiro_home, monkeypatch):
     """Mac 11-24 16:44：回忆库存 11-23 11:22 扫的，11-23 20:33 那局「初」打完又多了一份回忆、列表位置变了，
-    写编成翻了 28 格没找到方案里的回忆才停。现在写之前就说清楚：先重扫回忆、重出方案。"""
+    写编成翻了 28 格没找到方案里的回忆才停。打的局多到可能挪出搜索范围时，写之前就说清楚：先重扫回忆、重出方案。
+    （11-28 起打了 STALE_RUNS_OK 局以内不拦：这里把上限调成 0 测拦的那条路）"""
+    from hiro.cli import cmd_run
+
+    monkeypatch.setattr(cmd_run, "STALE_RUNS_OK", 0)
     _write_setup(hiro_home, mem_scanned="2026-11-23 11:22:48", plan_created="2026-11-24 16:40:00",
                  produce_ended="2026-11-23 21:23:10")  # fmt: skip
     _code, env = run_cli("run", "start", "write-formation", "--scenario", "hajime")
@@ -218,3 +222,12 @@ def test_sliced_inventory_tolerates_a_few_runs(hiro_home, monkeypatch):
     runs(cmd_run.STALE_RUNS_OK + 1)
     with pytest.raises(cmd_run.CliError, match="打完了"):
         cmd_run._check_memory_freshness(path, hiro_home)
+
+
+def test_whole_table_inventory_tolerates_a_few_runs(hiro_home):
+    """用户 11-28：整表库存（11-20 扫的，方案里没有分片）之后打了两局，同样不拦。"""
+    from hiro.cli import cmd_run
+
+    _write_setup(hiro_home, mem_scanned="2026-11-20 11:35:08", plan_created="2026-11-28 01:00:00",
+                 produce_ended="2026-11-27 23:00:00")  # fmt: skip
+    cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)
