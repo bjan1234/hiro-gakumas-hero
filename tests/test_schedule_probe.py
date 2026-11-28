@@ -388,3 +388,24 @@ def test_nia_final_panel_real_frames():
     assert p["pass_text"] == "1位で最終オーディション突破" and p["pass_rank"] == 1 and p["current_turn"] == 1
     assert p["permil"] == {"Vo": 14090, "Da": 14670, "Vi": 10930}
     assert p["rows"] == {1: "Vi", 2: "Vo", 3: "Vo", 4: "Vo", 5: "Vo", 6: "Da", 7: "Vi"}
+
+
+@pytest.mark.synthetic
+def test_closed_but_exam_not_recognized_does_not_reopen():
+    """11-28 DMM 初 LEGEND 中間：第一下 ✕ 面板就关了，但考试页没认出（6 人名次条），又点了一次开关，把面板重新打开、停机。
+    面板已经不在时不再点开关，按关上了算。"""
+    exam_img = np.full((1280, 720, 3), 70, np.uint8)  # 假考试画面：没有白色大面板
+    exam_img[200:260, 100:600] = (30, 160, 220)
+    s = Screen(exam_img, "x_closes")
+    orig = s.click
+
+    def click(x, y):
+        orig(x, y)
+        if s.state == "panel" and (x, y) == sp.CLOSE_X:
+            s.state = "exam"
+
+    s.click = click
+    out = sp.probe(s.exam, exam="hajime-mid1", shoot=lambda: s.exam.copy() if s.state == "exam" else s.panel, click=s.click,
+                   ocr_boxes=s.ocr, is_exam=lambda im: False, clock=s.clock, sleep=s.sleep)  # fmt: skip
+    assert out["closed"] and s.state == "exam"
+    assert s.taps.count(sp.BONUS_TAP) == 1  # 只有打开那一下
