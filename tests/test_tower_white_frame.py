@@ -1,10 +1,10 @@
 """初 LEGEND 考试的 6 人名次条：自己那列底色随偶像变（麻央是粉色），按白框认名次（11-28：原来只认青色，分数读成 4.96 亿）。"""
 
+from hiro.vision import tower
+
 import cv2
 import numpy as np
 import pytest
-
-from hiro.vision import tower
 
 pytestmark = pytest.mark.synthetic
 

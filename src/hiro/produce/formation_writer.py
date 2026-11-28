@@ -358,7 +358,11 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
         first = core_at[0]
         seen.discard(first)
         if walk(lambda key: _core_match(_core(key), want_core), [first]):
-            logger.warning("回忆选择页：位置 %d 附近没有能力文字也对得上的，选了第一份卡 / 强化 / 时机一致的（位置 %d）", pos, first)
+            logger.warning(
+                "回忆选择页：位置 %d 附近没有能力文字也对得上的，选了第一份卡 / 强化 / 时机一致的（位置 %d）",
+                pos,
+                first,
+            )
             return
     picker.cancel()
     if reached["max"] < pos - SHIFT_BACK and getattr(picker, "iter_end", None) == "bottom":

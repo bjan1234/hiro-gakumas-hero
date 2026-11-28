@@ -235,9 +235,9 @@ def test_whole_table_inventory_tolerates_a_few_runs(hiro_home):
 
 def test_few_runs_still_check_plan_older_than_scan(hiro_home):
     """11-28 review：打了几局放行时也要看方案是不是比回忆扫描还早（原来提前 return，跳过了这条）。"""
-    import pytest
-
     from hiro.cli import cmd_run
+
+    import pytest
 
     _write_setup(hiro_home, mem_scanned="2026-11-28 09:00:00", plan_created="2026-11-28 08:00:00",
                  produce_ended="2026-11-28 10:00:00")  # fmt: skip

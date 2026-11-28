@@ -2,14 +2,19 @@
 
 from types import SimpleNamespace as NS
 
-import pytest
-
 from hiro.contracts import Action, ActionKind, Decision
+
+import pytest
 
 pytestmark = pytest.mark.synthetic
 
 CARDS = [
-    {"card_id": f"p_card-01-men-100_00{i}", "name": n, "upgrade": 0, "rect": (50 + 160 * (i % 4), 408 + 160 * (i // 4), 141, 141)}
+    {
+        "card_id": f"p_card-01-men-100_00{i}",
+        "name": n,
+        "upgrade": 0,
+        "rect": (50 + 160 * (i % 4), 408 + 160 * (i // 4), 141, 141),
+    }
     for i, n in enumerate(["完全無欠", "最高傑作", "王者の風格", "舞台の支配者", "天下無双"])
 ]
 
@@ -40,7 +45,11 @@ def _core(monkeypatch, pick: int, select_reads):
     core = hif.HifCore.__new__(hif.HifCore)
     core.s = NS(observe=lambda **k: "obs", state=NS(page_fields={"candidates": [1]}), recover=lambda *a: None,
                 record=lambda *a, **k: recorded.append(k))  # fmt: skip
-    core.deciders = NS(decide=lambda page, st, **kw: Decision(Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [pick]}), "选它", "rule", 0.9))
+    core.deciders = NS(
+        decide=lambda page, st, **kw: Decision(
+            Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [pick]}), "选它", "rule", 0.9
+        )
+    )
     core.rec = NS(log=lambda *a, **k: None)
     core._note_fallback = lambda *a: None
     core._pick_index = lambda d, n, default: d.action.args["pick_indexes"][0]

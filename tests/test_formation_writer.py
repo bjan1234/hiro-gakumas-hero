@@ -630,7 +630,9 @@ def test_fix_memory_follows_position_shift_across_columns(monkeypatch):
         lambda p: ((g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]) for g in range(mem.rows)),
     )
     monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
-    monkeypatch.setattr(fw, "memory_key", lambda e: json.dumps([e["card"], 1, "start", 0, 0, 0, 0, [{"text": e["card"]}]]))
+    monkeypatch.setattr(
+        fw, "memory_key", lambda e: json.dumps([e["card"], 1, "start", 0, 0, 0, 0, [{"text": e["card"]}]])
+    )
     reads = []
     picker = mem.picker(card_of)
     orig = type(picker).read_selected

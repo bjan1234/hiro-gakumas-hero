@@ -1,9 +1,9 @@
 """图库里没有图的新卡（11-28 【標】有村麻央）：一览里点开读名字找、第 1 步按右上文字核对；GuardedDevice 转发打字。"""
 
+from hiro.produce import idol_select
+
 import numpy as np
 import pytest
-
-from hiro.produce import idol_select
 
 pytestmark = pytest.mark.synthetic
 
@@ -47,14 +47,16 @@ def test_locate_taps_unknown_cards_and_reads_name(monkeypatch, no_image):
 
 def test_locate_without_tap_gives_up_for_card_without_image(no_image):
     img = np.zeros((1280, 720, 3), np.uint8)
-    assert idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None, sleep=lambda s: None) is None
+    assert (
+        idol_select.locate("i_card-amao-3-018", shoot=lambda: img, swipe=lambda *a: None, sleep=lambda s: None) is None
+    )
 
 
 def test_known_cards_are_not_tapped(monkeypatch, no_image):
     monkeypatch.setattr(idol_select.idols, "query", lambda crop, threshold=None: ("i_card-skin-shro-3-007_1.png", 3.0))
     taps = []
     img = np.zeros((1280, 720, 3), np.uint8)
-    hit = idol_select.tap_and_read(img, NAMES, tap=lambda x, y: taps.append((x, y)), ocr=lambda: [],
+    hit = idol_select.tap_and_read(img, NAMES, tap=lambda x, y: taps.append((x, y)), ocr=list,
                                    sleep=lambda s: None, tried=[])  # fmt: skip
     assert hit is None and taps == []
 
@@ -72,7 +74,7 @@ def test_guarded_device_forwards_typing():
 
     class Dev:
         name = "dmm"
-        typed: list = []
+        typed: list = []  # noqa: RUF012  测试用的假设备
 
         def type_text(self, s):
             self.typed.append(s)

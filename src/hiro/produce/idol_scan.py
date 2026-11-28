@@ -89,7 +89,7 @@ def _grid(img):
     """卡片网格那一块的灰度缩略图（比滑动前后有没有动）；不是图片（离线测试的假截图）时 None。"""
     if img is None or not hasattr(img, "shape"):
         return None
-    import cv2
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
 
     return cv2.resize(cv2.cvtColor(img[GRID_TOP:GRID_BOTTOM], cv2.COLOR_BGR2GRAY), (90, 46)).astype("float32")
 

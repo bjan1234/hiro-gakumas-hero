@@ -106,9 +106,13 @@ def test_select_card_short_read_out_of_range_reobserves(monkeypatch):
     import hiro.produce.hif as hif
     import hiro.vision.card_select as cs
 
-    core, clicks, notes, _Stop = _residual_core(monkeypatch, ["x"], last=("q", "r", "s"))
+    core, _clicks, notes, _Stop = _residual_core(monkeypatch, ["x"], last=("q", "r", "s"))
     monkeypatch.setattr(cs, "select_card_options", lambda img: [NS(card=None, rect=NS(center=NS(x=222, y=937)))])
-    core.deciders = NS(decide=lambda page, state, **kw: Decision(Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [2]}), source="fallback", reason="r"))
+    core.deciders = NS(
+        decide=lambda page, state, **kw: Decision(
+            Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [2]}), source="fallback", reason="r"
+        )
+    )
     core._note_fallback = lambda *a: None
     core._rerolls_this_page = 0
     core._pick_index = lambda d, n, default: 2

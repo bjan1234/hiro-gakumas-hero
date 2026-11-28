@@ -104,7 +104,15 @@ class Screen(list):
 
 # 主循环判页（hiro.vision.classify）认出这些以外的页 = 已经回到游戏（剧情结束）。11-28 DMM：剧情后是「活動支給」页，
 # 页面上只有汉字（活動支給 / 審査基準），GAME_PAGE_WORDS 和假名数都不中，被当成过场干等（最多 PLAYING_MAX_S 后还会关游戏）
-NOT_GAME_PAGES = (None, "unknown", "commu", "DIALOG", "LOADING", "TRANSITION", "LIVE")  # 剧情中间也会有黑屏加载 / 过场 / LIVE
+NOT_GAME_PAGES = (
+    None,
+    "unknown",
+    "commu",
+    "DIALOG",
+    "LOADING",
+    "TRANSITION",
+    "LIVE",
+)  # 剧情中间也会有黑屏加载 / 过场 / LIVE
 
 
 def read_screen(img, classify: Callable | None = None) -> Screen:

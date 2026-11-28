@@ -47,7 +47,9 @@ def test_locate_finds_card_without_scrolling():
 
 
 def test_locate_gives_up_at_list_end(monkeypatch):
-    monkeypatch.setattr(idol_select, "has_image", lambda skin: True)  # 按图找的路径（图库没图的另见 test_idol_select_by_name）
+    monkeypatch.setattr(
+        idol_select, "has_image", lambda skin: True
+    )  # 按图找的路径（图库没图的另见 test_idol_select_by_name）
     blank = np.full((1280, 720, 3), 235, np.uint8)
     swipes = []
     assert (

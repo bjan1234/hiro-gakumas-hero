@@ -94,7 +94,7 @@ TRIED_SAME = 3.0  # 和点过的格这么近才算同一张、不再点（11-28�
 
 
 def _tap_points():
-    x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
+    _x0, y0, _w, h = box("Produce.BoxIdolOverviewIdols").xywh
     return [(x + CARD_W // 2, y) for y in range(y0 + 60, y0 + h - 60, TAP_STEP) for x in COLS]
 
 
@@ -170,7 +170,7 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
             img = shoot()
             if names is None and (hit := find_on_page(img, skin_id)) is not None:
                 return hit, False, page
-            if names is not None:
+            if names is not None and tap is not None and ocr is not None:
                 n0 = len(tried)
                 if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried):
                     return hit, False, page

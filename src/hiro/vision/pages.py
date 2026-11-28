@@ -299,7 +299,9 @@ def _classify_page(img: MatLike) -> tuple[str, dict] | None:
     if _has(boxes, "スター性獲得", (280, 520)) or _has(boxes, "性獲得", (280, 520)):
         return "STAR_GAIN", read_star_gain(img)
     # 初 LEGEND 中間後「SELECT 獲得」：从几张 SSR 卡里选一张拿（左上标题「SELECT 獲得」、底部「SELECT 獲得」按钮，11-28 DMM）
-    if any("獲得" in t and "SELECT" in t.upper() and b[3] <= 90 and b[0] < 200 for t, b in boxes) and _has(boxes, "獲得", (1100, 1220)):
+    if any("獲得" in t and "SELECT" in t.upper() and b[3] <= 90 and b[0] < 200 for t, b in boxes) and _has(
+        boxes, "獲得", (1100, 1220)
+    ):
         return "LEGEND_CARD_PICK", {}
     if (_has(boxes, "突破ライン") and _has(boxes, "合格条件")) or _has(boxes, "優勝条件"):
         return "HIF_EXAM_BRIEFING", read_exam_briefing(img, boxes)

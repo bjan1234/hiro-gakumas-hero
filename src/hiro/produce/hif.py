@@ -642,8 +642,14 @@ class HifCore:
         # 认出的候选都是刚才那页里的（有认不出的卡也算；淡出帧只读到一两张也算）：同样是残留
         # （11-28 DMM 初 LEGEND：第 1 张卡认不出，原来要求全认出才比，拿完 立ち位置チェック+ 后又「选」了一次，越界停机）
         known_ids = {x for x in ids if x}
-        residual = bool(last and known_ids and len(ids) <= len(last[0]) and known_ids <= {x for x in last[0] if x})
-        if residual and time.monotonic() - last[1] < self.RESIDUAL_PICK_S:
+        residual = (
+            last is not None
+            and bool(known_ids)
+            and len(ids) <= len(last[0])
+            and known_ids <= {x for x in last[0] if x}
+            and time.monotonic() - last[1] < self.RESIDUAL_PICK_S
+        )
+        if residual and last is not None:
             # 刚拿过卡、候选（按 card_id，不看强化）完全相同：是获得后叠在原选卡页上的动画（「スター性獲得」等），不是又一次选卡
             # （mainz3 r3 04:20：又「选」了一次，账本多记一张 イメトレ+）。不选，点空白处等它过去
             self.s.recover(
@@ -709,7 +715,11 @@ class HifCore:
         if not 0 <= i < len(options) and len(options) < 3 and self._short_reads < self.SHORT_READ_RETRIES:
             # 候选没读全（淡入 / 淡出帧）、决策的序号越界：回主循环重新观测，不停机也不拿别的（几次都这样才停）
             self._short_reads += 1
-            self.s.recover("missing_fields", f"选卡页只读到 {len(options)} 张候选、决策序号越界，重新观测（第 {self._short_reads} 次）")
+            assert self.s is not None
+            self.s.recover(
+                "missing_fields",
+                f"选卡页只读到 {len(options)} 张候选、决策序号越界，重新观测（第 {self._short_reads} 次）",
+            )
             sleep(1.0)
             return
         if not 0 <= i < len(options):  # 决策和社区兜底都没给出可拿的卡：停下，不拿第 0 张（用户规则 3c）
@@ -760,6 +770,8 @@ class HifCore:
         from hiro.vision.deck import read_card_dialog
         from hiro.vision.ocr import screen_texts
 
+        s = self.s
+        assert s is not None
         t0 = time.monotonic()
         img = device.screenshot()
         dlg = read_card_dialog(img)
@@ -771,25 +783,30 @@ class HifCore:
             dlg = read_card_dialog(img)
         cards = dlg["cards"]
         if not cards:
-            self.s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
+            s.recover("missing_fields", "「SELECT 獲得」没读到卡格，回主循环重新观测")
             return
         raw = {"options": [{"slot": i, "card_id": c.get("card_id"), "upgrade": c.get("upgrade") or 0} for i, c in enumerate(cards)],
                "recommended": None, "rerolls_left": 0, "excludes_left": 0}  # fmt: skip
-        obs = self.s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
         for _ in range(4):  # 同 on_select_card：等候选进 state（页面防抖）
-            if self.s.state.page_fields.get("candidates"):
+            if s.state.page_fields.get("candidates"):
                 break
-            obs = self.s.observe(scene="SELECT_CARD", img=img, fields=raw)
-        d = self.deciders.decide("SELECT_CARD", self.s.state, n_options=len(cards))
+            obs = s.observe(scene="SELECT_CARD", img=img, fields=raw)
+        d = self.deciders.decide("SELECT_CARD", s.state, n_options=len(cards))
         self._note_fallback("SELECT_CARD", d)
         i = self._pick_index(d, len(cards), -1)
         if not 0 <= i < len(cards) or not cards[i].get("card_id"):
-            self._stop("LEGEND_CARD_PICK", f"「SELECT 獲得」决策没给出能拿的卡（{d.action}，来源 {d.source}）", obs=obs, decision=d)
+            self._stop(
+                "LEGEND_CARD_PICK",
+                f"「SELECT 獲得」决策没给出能拿的卡（{d.action}，来源 {d.source}）",
+                obs=obs,
+                decision=d,
+            )
         want = cards[i]
         x, y, w, h = want["rect"]
         logger.info("「SELECT 獲得」选 %s ← %s：%s（候选 %s）", want.get("name"), d.source, d.reason,
                     "、".join(str(c.get("name")) for c in cards))  # fmt: skip
-        ok = False
+        ok, got = False, {}
         for _ in range(2):  # 点卡 → 核对选中的就是这张（详情栏 / 角框）
             device.click(x + w // 2, y + h // 2)
             sleep(1.0)
@@ -799,7 +816,12 @@ class HifCore:
                 ok = True
                 break
         if not ok:
-            self._stop("LEGEND_CARD_PICK", f"「SELECT 獲得」点了 {want.get('name')}，选中的读成 {got.get('name')}，不拿", obs=obs, decision=d)
+            self._stop(
+                "LEGEND_CARD_PICK",
+                f"「SELECT 獲得」点了 {want.get('name')}，选中的读成 {got.get('name')}，不拿",
+                obs=obs,
+                decision=d,
+            )
         btn = next((t for t in screen_texts(img) if t.text.strip().endswith("獲得") and t.rect.center.y > 1100), None)
         if btn is None:
             self._stop("LEGEND_CARD_PICK", "「SELECT 獲得」底部没找到「獲得」按钮", obs=obs, decision=d)
@@ -813,9 +835,10 @@ class HifCore:
                 break
         res = ExecutionResult(Action.activate_effect(i), ok=left, taps=[[x + w // 2, y + h // 2], [bx, by]],
                               waited_s=round(time.monotonic() - t0, 2), page_before="LEGEND_CARD_PICK")  # fmt: skip
+        assert self.rec is not None
         self.rec.log("legend_card_pick", image=img, options=[c.get("name") for c in cards], choice=want.get("name"),
                      source=d.source, reason=d.reason)  # fmt: skip
-        self.s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
+        s.record(obs, decision=d, execution=res, timings_ms={"total": (time.monotonic() - t0) * 1000})
 
     def _stage(self) -> str:
         mode = "qualify" if self.scenario == "qualify" else "main"

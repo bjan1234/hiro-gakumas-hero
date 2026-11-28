@@ -87,17 +87,19 @@ def find_skip(w: int, h: int, items: Items) -> tuple[int, int] | None:
     return None
 
 
-SKIP_ICON_MIN = 0.65  # 跳过图标（⏭）灰度模板匹配：在画面上 0.75–0.81，不在 0.3–0.54、黑屏 0（11-28 DMM 初 LEGEND 结算 LIVE 120 帧）
+SKIP_ICON_MIN = (
+    0.65  # 跳过图标（⏭）灰度模板匹配：在画面上 0.75–0.81，不在 0.3–0.54、黑屏 0（11-28 DMM 初 LEGEND 结算 LIVE 120 帧）
+)
 SKIP_ICON_BOX = (0.88, 0.04, 0.98, 0.20)  # 右上角（宽高的比例）
 
 
 def _skip_icon_tpl(scale: float):
     """跳过图标的形状（空心三角 + 右边竖条，1280×720 下约 22×34），代码画，不用游戏素材。"""
-    import cv2
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
     import numpy as np
 
     def s(v: float) -> int:
-        return int(round(v * scale))
+        return round(v * scale)
 
     t = np.zeros((s(38), s(26)), np.uint8)
     o = s(2)
@@ -111,12 +113,17 @@ def _skip_icon_tpl(scale: float):
 def find_skip_icon(img) -> tuple[int, int] | None:
     """横屏 LIVE 右上角的跳过图标（⏭，没有「SKIP」字样）：中心坐标；没有 None。
     11-28 用户：跳过从来没生效过——原来只按 OCR 找「SKIP」字，这个图标一直在（演出中几乎全程显示），从没点到。"""
-    import cv2
+    import cv2  # pyright: ignore[reportMissingImports]  # CI 的类型检查环境不装 opencv
 
     if img is None or img.shape[1] < img.shape[0]:
         return None
     h, w = img.shape[:2]
-    x1, y1, x2, y2 = (int(SKIP_ICON_BOX[0] * w), int(SKIP_ICON_BOX[1] * h), int(SKIP_ICON_BOX[2] * w), int(SKIP_ICON_BOX[3] * h))
+    x1, y1, x2, y2 = (
+        int(SKIP_ICON_BOX[0] * w),
+        int(SKIP_ICON_BOX[1] * h),
+        int(SKIP_ICON_BOX[2] * w),
+        int(SKIP_ICON_BOX[3] * h),
+    )
     roi = cv2.cvtColor(img[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
     t = _skip_icon_tpl(h / 720)
     if roi.shape[0] < t.shape[0] or roi.shape[1] < t.shape[1]:
@@ -133,7 +140,8 @@ def find_confirm(items: Items) -> tuple[int, int] | None:
     asks_skip = any("スキップ" in t and ("?" in t or "？" in t or "しますか" in t) for t in texts)
     # 实机（11-28 DMM）是「ライブ終了確認：Pライブを終了しますか? 撮影可能枚数が残っています」，按钮「キャンセル」「終了する」
     asks_end = any("ライブ" in t and "終了しますか" in t for t in texts) or (
-        any("終了確認" in t for t in texts) and any("終了しますか" in t for t in texts))
+        any("終了確認" in t for t in texts) and any("終了しますか" in t for t in texts)
+    )
     if not (asks_skip or asks_end):
         return None
     for want in CONFIRM_BUTTONS:
