@@ -1,6 +1,5 @@
 """编成名和编成登记（用户 11-28）：起名规则、改名流程（假游戏）、登记、读编成位记名字、plan slots。"""
 
-
 from hiro.brain import formation_names as fn
 from hiro.produce import formation_menu as fm
 from hiro.produce.formation_writer import Device

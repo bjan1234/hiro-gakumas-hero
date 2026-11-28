@@ -32,7 +32,9 @@ def test_write_formation_passes_name_and_rejects_bad(run_cli, hiro_home):
     assert "顺便起编成名" in k.summary({"scenario": "hif"})
     import json
 
-    hiro_home.mkdir(parents=True, exist_ok=True)  # 有方案、编成号齐全：拦下来只能是因为名字（11-28 review：原来没方案时 no_plan 也算过）
+    hiro_home.mkdir(
+        parents=True, exist_ok=True
+    )  # 有方案、编成号齐全：拦下来只能是因为名字（11-28 review：原来没方案时 no_plan 也算过）
     plan = {"created": "2026-11-28 10:00:00", "idol": {"idol_card_id": "i_card-shro-3-007"},
             "support": {"set": 3}, "memory": {"set": 4}}  # fmt: skip
     (hiro_home / "formation-plan.json").write_text(json.dumps(plan), encoding="utf-8")

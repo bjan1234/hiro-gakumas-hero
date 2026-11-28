@@ -744,7 +744,10 @@ def _first_reason(out: str) -> str:
         Arg("--no-llm", "决策只用规则和算法，不调用模型", type="bool"),
         Arg("--scenario", "write-formation：写哪个模式的编成", choices=("hif", "hajime", "nia")),
         Arg("--what", "write-formation：写哪些（support / memory，逗号分隔，缺省都写）"),
-        Arg("--name", "write-formation：顺便把游戏里的编成名改成这个（英文、数字、空格，≤14 字；缺省自动起名，off = 不改名）"),
+        Arg(
+            "--name",
+            "write-formation：顺便把游戏里的编成名改成这个（英文、数字、空格，≤14 字；缺省自动起名，off = 不改名）",
+        ),
         Arg("--only", "collect-all：只做这几步（account,idols,supports,memories,formations，逗号分隔；缺省全做）"),
         Arg("--dry-run", "write-formation：只看差在哪几格，不改；contest-unit：只读总合力，不重排", type="bool"),
         Arg("--fix", "check-settings：快进 / 跳过演出那几项不对的顺手改好（会改游戏设置）", type="bool"),
