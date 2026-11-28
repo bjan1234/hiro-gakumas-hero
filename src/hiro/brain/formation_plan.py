@@ -289,8 +289,10 @@ def format_report(plan: dict) -> str:
                 share = f"推荐率 {o['share']:.0%}" if o.get("share") else "排行榜里没有"
                 swapped = "（为补 SP 换上）" if o.get("swapped_in") else ""
                 lv = f"Lv{o['level']}"
-                if o.get("level_now") is not None and o["level_now"] < o["level"]:
-                    lv = f"Lv{o['level_now']}（能升到 {o['level']}，先升级）"
+                now = o["level_now"] if o.get("level_now") is not None else o["level"]
+                reach = o.get("level_reach") or o["level"]  # 旧方案没有 level_reach、level 是能升到的等级
+                if now < reach:
+                    lv = f"Lv{now}（能升到 {reach}，先升级）"
                 lines.append(f"{i}. {o['attr']} **{o['name']}** {lv}，{share}{sp}{swapped}")
             else:
                 lines.append(

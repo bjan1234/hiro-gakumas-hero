@@ -97,11 +97,15 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
     """库存 + 推荐率 → 编成方案（和 support_select.choose 同样的字段，另带 method / sp_cards / need / swaps / shortages）。
     调用方先用 support_select.using(main, plan) 设好主属性和方案（プラン不一致的卡由 make_slot 过滤）。"""
     inventory = ss.normalize_inventory(inventory)
-    now: dict[str, int] = {}  # 现在的等级（方案里写「Lv1，能升到 40」）
+    reach: dict[str, int] = {}  # 不用重复卡能升到的等级（方案里写「Lv1，能升到 40」）
+    real: dict[str, ss.Slot] = {}  # 按现在等级的卡位：写进方案的 level / 编成价值用它（考试搜索、租借估价按方案的 level 当真实等级）
     entries = []
     for e in inventory.get("cards") or []:
-        now[str(e.get("support_card_id"))] = int(e.get("level") or 1)
-        entries.append(dict(e, level=reachable_level(e)))  # 按不用重复卡能升到的等级算推荐率和 SP
+        cid = str(e.get("support_card_id"))
+        reach[cid] = reachable_level(e)
+        entries.append(dict(e, level=reach[cid]))  # 按不用重复卡能升到的等级排推荐率、算 SP
+        if (r := ss.make_slot(e)) is not None:
+            real[cid] = r
     own = [s for s in (ss.make_slot(e) for e in entries) if s]
     excluded = [{"support_card_id": e.get("support_card_id"), "rental": False, "why": ss.plan_mismatch(e)}
                 for e in inventory.get("cards") or [] if ss.plan_mismatch(e)]  # fmt: skip
@@ -156,13 +160,16 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
     have = {s.card_id for s in picked}
     rental = max((s for s in rentals if s.card_id not in have),
                  key=lambda s: (shares.get(s.card_id, 0.0), ss.card_value(s, sp0)[0]), default=None)  # fmt: skip
-    full = picked + ([rental] if rental else [])
+    # 选卡按能升到的等级；写进方案的是现在的等级（11-28 review：原来写的是能升到的等级，Lv1 的卡在考试搜索里按 Lv40 模拟）
+    picked_real = [real.get(s.card_id, s) for s in picked]
+    full = picked_real + ([rental] if rental else [])
     total, sp = ss.formation_value(full)
 
     def describe(s: ss.Slot) -> dict:
-        d = ss._describe(s, sp)
+        d = ss._describe(real.get(s.card_id, s) if not s.rental else s, sp)
         if not s.rental:
-            d["level_now"] = now.get(s.card_id, s.level)
+            d["level_now"] = d["level"]  # 旧字段：现在的等级（同 level）
+            d["level_reach"] = reach.get(s.card_id, s.level)
         d.update(share=shares.get(s.card_id), share_eff=round(shares.get(s.card_id, 0.0) * _level_ratio(s), 4),
                  sp_attrs=sorted(sp_attrs(s)), swapped_in=any(w["in_id"] == s.card_id for w in swaps))  # fmt: skip
         return d
