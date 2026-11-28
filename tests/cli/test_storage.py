@@ -189,7 +189,11 @@ def test_trace_dot_or_drive_cannot_escape(home):
 def test_log_days_keeps_run_reports(home, monkeypatch):
     import os
 
-    monkeypatch.setattr(storage, "prefs", lambda h: {"shots": "all", "daily_shots": "all", "keep_error": True, "log_days": 7, "cap_gb": 0})
+    monkeypatch.setattr(
+        storage,
+        "prefs",
+        lambda h: {"shots": "all", "daily_shots": "all", "keep_error": True, "log_days": 7, "cap_gb": 0},
+    )
     runs = home / "work" / "reports" / "runs"
     runs.mkdir(parents=True)
     (runs / "x.json").write_text("{}", encoding="utf-8")
