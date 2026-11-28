@@ -65,10 +65,18 @@ def test_adds_only_missing_and_verified(env):
     assert (extra / "new_0.png").read_bytes() == b"new card"
     assert not (extra / "bad_0.png").exists()  # md5 对不上不写
     assert (env / "idol_cards" / "old_0.png").read_bytes() == b"pinned"  # 钉住的旧图不动
-    # 一天内不再查；过了一天、上游没换版本也不再下包
+    # 一天内不再查；有没补上的（bad_0 md5 不对）：过了一天同一版本也再下一次
     calls.clear()
     assert gu.update(get=_fake_get(files, md5s, calls), now=lambda: 1e9 + 100)["checked"] is False and calls == []
     gu.update(get=_fake_get(files, md5s, calls), now=lambda: 1e9 + gu.CHECK_EVERY_S + 1)
+    assert calls == [gu.API, "M", "Z"]
+    # 都补上了（上游改好了）：之后同一版本不再下包
+    md5s["bad_0.png"] = hashlib.md5(b"tampered").hexdigest()
+    calls.clear()
+    gu.update(get=_fake_get(files, md5s, calls), now=lambda: 1e9 + 2 * gu.CHECK_EVERY_S + 2)
+    assert (extra / "bad_0.png").exists() and calls == [gu.API, "M", "Z"]
+    calls.clear()
+    gu.update(get=_fake_get(files, md5s, calls), now=lambda: 1e9 + 3 * gu.CHECK_EVERY_S + 3)
     assert calls == [gu.API]
 
 

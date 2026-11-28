@@ -115,6 +115,7 @@ def update(*, force: bool = False, get=_get, now=time.time) -> dict:
         return {"checked": True, "skipped": "上游没有数据发布", "tag": None}
     tag = rel["tag_name"]
     added: dict[str, list[str]] = {}
+    short = False
     if force or tag != st.get("tag"):
         man_url = _asset(rel, "manifest.json")
         if man_url is None:
@@ -129,9 +130,12 @@ def update(*, force: bool = False, get=_get, now=time.time) -> dict:
                 continue
             logger.info("公开游戏图：%s 缺 %d 张，从 %s 补", cat, len(want), tag)
             added[cat] = extract(get(zip_url, timeout=600), want, extra / cat)
+            short = short or len(added[cat]) < len(want)
     extra.mkdir(parents=True, exist_ok=True)
+    # 有没补上的（md5 不对等）：不记这个版本，下次（一天后）再试（11-28 review：原来记了就不再查）
     (extra / STATE).write_text(
-        json.dumps({"tag": tag, "checked_at": now(), "added": added}, ensure_ascii=False), encoding="utf-8"
+        json.dumps({"tag": None if short else tag, "checked_at": now(), "added": added}, ensure_ascii=False),
+        encoding="utf-8",
     )
     return {"checked": True, "tag": tag, "added": added}
 
