@@ -56,7 +56,8 @@ def read_header(boxes) -> dict | None:
         key=lambda x: x[0],
     )
     names = [t for _, t in names if t not in RARITIES and not any(p in t for p in PLANS)]
-    names = [t for t in names if len(t.replace(" ", "")) >= 2]  # 详情页右上角的「L」等单字图标不是卡名
+    # 详情页右上角的「L」等单个英文字母图标不是卡名；单个汉字 / 假名的卡名照收（11-28：【標】有村麻央、【め】篠澤広原来被当成图标漏掉）
+    names = [t for t in names if len(t.replace(" ", "")) >= 2 or not t.strip().isascii()]
     if len(names) < 2:
         return None
     plan_at = _at(boxes, lambda x, y: x > 560 and y < 110)

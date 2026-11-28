@@ -21,6 +21,10 @@ def test_read_header():
     assert m.read_header([("世界一可愛い私", (150, 25, 320, 55))]) is None  # 只有卡名没有角色：不猜
     # 11-25 DMM：扫到最后读出「【rr】LL」：没有プラン也没有稀有度的不是卡的详情
     assert m.read_header([("rr", (150, 25, 320, 55)), ("LL", (150, 60, 320, 88))]) is None
+    # 11-28：卡名只有一个字（【標】有村麻央、【め】篠澤広）也要认，单个英文字母（「L」图标）照旧不算
+    assert m.read_header(head("標", "有村 麻央"))["title"] == "標"
+    assert m.read_header(head("め", "篠澤 広"))["character"] == "篠澤広"
+    assert m.read_header(head("L", "有村 麻央")) is None
     # R 卡稀有度常读不到：有プラン就算
     assert m.read_header(head("学園生活", "篠澤 広", rarity=""))["plan"] == "logic"
 
