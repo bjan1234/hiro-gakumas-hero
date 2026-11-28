@@ -98,7 +98,9 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
     调用方先用 support_select.using(main, plan) 设好主属性和方案（プラン不一致的卡由 make_slot 过滤）。"""
     inventory = ss.normalize_inventory(inventory)
     reach: dict[str, int] = {}  # 不用重复卡能升到的等级（方案里写「Lv1，能升到 40」）
-    real: dict[str, ss.Slot] = {}  # 按现在等级的卡位：写进方案的 level / 编成价值用它（考试搜索、租借估价按方案的 level 当真实等级）
+    real: dict[
+        str, ss.Slot
+    ] = {}  # 按现在等级的卡位：写进方案的 level / 编成价值用它（考试搜索、租借估价按方案的 level 当真实等级）
     entries = []
     for e in inventory.get("cards") or []:
         cid = str(e.get("support_card_id"))
