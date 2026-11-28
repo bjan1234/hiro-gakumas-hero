@@ -179,7 +179,8 @@ def attach_ids(inv: dict) -> dict:
         return inv
     for c in inv["idols"]:
         cid = chars.get(fold(c["character"]))
-        c["idol_card_id"] = index.get((_title_key(c["title"]), cid)) if cid else None
+        # 对不上时留着原来的编号（入库合并上一份时，旧记录里已经对上的不能被清空）
+        c["idol_card_id"] = (index.get((_title_key(c["title"]), cid)) if cid else None) or c.get("idol_card_id")
         if c["idol_card_id"] and not c.get("rarity"):  # 稀有度角标 OCR 常读不到（R 卡几乎全空）：按主数据补
             c["rarity"] = rarity.get(c["idol_card_id"])
     return inv
