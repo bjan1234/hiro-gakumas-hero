@@ -101,6 +101,11 @@ class PublicAssetSource:
         / drinks（饮料图标）。随仓库素材包里同类的图合成过底色，特征和原图不同，这几处要原图。"""
         return self._first_dir(self.kaa / category)
 
+    def game_data_extra(self, category: str) -> Path | None:
+        """上游新版里有、钉住的版本没有的图（hiro.game_images_update 补的，只有新卡）；没有 None。识别时排在 game_data 之后。"""
+        raw = os.environ.get("HIRO_GAME_DATA_EXTRA")
+        return self._first_dir((Path(raw) if raw else self.kaa.parent / "game_data_extra") / category)
+
     def icon_dir(self, kind: str) -> Path | None:
         extra = (self.kaa / "drinks",) if kind == "drink" else ()
         return self._fullest_dir(*(r / "icons" / kind for r in self._roots()), *extra)

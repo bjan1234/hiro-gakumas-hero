@@ -36,10 +36,21 @@ def _idol_dir() -> Path | None:
     return src.game_data("idol_cards") if src is not None and hasattr(src, "game_data") else None
 
 
+def _extra_dir() -> Path | None:
+    """上游新版补来的新卡（hiro.game_images_update）。"""
+    from hiro import plugins
+
+    src = plugins.get("asset_source")
+    return src.game_data_extra("idol_cards") if src is not None and hasattr(src, "game_data_extra") else None
+
+
 @cache
 def _db() -> tuple[tuple[str, ...], np.ndarray]:
-    d = _idol_dir()
-    files = sorted(d.glob("*.png")) if d is not None and d.is_dir() else []
+    files = []
+    for d in (_idol_dir(), _extra_dir()):  # 原目录在前；补图目录只补原目录没有的文件名
+        if d is not None and d.is_dir():
+            names = {f.name for f in files}
+            files += [f for f in sorted(d.glob("*.png")) if f.name not in names]
     keys, vecs = [], []
     for f in files:
         img = cv2.imread(str(f))

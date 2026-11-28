@@ -1,0 +1,163 @@
+"""公开游戏图的「只补新卡」更新：从 kotonebot/kaa-game-data 最新的数据发布里，把本地钉住的 b9577da 版没有的图补进旁边的目录。
+
+为什么只补不换：识别一直按 b9577da 调，上游新版是重新导出的图，像素有细微差别，整套换掉时换卡对话框里有帧会认错
+（2026-11-25 实测 edc305a，见 tools/assets/game_images.py）。新卡在旧版里根本没有图（11-28：用户 100 张偶像卡里 11 张没有，
+含【標】有村麻央，开局选不到），补进来只多了候选、不动已有的图。
+
+- 补到 <HIRO_KAA_GAME_DATA 的上一层>/game_data_extra/<类>/（HIRO_GAME_DATA_EXTRA 改位置），识别时排在原目录之后、同名不覆盖。
+- 现在只补 idol_cards（选偶像用，约 33 MB 的包）；技能卡的包 120 多 MB、而且换卡识别敏感，先不补（CATEGORIES）。
+- 每个文件按上游 manifest.json 的 md5 校验，对不上的不写。
+- 一天最多查一次（记在补图目录的 update.json）；HIRO_GAME_IMAGES_UPDATE=0 关掉。服务开着时后台每天查一次（hiro.cli.service）。
+
+    python -m hiro.game_images_update [--force]
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import os
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+UPSTREAM = "kotonebot/kaa-game-data"
+API = f"https://api.github.com/repos/{UPSTREAM}/releases?per_page=10"
+CATEGORIES = ("idol_cards",)
+CHECK_EVERY_S = 24 * 3600
+STATE = "update.json"
+UA = "hiro-gakumas-hero game-images-update"
+
+
+def enabled() -> bool:
+    return os.environ.get("HIRO_GAME_IMAGES_UPDATE", "1").strip().lower() not in ("0", "off", "no", "false")
+
+
+def base_dir() -> Path:
+    return Path(os.environ.get("HIRO_KAA_GAME_DATA") or "resources/game_data")
+
+
+def extra_dir() -> Path:
+    raw = os.environ.get("HIRO_GAME_DATA_EXTRA")
+    return Path(raw) if raw else base_dir().parent / "game_data_extra"
+
+
+def _get(url: str, timeout: float = 60) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/octet-stream, application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310  固定的 https 地址
+        return r.read()
+
+
+def latest_release(releases: list[dict]) -> dict | None:
+    """数据发布（data-<提交>）里发布时间最新的一个；上游没标 Latest，列表顺序也不按时间。"""
+    data = [r for r in releases if str(r.get("tag_name", "")).startswith("data-") and not r.get("draft")]
+    return max(data, key=lambda r: r.get("published_at") or "", default=None)
+
+
+def _asset(rel: dict, name: str) -> str | None:
+    return next((a["browser_download_url"] for a in rel.get("assets", []) if a.get("name") == name), None)
+
+
+def missing(manifest: dict, category: str, have: set[str]) -> dict[str, str]:
+    """manifest 里这一类、本地（原目录 + 补图目录）没有的：{文件名: md5}。"""
+    out = {}
+    for key, meta in (manifest.get("files") or {}).items():
+        cat, _, name = key.partition("/")
+        if cat == category and name and "/" not in name and name not in have:
+            out[name] = meta.get("md5", "")
+    return out
+
+
+def extract(data: bytes, want: dict[str, str], dest: Path) -> list[str]:
+    """zip 里 want 列出的文件（按文件名，不管包里的目录），md5 对得上才写进 dest。返回写了哪些。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    wrote = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            name = Path(info.filename).name  # 只取文件名：防止解压到目录外
+            if info.is_dir() or name not in want:
+                continue
+            blob = z.read(info)
+            if want[name] and hashlib.md5(blob).hexdigest() != want[name]:  # noqa: S324  上游 manifest 用的就是 md5
+                logger.warning("补图 %s md5 对不上，跳过", name)
+                continue
+            tmp = dest / (name + ".part")
+            tmp.write_bytes(blob)
+            tmp.replace(dest / name)
+            wrote.append(name)
+    return sorted(wrote)
+
+
+def _state(extra: Path) -> dict:
+    try:
+        return json.loads((extra / STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def update(*, force: bool = False, get=_get, now=time.time) -> dict:
+    """查一次上游，补缺的图。返回 {checked, tag, added: {类: [文件名]}, skipped: 原因}。"""
+    extra = extra_dir()
+    st = _state(extra)
+    if not force and now() - float(st.get("checked_at") or 0) < CHECK_EVERY_S:
+        return {"checked": False, "skipped": "一天内查过", "tag": st.get("tag")}
+    rel = latest_release(json.loads(get(API)))
+    if rel is None:
+        return {"checked": True, "skipped": "上游没有数据发布", "tag": None}
+    tag = rel["tag_name"]
+    added: dict[str, list[str]] = {}
+    if force or tag != st.get("tag"):
+        man_url = _asset(rel, "manifest.json")
+        if man_url is None:
+            return {"checked": True, "skipped": f"{tag} 没有 manifest.json", "tag": tag}
+        manifest = json.loads(get(man_url))
+        for cat in CATEGORIES:
+            have = {p.name for d in (base_dir() / cat, extra / cat) if d.is_dir() for p in d.iterdir()}
+            want = missing(manifest, cat, have)
+            if not want:
+                continue
+            if (zip_url := _asset(rel, f"{cat}.zip")) is None:
+                continue
+            logger.info("公开游戏图：%s 缺 %d 张，从 %s 补", cat, len(want), tag)
+            added[cat] = extract(get(zip_url, timeout=600), want, extra / cat)
+    extra.mkdir(parents=True, exist_ok=True)
+    (extra / STATE).write_text(
+        json.dumps({"tag": tag, "checked_at": now(), "added": added}, ensure_ascii=False), encoding="utf-8"
+    )
+    return {"checked": True, "tag": tag, "added": added}
+
+
+def update_quietly() -> None:
+    """服务后台用：关着 / 出错都只记日志。"""
+    if not enabled():
+        return
+    try:
+        res = update()
+        if any(res.get("added", {}).values()):
+            logger.info("公开游戏图补了：%s", {k: len(v) for k, v in res["added"].items()})
+    except Exception as e:  # noqa: BLE001  没网之类：下次再查
+        logger.info("公开游戏图没查成：%s", e)
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    res = update(force="--force" in sys.argv)
+    added = res.get("added") or {}
+    if res.get("skipped"):
+        print(f"没补：{res['skipped']}（上游 {res.get('tag')}）")
+    elif not any(added.values()):
+        print(f"已是最新：上游 {res['tag']}，本地不缺图")
+    else:
+        for cat, names in added.items():
+            print(f"{cat} 补了 {len(names)} 张（上游 {res['tag']}）→ {extra_dir() / cat}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
