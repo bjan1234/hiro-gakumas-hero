@@ -9,12 +9,14 @@
 回忆按库存行号用 memory_picker.iter_rows 精确数行）→ 回读整页核对。
 
 只点这些：アイドル、プロデュース編成、プロデュース切替、模式横幅、切替框的決定 / キャンセル、两个页签、左右箭头、编成格、
-选择页里的格子 / 決定 / キャンセル。コピー / リセット / おまかせ / 编成名编辑一律不碰。任何一步对不上就停（FormationWriteError）。
+选择页里的格子 / 決定 / キャンセル，以及改编成名（rename：编成名旁的铅笔 → 改名框 → 输入框 → 決定 / キャンセル，11-28 用户要）。
+コピー / リセット / おまかせ 一律不碰。任何一步对不上就停（FormationWriteError；改名对不上只キャンセル、不停）。
 所有设备操作可注入（shoot / click / swipe / sleep / ocr），离线测试用假设备。
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 from collections.abc import Callable
@@ -162,6 +164,97 @@ def read_memory_icons(img) -> list[dict]:
     return out
 
 
+def header_name(texts) -> str | None:
+    """编成页顶上橙条里的编成名（「メモリー編成 9」「Hiro HIF Da」）；读不到 None。"""
+    cands = [(t, b) for t, b in texts if NAME_Y[0] <= (b[1] + b[3]) / 2 <= NAME_Y[1] and 120 <= (b[0] + b[2]) / 2 <= 560
+             and not re.fullmatch(r"[+\d.%]+", t)]  # fmt: skip
+    if not cands:
+        return None
+    cands.sort(key=lambda tb: tb[1][0])
+    return " ".join(t for t, _ in cands)
+
+
+# ---------------------------------------------------------------- 改编成名
+NAME_Y = (95, 160)  # 编成名那一行（720x1280：y≈125）
+NAME_PENCIL = (590, 125)  # 编成名右边的铅笔（支援卡 / 回忆页同一处，11-28 DMM 截图）
+NAME_FIELD = (360, 972)  # 改名框的输入框（读不到「N/14」计数时用）
+FIELD_ABOVE_COUNTER = 47  # 输入框在「N/14」计数上方这么多
+NAME_MAX = 14
+
+
+def _dialog_open(texts) -> bool:
+    return (
+        _find(texts, "名変更") is not None
+        and _find(texts, "キャンセル") is not None
+        and _find(texts, "決定") is not None
+    )
+
+
+def _counter(texts):
+    return next(((t, b) for t, b in texts if re.fullmatch(r"\d{1,2}/14", t)), None)
+
+
+def rename(dev: Device, name: str) -> str:
+    """把当前编成页的编成名改成 name（只能英文、数字、空格）。返回 "renamed" / "same"，没改成时返回原因（中文）：
+    改名框打不开、打进去的字读回来不对时点キャンセル，不保存。不抛错（卡已经写好了，名字没改成不算失败）。"""
+    from hiro.brain.formation_names import check_name, same_name
+
+    if (why := check_name(name)) is not None:
+        return why
+    if dev.type_text is None or dev.backspace is None:
+        return "这个设备还不能打字，编成名没改"
+    menu = Menu(dev)
+    img, texts, m = menu.look()
+    if m is None:
+        return "不在编成页，编成名没改"
+    if same_name(header_name(texts), name):
+        return "same"
+    dev.click(*NAME_PENCIL)
+    for _ in range(WAIT_TRIES):
+        dev.sleep(WAIT_GAP)
+        img = dev.shoot()
+        texts = _texts(img, dev.ocr)
+        if _dialog_open(texts):
+            break
+    else:
+        dev.snap(img, "rename-no-dialog")
+        return "点了铅笔没弹出改名框，编成名没改"
+    c = _counter(texts)
+    field = (NAME_FIELD[0], int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER) if c else NAME_FIELD
+    dev.click(*field)
+    dev.sleep(0.6)
+    dev.backspace(NAME_MAX + 4)  # 原名点了会全选，保险起见删干净
+    dev.sleep(0.3)
+    dev.type_text(name)
+    dev.sleep(0.8)
+    img = dev.shoot()
+    texts = _texts(img, dev.ocr)
+    c = _counter(texts)
+    fy = int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER if c else NAME_FIELD[1]
+    typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
+                     if abs((b[1] + b[3]) / 2 - fy) < 25 and 150 <= (b[0] + b[2]) / 2 <= 560)  # fmt: skip
+    count_ok = c is not None and c[0] == f"{len(name)}/14"
+    if not (count_ok and same_name(typed, name)):
+        dev.snap(img, "rename-typed-wrong")
+        cancel = _find(texts, "キャンセル", y_min=1000)
+        if cancel is not None:
+            dev.click(*_center(cancel))
+            with contextlib.suppress(FormationWriteError):
+                menu.wait_menu(why="改名框关掉")
+        return f"打进去读到「{typed or '?'}」（{c[0] if c else '没读到字数'}），没保存"
+    decide = _find(texts, "決定", y_min=1000)
+    if decide is None:
+        return "改名框里没找到「決定」，编成名没改"
+    dev.click(*_center(decide))
+    img, _m = menu.wait_menu(why="改名后回到编成页")
+    got = header_name(_texts(img, dev.ocr))
+    if same_name(got, name):
+        logger.info("编成名改成「%s」", name)
+        return "renamed"
+    dev.snap(img, "rename-after")
+    return f"改完读到的编成名是「{got or '?'}」"
+
+
 # ---------------------------------------------------------------- 导航
 BACK_TRIES = 4  # 从别的画面退回首页 / 编成页最多点几次
 BACK_WORDS = ("閉じる", "キャンセル", "戻る")  # 只点这些不改东西的按钮（按这个顺序找）
@@ -183,10 +276,12 @@ class Menu:
         if dev.ocr is None:
             raise ValueError("Menu 需要 dev.ocr")
         self.dev = dev
+        self.last_texts: list = []
 
     def look(self):
         img = self.dev.shoot()
         texts = _texts(img, self.dev.ocr)
+        self.last_texts = texts  # 最近一帧的字（读编成位时顺带取编成名，不用再截一张）
         return img, texts, read_menu(img, texts)
 
     def wait_menu(self, ok: Callable[[dict], bool] = lambda m: True, why: str = "编成菜单"):
@@ -466,7 +561,7 @@ def write_support(
 
 def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support", "memory"), make_picker=None,
         read_formation=None, read_list=None, dry_run: bool = False, blank_only: tuple[str, ...] = (),
-        on_write=None) -> dict:  # fmt: skip
+        on_write=None, name: str | None = None) -> dict:  # fmt: skip
     """进菜单、切模式，按 what 写支援卡 / 回忆（编成号用方案的 support.set / memory.set）。返回 {support: [...], memory: [...]}。
     blank_only：这几样只在编成位全空时才写（开局前自动准备：编成号是从之前的读数里挑的空位，写之前再看一眼，玩家后来填了就不覆盖）。
     on_write(kind, 编成号)：真要改某一样之前调（N63）。"""
@@ -489,15 +584,21 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
             out[kind] = write_support(dev, plan, read_formation=read_formation, read_list=read_list, dry_run=dry_run,
                                       blank_only=kind in blank_only, on_write=hook)  # fmt: skip
         logger.info("编成菜单：%s 编成 %s %s", kind, number, out[kind] or "不用改")
+        if name and not dry_run:  # 卡写好、核对过了再改名；改名没成不算失败（out[<kind>_name] 写原因）
+            out[f"{kind}_name"] = rename(dev, name)
+            _img, texts, _m = Menu(dev).look()
+            out[f"{kind}_game_name"] = header_name(texts)
     return out
 
 
 __all__ = [
     "Menu",
+    "header_name",
     "memory_diff",
     "read_memory_icons",
     "read_menu",
     "read_mode",
+    "rename",
     "run",
     "support_diff",
     "write_memory",
@@ -576,4 +677,5 @@ def tool_device(d) -> Device:
     from hiro.vision.ocr import screen_texts
 
     return WriterDevice(shoot=d.screenshot, click=d.tap, swipe=lambda x1, y1, x2, y2, dur=None: d.swipe(x1, y1, x2, y2, duration=dur or 0.3),
-                        ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=sleep)  # fmt: skip
+                        ocr=lambda img: [(t.text, 1.0, tuple(int(v) for v in t.rect)) for t in screen_texts(img)], sleep=sleep,
+                        type_text=getattr(d, "type_text", None), backspace=getattr(d, "backspace", None))  # fmt: skip
