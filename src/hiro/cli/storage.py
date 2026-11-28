@@ -27,6 +27,7 @@ DAY = 86400
 RECORD_FILES = ("job.json", "events.jsonl", "usage.json", "out.json")
 LIVE_STATES = ("running", "paused", "takeover", "stopping")
 PRODUCE_KINDS = ("hif", "hajime", "nia", "tower")
+LOG_SUFFIXES = (".log", ".out", ".err", ".txt")  # 「日志保留天数」删的文件
 STALE_RUNNING_S = DAY  # job.json 还写着在跑、但开始超过一天：服务没收尾（崩了），不当在跑
 
 
@@ -121,7 +122,8 @@ class Job:
         self.state = str(self.rec.get("state") or "")
         params = self.rec.get("params") or {}
         trace = str(params.get("trace") or "")
-        if not trace or any(x in trace for x in ("/", "\\", "..")):  # 只认单层名字：删的时候不能删到 traces 外面
+        # 只认单层名字：删的时候不能删到 traces 外面（「.」是 traces 本身，「C:x」是别的盘，11-28 review）
+        if not trace or trace in (".", "..") or any(x in trace for x in ("/", "\\", "..", ":")):
             trace = self.id
         self.trace = home / "work" / "traces" / trace
         self.started = self.rec.get("started_at") or _job_time(self.id) or 0.0
@@ -165,12 +167,14 @@ def _jobs(home: Path) -> list[Job]:
 
 
 def _locked(jobs: list[Job]) -> set[str]:
-    """记录不能删的任务：在跑的；每种培育最近一局没打完的（能接着打，续打要读它的对局记录）。"""
+    """记录不能删的任务：在跑的；每种培育最近一次打完（done）之后的所有任务（能接着打：续打要读前面每一段的对局记录，
+    选过的卡、打过的考试都从那里来。11-28 review：原来只锁最近一个，续打过一次的局，前一段可以被「整局删掉」）。"""
     out = {j.id for j in jobs if j.running}
     for kind in PRODUCE_KINDS:
-        last = next((j for j in reversed(jobs) if j.kind == kind), None)
-        if last is not None and last.state != "done":
-            out.add(last.id)
+        for j in reversed([j for j in jobs if j.kind == kind]):
+            if j.state == "done":
+                break
+            out.add(j.id)
     return out
 
 
@@ -298,7 +302,8 @@ def prune(home: Path, now: float | None = None) -> dict:
         logs = home / "work" / "reports"
         for f in logs.rglob("*") if logs.is_dir() else ():
             try:
-                if f.is_file() and now - f.stat().st_mtime > p["log_days"] * DAY:
+                # 只删日志文本：reports/runs/*.json 是每局的成绩 / 模型用量和费用，不算日志（11-28 review）
+                if f.is_file() and f.suffix in LOG_SUFFIXES and now - f.stat().st_mtime > p["log_days"] * DAY:
                     freed += _rm(f)
             except OSError:
                 continue

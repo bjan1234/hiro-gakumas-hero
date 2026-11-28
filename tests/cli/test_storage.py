@@ -166,3 +166,35 @@ def test_trace_name_cannot_escape(home):
     _job(home, "20261127-100000-aaaa", ended=time.time(), trace="../../victim")
     j = storage.Job(home, home / "jobs" / "20261127-100000-aaaa")
     assert j.trace == home / "work" / "traces" / "20261127-100000-aaaa"
+
+
+def test_resume_chain_all_locked(home):
+    """11-28 review：失败 → 续打又失败，两段都不能整局删（再续打要读前面每一段）；最近一次打完之前的照常能删。"""
+    _job(home, "20261127-080000-aaaa", state="done", ended=time.time())
+    _job(home, "20261127-090000-bbbb", state="failed", ended=time.time())
+    _job(home, "20261127-100000-cccc", state="failed", ended=time.time(), trace="20261127-090000-bbbb-r1")
+    rows = {r["id"]: r for r in storage.usage(home)["jobs"]}
+    assert rows["20261127-090000-bbbb"]["resumable"] and rows["20261127-100000-cccc"]["resumable"]
+    assert not rows["20261127-080000-aaaa"]["resumable"]
+
+
+def test_trace_dot_or_drive_cannot_escape(home):
+    for i, bad in enumerate((".", "C:x", "..")):
+        d = home / "jobs" / f"20261127-11000{i}-eeee"
+        d.mkdir(parents=True)
+        (d / "job.json").write_text(json.dumps({"params": {"trace": bad}}), encoding="utf-8")
+        assert storage.Job(home, d).trace == home / "work" / "traces" / d.name, bad  # 不认，按任务号
+
+
+def test_log_days_keeps_run_reports(home, monkeypatch):
+    import os
+
+    monkeypatch.setattr(storage, "prefs", lambda h: {"shots": "all", "daily_shots": "all", "keep_error": True, "log_days": 7, "cap_gb": 0})
+    runs = home / "work" / "reports" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "x.json").write_text("{}", encoding="utf-8")
+    (home / "work" / "reports" / "old.log").write_text("l", encoding="utf-8")
+    for f in (runs / "x.json", home / "work" / "reports" / "old.log"):
+        os.utime(f, (1, 1))
+    storage.prune(home)
+    assert (runs / "x.json").exists() and not (home / "work" / "reports" / "old.log").exists()
