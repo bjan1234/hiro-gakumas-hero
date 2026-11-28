@@ -80,7 +80,7 @@ def live_start(rt, frame) -> bool:
         return f.img.shape[1], f.img.shape[0], items(f)
 
     # 曲目页点开始 / HIRO_LIVE=watch 开始前停下等人 / pick·auto 点 SKIP（hiro.runtime.live_mode，用户 11-21）
-    done = live_mode.driver().step(img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, y), shoot)
+    done = live_mode.driver().step(img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, y), shoot, img=img)
     return done is not None and done != "watched"
 
 
