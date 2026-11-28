@@ -148,8 +148,9 @@ def find_on_page(img, skin_id: str) -> Box | None:
 def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[float], None] = _sleep,
            progress: Callable[[str], None] = lambda why: None, tap: Callable | None = None,
            ocr: Callable | None = None) -> Box | None:  # fmt: skip
-    """回到顶部后逐页上滑找 skin_id；找到返回卡位（整帧坐标），翻到底 / 翻满 MAX_PAGES 页仍没有返回 None。
-    swipe(x1, y1, x2, y2, duration)。
+    """从当前画面开始逐页上滑找 skin_id；找到返回卡位（整帧坐标）。偶像一览打开时就在最上面（11-27 用户：原来每次先往下拉
+    TOP_SWIPES 下回顶部，毫无必要），所以先不回顶；翻到底还没有，才回顶部再从头找一遍（万一打开时不在顶上）。
+    翻到底 / 翻满 MAX_PAGES 页仍没有返回 None。swipe(x1, y1, x2, y2, duration)。
     图库里没有这张卡的图时（新卡），给了 tap(x, y) 和 ocr()（→ [(文字, (x1, y1, x2, y2))]）就把图库认不出的卡点开读名字。"""
     x0, y0, w, h = box("Produce.BoxIdolOverviewIdols").xywh
     cx, bottom = x0 + w // 2, y0 + h
@@ -161,28 +162,44 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
             return None
         logger.info("偶像卡图库里没有 %s 的图：图库认不出的卡挨个点开读名字（%s）", skin_id, " / ".join(names))
     tried: list = []
+
+    def scan(first_page: int) -> tuple[Box | None, bool, int]:
+        """往下翻着找：(卡位, 第一屏是不是就已经在底, 翻了几页)。"""
+        last_sig = None
+        for page in range(MAX_PAGES):
+            img = shoot()
+            if names is None and (hit := find_on_page(img, skin_id)) is not None:
+                return hit, False, page
+            if names is not None:
+                n0 = len(tried)
+                if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried):
+                    return hit, False, page
+                if len(tried) > n0:  # 点过卡：选中框变了，按点完的画面判到没到底（11-28 review）
+                    img = shoot()
+            sig = img[y0:bottom:8, x0 : x0 + w : 8].tobytes()
+            if sig == last_sig:
+                return None, page == 1, page
+            last_sig = sig
+            progress(f"找偶像：第 {first_page + page + 1} 页没有")
+            swipe(cx, bottom - 40, cx, bottom - 40 - SWIPE_PX, 0.6)
+            sleep(SETTLE)
+        return None, False, MAX_PAGES
+
+    hit, _, pages = scan(0)
+    if hit is not None:
+        return hit
+    if pages >= MAX_PAGES:
+        logger.info("翻了 %d 页仍未找到 %s", MAX_PAGES, skin_id)
+        return None
+    if pages <= 1:
+        logger.info("偶像列表只有一屏，没有 %s", skin_id)
+        return None
+    logger.info("翻到底没找到 %s：回到顶部再找一遍（打开时可能不在顶上）", skin_id)
     for _ in range(TOP_SWIPES):  # 回到顶部
         swipe(cx, y0 + 60, cx, bottom - 40, 0.4)
         sleep(0.5)
     sleep(0.8)
-    last_sig = None
-    for page in range(MAX_PAGES):
-        img = shoot()
-        if names is None and (hit := find_on_page(img, skin_id)) is not None:
-            return hit
-        if names is not None:
-            n0 = len(tried)
-            if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried):
-                return hit
-            if len(tried) > n0:  # 点过卡：选中框变了，按点完的画面判到没到底（11-28 review）
-                img = shoot()
-        sig = img[y0:bottom:8, x0 : x0 + w : 8].tobytes()
-        if sig == last_sig:
-            logger.info("偶像列表翻到底仍未找到 %s", skin_id)
-            return None
-        last_sig = sig
-        progress(f"找偶像：第 {page + 1} 页没有")
-        swipe(cx, bottom - 40, cx, bottom - 40 - SWIPE_PX, 0.6)
-        sleep(SETTLE)
-    logger.info("翻了 %d 页仍未找到 %s", MAX_PAGES, skin_id)
-    return None
+    hit, _, _ = scan(pages)
+    if hit is None:
+        logger.info("偶像列表从头翻到底仍未找到 %s", skin_id)
+    return hit
