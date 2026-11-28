@@ -196,8 +196,28 @@ def _counter(texts):
 
 def rename(dev: Device, name: str) -> str:
     """把当前编成页的编成名改成 name（只能英文、数字、空格）。返回 "renamed" / "same"，没改成时返回原因（中文）：
-    改名框打不开、打进去的字读回来不对时点キャンセル，不保存。不抛错（卡已经写好了，名字没改成不算失败）。"""
-    from hiro.brain.formation_names import check_name, same_name
+    改名框打不开、打进去的字读回来不对时点キャンセル，不保存。不抛错（卡已经写好了，名字没改成不算失败）：
+    中途出错也先关掉改名框、回到编成页（11-28 review：原来没找到「決定」/ 等编成页超时会让整个写编成停下）。"""
+    try:
+        return _rename(dev, name)
+    except Exception as e:  # noqa: BLE001  改名是顺带的
+        logger.warning("改编成名出错：%r", e)
+        with contextlib.suppress(Exception):
+            _close_rename_dialog(dev)
+        return f"改名出错（{e}），编成名没改"
+
+
+def _close_rename_dialog(dev: Device) -> None:
+    """改名框还开着就点キャンセル（只点キャンセル，不点決定），等回到编成页。"""
+    texts = _texts(dev.shoot(), dev.ocr)
+    if _dialog_open(texts) and (cancel := _find(texts, "キャンセル", y_min=1000)) is not None:
+        dev.click(*_center(cancel))
+        with contextlib.suppress(FormationWriteError):
+            Menu(dev).wait_menu(why="改名框关掉")
+
+
+def _rename(dev: Device, name: str) -> str:
+    from hiro.brain.formation_names import check_name, overwritable, same_name
 
     if (why := check_name(name)) is not None:
         return why
@@ -207,8 +227,11 @@ def rename(dev: Device, name: str) -> str:
     img, texts, m = menu.look()
     if m is None:
         return "不在编成页，编成名没改"
-    if same_name(header_name(texts), name):
+    current = header_name(texts)
+    if same_name(current, name):
         return "same"
+    if not overwritable(current):
+        return f"编成位已经有你起的名字「{current}」，不改"
     dev.click(*NAME_PENCIL)
     for _ in range(WAIT_TRIES):
         dev.sleep(WAIT_GAP)
@@ -236,14 +259,11 @@ def rename(dev: Device, name: str) -> str:
     count_ok = c is not None and c[0] == f"{len(name)}/14"
     if not (count_ok and same_name(typed, name)):
         dev.snap(img, "rename-typed-wrong")
-        cancel = _find(texts, "キャンセル", y_min=1000)
-        if cancel is not None:
-            dev.click(*_center(cancel))
-            with contextlib.suppress(FormationWriteError):
-                menu.wait_menu(why="改名框关掉")
+        _close_rename_dialog(dev)
         return f"打进去读到「{typed or '?'}」（{c[0] if c else '没读到字数'}），没保存"
     decide = _find(texts, "決定", y_min=1000)
     if decide is None:
+        _close_rename_dialog(dev)
         return "改名框里没找到「決定」，编成名没改"
     dev.click(*_center(decide))
     img, _m = menu.wait_menu(why="改名后回到编成页")

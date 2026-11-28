@@ -182,3 +182,13 @@ def test_adb_type_text():
     assert cmds == [("shell", "input text Hiro%sHIF%sDa"), ("shell", "input keyevent 67 67 67")]
     with pytest.raises(ValueError):
         d.type_text("a;rm")
+
+
+def test_overwritable_keeps_player_names():
+    """11-28 review：写编成时原来总改名，会冲掉玩家自己起的名字。缺省名 / 程序起的名字才改。"""
+    from hiro.brain.formation_names import overwritable
+
+    for ok in ("メモリー編成 18", "サポートカード編成18", "Mao Hajime Vo", "Hiro HIF Da", "", None):
+        assert overwritable(ok), ok
+    for keep in ("好印象", "My Best", "Mao main", "Saki-Vo"):
+        assert not overwritable(keep), keep

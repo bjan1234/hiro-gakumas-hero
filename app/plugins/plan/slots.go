@@ -67,16 +67,20 @@ func (s *state) loadReg(h plugin.Host, mode string) {
 		return
 	}
 	s.regLoading[mode] = true
+	gen := s.regGen
 	h.Go(func() func() {
 		var d regSlots
 		err := h.Call(context.Background(), []string{"plan", "slots", "--mode", mode}).Decode(&d)
 		return func() {
-			s.regLoading[mode] = false
-			if err != nil {
-				s.regErr = err.Error()
+			if gen != s.regGen { // 读的途中登记清空过（写了编成）：这份是旧的，丢掉，下次画的时候重读
 				return
 			}
-			s.regErr = ""
+			s.regLoading[mode] = false
+			if err != nil {
+				s.regErr[mode] = err.Error()
+				return
+			}
+			delete(s.regErr, mode)
 			s.reg[mode] = &d
 		}
 	})
@@ -87,8 +91,8 @@ func (s *state) mySlots(c *ui.Context, h plugin.Host, mode, modeName string) {
 	kit.Section(c, "我的编成（"+modeName+"）")
 	d := s.reg[mode]
 	if d == nil {
-		if s.regErr != "" {
-			kit.Note(c, "读不到编成登记："+s.regErr)
+		if e := s.regErr[mode]; e != "" {
+			kit.Note(c, "读不到编成登记："+e)
 		} else {
 			s.loadReg(h, mode)
 			kit.Note(c, "正在读编成登记…")

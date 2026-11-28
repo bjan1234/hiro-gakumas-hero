@@ -52,6 +52,22 @@ def auto_name(idol_card_id: str | None, fam: str, main_attr: str | None = None) 
     return f"{who[: max(room, 1)]} {tail}".strip()[:MAX_LEN]
 
 
+_DEFAULT_RE = re.compile(r"^(サポートカード|サポート|メモリー|プロデュース)?\s*編成\s*\d{1,2}$")
+
+
+def overwritable(current: str | None) -> bool:
+    """编成位现在的名字可以被程序覆盖吗：游戏的缺省名（「メモリー編成 18」）、没读到、或者程序起的名字（偶像名 模式 主属性）。
+    别的名字当成玩家自己起的，不覆盖（11-28 review：原来每次写编成都改名，会冲掉玩家的名字）。"""
+    if not current or not current.strip():
+        return True
+    cur = re.sub(r"\s+", " ", current.strip())
+    if _DEFAULT_RE.match(cur.replace(" ", "")) or _DEFAULT_RE.match(cur):
+        return True
+    words = cur.split(" ")
+    modes = {v.casefold() for v in MODE_LABEL.values()} | {m.casefold() for m in ("hif", "nia", "hajime")}
+    return 2 <= len(words) <= 3 and any(w.casefold() in modes for w in words[1:]) and bool(NAME_RE.match(cur))
+
+
 def same_name(read: str | None, want: str) -> bool:
     """游戏里读到的编成名和想要的一样吗（OCR 容错：不分大小写、不看空格，O / 0、l / 1 / I 当一样）。"""
     if not read:
@@ -114,7 +130,9 @@ def record_seen(root: str | Path, fam: str, rows: list[dict]) -> None:
         if r.get("filled") is None:
             continue
         s = _slot(data, fam, r["kind"], r["set"])
-        s.update({"game_name": r.get("name"), "filled": r["filled"], "seen_at": now})
+        s.update({"filled": r["filled"], "seen_at": now})
+        if r.get("name"):  # 名字这次没读到时留着上次读到的（11-28 review：原来清成 None，「被改过名」的线索就丢了）
+            s["game_name"] = r["name"]
     _save(root, data)
 
 

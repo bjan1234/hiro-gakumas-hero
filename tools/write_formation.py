@@ -115,8 +115,11 @@ def main() -> int:
             print(f"{kind} 编成名「{name}」：{names.get(out[f'{kind}_name'], out[f'{kind}_name'])}")
         if not args.dry_run:  # 编成登记：哪个模式的几号放了谁的什么卡（用户 11-28）
             ok_name = name if out.get(f"{kind}_name") in names else None
-            fnames.record_written(plan_path.parent, args.mode, kind, int((plan.get(kind) or {})["set"]), plan,
-                                  name=ok_name, game_name=out.get(f"{kind}_game_name"))  # fmt: skip
+            try:  # 登记写不成不影响编成（卡已经写好、核对过）
+                fnames.record_written(plan_path.parent, args.mode, kind, int((plan.get(kind) or {})["set"]), plan,
+                                      name=ok_name, game_name=out.get(f"{kind}_game_name"))  # fmt: skip
+            except OSError as e:
+                print(f"注意：编成登记没写成（{e}）", flush=True)
     print("只报了差异，没改" if args.dry_run else "写完，回读核对通过")
     if not args.dry_run or not any(out.values()):  # 写完核对通过，或只看差异时两样都不用改：游戏里就是这套编成
         from hiro.brain.formation_plan import mark_written
