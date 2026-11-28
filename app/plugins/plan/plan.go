@@ -29,15 +29,16 @@ type Summary struct {
 		Set   *int   `json:"set"`
 		Error string `json:"error"`
 		Own   []struct {
-			ID        string   `json:"id"`
-			Name      string   `json:"name"`
-			Attr      string   `json:"attr"`
-			Level     *int     `json:"level"`
-			LevelNow  *int     `json:"level_now"` // 推荐率选法：现在的等级（Level 是不用重复卡能升到的等级）
-			Why       []string `json:"why"`
-			Share     *float64 `json:"share"`
-			SPAttrs   []string `json:"sp_attrs"`
-			SwappedIn bool     `json:"swapped_in"`
+			ID         string   `json:"id"`
+			Name       string   `json:"name"`
+			Attr       string   `json:"attr"`
+			Level      *int     `json:"level"`
+			LevelNow   *int     `json:"level_now"`   // 推荐率选法：现在的等级（新方案同 Level；旧方案的 Level 是能升到的等级）
+			LevelReach *int     `json:"level_reach"` // 推荐率选法：不用重复卡能升到的等级
+			Why        []string `json:"why"`
+			Share      *float64 `json:"share"`
+			SPAttrs    []string `json:"sp_attrs"`
+			SwappedIn  bool     `json:"swapped_in"`
 		} `json:"own"`
 		// 按排行榜推荐率排 + SP 卡数量（method = "rate"，11-27 用户）；"value" = 旧的按估值选
 		Method      string         `json:"method"`
@@ -269,8 +270,15 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 			ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(o.Attr)).Shrink(0)
 			ui.Text(c, zh(o.ID, o.Name)).FontSize(kit.FSmall).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
 			lv := "Lv" + intStr(o.Level)
-			if o.LevelNow != nil && o.Level != nil && *o.LevelNow < *o.Level {
-				lv = "Lv" + intStr(o.LevelNow) + "，能升到 " + intStr(o.Level)
+			now, reach := o.LevelNow, o.LevelReach
+			if now == nil {
+				now = o.Level
+			}
+			if reach == nil {
+				reach = o.Level // 旧方案：Level 就是能升到的等级
+			}
+			if now != nil && reach != nil && *now < *reach {
+				lv = "Lv" + intStr(now) + "，能升到 " + intStr(reach)
 			}
 			ui.Text(c, lv).FontSize(11).TextColor(kit.Ink3)
 			if p.Support.Method == "rate" {
