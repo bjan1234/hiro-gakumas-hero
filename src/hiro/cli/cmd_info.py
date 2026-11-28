@@ -117,6 +117,25 @@ NORMALIZE = {
 }
 
 
+def _merge_idols(st, inv: dict) -> dict:
+    """偶像卡只会多不会少：这次扫描没读到、上次有的卡照留（11-28：一次扫描滑动没生效只读了 28 张，整份盖掉 99 张，编成页只剩这 28 张）。
+    按 idol_card_id（没有时按卡名 + 角色）去重，这次读到的优先。"""
+    prev = st.latest_raw("idols") or {}
+    old = prev.get("idols") if isinstance(prev, dict) else None
+    if not old:
+        return inv
+
+    def key(c):
+        return c.get("idol_card_id") or (c.get("title"), c.get("character"))
+
+    new = list(inv.get("idols") or [])
+    seen = {key(c) for c in new}
+    kept = [c for c in old if key(c) not in seen]
+    if kept:
+        logger.info("偶像卡：这次没读到、上次有的 %d 张照留", len(kept))
+    return {**inv, "idols": new + kept, "kept_from_previous": len(kept)}
+
+
 def import_inventory(kind: str, inv: dict, source: str) -> dict:
     if kind == "memories" and "slices" in inv:  # 按片扫的回忆（设计 5.1）：每片存进片表，不动整表快照
         st, read, added = open_store(), 0, 0
@@ -133,6 +152,9 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
             "added": added,
             "pending": inv.get("pending") or [],
         }
+    st = open_store()
+    if kind == "idols":
+        inv = _merge_idols(st, inv)
     rows = NORMALIZE[kind](inv)
     complete = inv.get("complete")
     if kind == "game_settings":
@@ -144,7 +166,6 @@ def import_inventory(kind: str, inv: dict, source: str) -> dict:
         from datetime import datetime
 
         scanned_at = datetime.fromtimestamp(inv["generated"]).strftime("%Y-%m-%d %H:%M:%S")
-    st = open_store()
     out: dict = {}
     if kind == "account" and (pid := inv.get("producer_id")):
         # 默认切换：读到哪个账号，信息库就切到哪个账号（之后的扫描记在它名下、查询只看它的）
