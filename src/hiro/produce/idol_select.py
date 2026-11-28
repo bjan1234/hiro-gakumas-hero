@@ -170,8 +170,12 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
         img = shoot()
         if names is None and (hit := find_on_page(img, skin_id)) is not None:
             return hit
-        if names is not None and (hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried)):
-            return hit
+        if names is not None:
+            n0 = len(tried)
+            if hit := tap_and_read(img, names, tap=tap, ocr=ocr, sleep=sleep, tried=tried):
+                return hit
+            if len(tried) > n0:  # 点过卡：选中框变了，按点完的画面判到没到底（11-28 review）
+                img = shoot()
         sig = img[y0:bottom:8, x0 : x0 + w : 8].tobytes()
         if sig == last_sig:
             logger.info("偶像列表翻到底仍未找到 %s", skin_id)

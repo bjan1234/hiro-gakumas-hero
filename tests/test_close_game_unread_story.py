@@ -352,3 +352,10 @@ def test_read_screen_records_page_name(monkeypatch):
     s = us.read_screen(img, lambda im: type("Hit", (), {"name": "ALLOWANCE"})())
     assert s.page == "ALLOWANCE" and s.portrait
     assert us.read_screen(img).page is None
+
+def test_classifier_page_with_story_bar_is_still_story(tmp_path):
+    """判页把剧情帧认成别的页（选项框等），但剧情底栏还在：不算回到游戏。"""
+    odd = _paged(COMMU, "EVENT_CHOICE")
+    r = Rig(tmp_path, [COMMU] + [odd] * 30, timeout="60")
+    with pytest.raises(us.UnreadStoryTimeout):
+        r.run()

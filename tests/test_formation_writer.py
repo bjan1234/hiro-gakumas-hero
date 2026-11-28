@@ -612,3 +612,36 @@ def test_pick_memory_list_bottom_means_stale_inventory(monkeypatch):
     with pytest.raises(FormationWriteError) as e:
         fw.pick_memory(picker, {"cell": [110, 1], "key": "act-3_039|x"})
     assert "只有 6 行" in str(e.value) and "重扫" in str(e.value) and "行号对不上" not in str(e.value)
+
+
+def test_fix_memory_follows_position_shift_across_columns(monkeypatch):
+    """11-28 review：列表 3 列、按入手新到旧排，扫描后多了 2 份新回忆，库存记 (7, 1) 的回忆挪到了 (8, 0)（换列又换行）。
+    原来只找同一列，找不到；现在按「行 × 3 + 列」往后找，读 3 格就中。第二格用第一格的偏移，直接去对的位置。"""
+    import json
+
+    from hiro.produce import memory_picker
+
+    mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"], rows=40)
+    at = {(8, 0): "act-3_039", (10, 2): "act-3_050x"}  # 实际位置：(7,1)+2 → (8,0)；(10,0)+2 → (10,2)
+    card_of = lambda r, c: at.get((r, c), f"other{r}{c}")  # noqa: E731
+    monkeypatch.setattr(
+        memory_picker,
+        "iter_rows",
+        lambda p: ((g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]) for g in range(mem.rows)),
+    )
+    monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
+    monkeypatch.setattr(fw, "memory_key", lambda e: json.dumps([e["card"], 1, "start", 0, 0, 0, 0, [{"text": e["card"]}]]))
+    reads = []
+    picker = mem.picker(card_of)
+    orig = type(picker).read_selected
+    monkeypatch.setattr(type(picker), "read_selected", lambda self: reads.append(mem.selected) or orig(self))
+    want = lambda c: json.dumps([c, 1, "start", 0, 0, 0, 0, [{"text": c}]])  # noqa: E731
+    plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"},
+                                  {"card_id": "p_card-02-act-3_050x", "cell": [10, 0], "key": want("act-3_050x")},
+                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": want("act-3_039")}]}}  # fmt: skip
+    monkeypatch.setattr("hiro.vision.memory_icons.card_key", lambda cid: cid.split("-", 2)[-1])
+    dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
+    fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: picker)
+    assert sorted(mem.decided) == [(8, 0), (10, 2)]
+    first, second = reads[: reads.index(mem.decided[0]) + 1], reads[reads.index(mem.decided[0]) + 1 :]
+    assert len(first) == 3 and len(second) == 2  # 第一格：原位 + 往后两格；第二格：原位 + 偏移位

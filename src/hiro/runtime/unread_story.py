@@ -296,7 +296,8 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
             if cur is not None:
                 portrait = getattr(cur, "portrait", True)
                 # 横屏（剧情里的 LIVE）不算回到游戏：字幕 / 曲目信息里也有假名
-                known = portrait and getattr(cur, "page", None) not in NOT_GAME_PAGES  # 主循环认得出的游戏页
+                # 主循环认得出的游戏页；剧情底栏还在就不算（判页把剧情里的选项框之类认成别的页时不提前继续，11-28 review）
+                known = portrait and not is_commu(cur) and getattr(cur, "page", None) not in NOT_GAME_PAGES
                 game = portrait and (known or is_game_page(cur)) and not is_unread_dialog(cur)
                 away = away + 1 if game else 0
                 sure = sure + 1 if (game and (known or has_game_word(cur))) else 0
