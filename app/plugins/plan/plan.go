@@ -74,7 +74,8 @@ type state struct {
 	// 编成登记（我的编成，按模式）和写进游戏时的编成名（11-28）
 	reg        map[string]*regSlots
 	regLoading map[string]bool
-	regErr     string
+	regErr     map[string]string // 按模式：读失败的原因（编成变了 / 任务结束时清掉重读）
+	regGen     int               // 登记清空一次加一：清空前发出的读取回来时丢掉，不把旧数据放回去
 	name       string
 }
 
@@ -98,7 +99,7 @@ func (s *state) emptySlots(mode, kind string) []int {
 
 // New 建编成方案插件。
 func New() *plugin.Plugin {
-	s := &state{scenario: 1, reg: map[string]*regSlots{}, regLoading: map[string]bool{}}
+	s := &state{scenario: 1, reg: map[string]*regSlots{}, regLoading: map[string]bool{}, regErr: map[string]string{}}
 	return &plugin.Plugin{
 		ID:    "plan",
 		Name:  "编成方案",
@@ -135,7 +136,8 @@ func New() *plugin.Plugin {
 			switch v.Job.Kind {
 			case "scan-formations", "write-formation":
 				s.slotsLoaded = false // 编成位变了：空位重读
-				s.reg = map[string]*regSlots{}
+				s.reg, s.regErr, s.regLoading = map[string]*regSlots{}, map[string]string{}, map[string]bool{}
+				s.regGen++
 			case "scan-idols":
 				s.pick.Reload()
 			}
