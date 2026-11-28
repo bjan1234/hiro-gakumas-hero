@@ -1,0 +1,168 @@
+"""设置「存储空间」：统计、删除、按设置清理、截图存不存（用户 11-28）。"""
+
+import json
+import time
+
+from hiro import shots
+from hiro.cli import storage
+
+import pytest
+
+pytestmark = pytest.mark.synthetic  # 只造假文件，不读游戏截图
+
+
+def _job(home, jid, kind="hajime", state="done", trace=None, frames=3, ended=None, review=False, started=None):
+    d = home / "jobs" / jid
+    (d / "frames").mkdir(parents=True)
+    for i in range(frames):
+        (d / "frames" / f"{i:05d}.jpg").write_bytes(b"x" * 1000)
+    rec = {"id": jid, "kind": kind, "state": state, "params": {"trace": trace} if trace else {},
+           "summary": f"{kind} 一局", "started_at": started or storage._job_time(jid), "ended_at": ended}  # fmt: skip
+    (d / "job.json").write_text(json.dumps(rec), encoding="utf-8")
+    (d / "events.jsonl").write_text("{}\n", encoding="utf-8")
+    if review:
+        (d / "review.html").write_text("r" * 500, encoding="utf-8")
+    t = home / "work" / "traces" / (trace or jid)
+    (t / "frames").mkdir(parents=True)
+    (t / "frames" / "00001.jpg").write_bytes(b"y" * 2000)
+    (t / "steps.jsonl").write_text("{}\n", encoding="utf-8")
+    return d
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    h.mkdir()
+    monkeypatch.setattr(storage, "_daily_root", lambda: tmp_path / "daily")
+    return h
+
+
+def test_usage_splits_shots_record_review(home):
+    _job(home, "20261127-100000-aaaa", ended=time.time(), review=True)
+    (home / "work" / "reports").mkdir(parents=True)
+    (home / "work" / "reports" / "a.log").write_text("l" * 300, encoding="utf-8")
+    u = storage.usage(home)
+    (row,) = u["jobs"]
+    assert row["shots"] == 5000 and row["shot_count"] == 4 and row["review"] == 500
+    assert row["record"] > 0 and not row["resumable"]  # 打完了：能整局删
+    cats = {c["id"]: c["bytes"] for c in u["categories"]}
+    assert cats["shots"] == 5000 and cats["logs"] == 300 and cats["review"] == 500
+    assert u["prefs"]["shots"] == "off" and u["prefs"]["cap_gb"] == 2  # 缺省
+
+
+def test_delete_shots_keeps_record(home):
+    d = _job(home, "20261127-100000-aaaa", ended=time.time(), review=True)
+    r = storage.delete(home, ["20261127-100000-aaaa"], "shots")
+    assert r["deleted"] == ["20261127-100000-aaaa"] and r["freed"] == 5500
+    assert not (d / "frames").exists() and not (d / "review.html").exists()
+    assert (d / "job.json").exists() and (home / "work/traces/20261127-100000-aaaa/steps.jsonl").exists()
+
+
+def test_delete_all_spares_resumable_record_and_running(home):
+    _job(home, "20261126-100000-done", ended=time.time())
+    _job(home, "20261127-100000-fail", state="failed", ended=time.time())  # 最近一局初没打完：能接着打
+    _job(home, "20261127-110000-live", kind="daily", state="running", started=time.time() - 60)
+    r = storage.delete(home, ["20261126-100000-done", "20261127-100000-fail", "20261127-110000-live"], "all")
+    assert not (home / "jobs/20261126-100000-done").exists()
+    assert not (home / "work/traces/20261126-100000-done").exists()
+    assert r["kept_record"] == ["20261127-100000-fail"]
+    assert (home / "work/traces/20261127-100000-fail/steps.jsonl").exists()
+    assert not (home / "jobs/20261127-100000-fail/frames").exists()  # 截图照删
+    assert r["skipped"] == ["20261127-110000-live"] and (home / "jobs/20261127-110000-live/frames").exists()
+    with pytest.raises(storage.CliError):
+        storage.delete(home, ["x"], "everything")
+
+
+def test_after_job_and_prune_follow_settings(home):
+    old = time.time() - 9 * storage.DAY
+    _job(home, "20261118-100000-old", ended=old)
+    _job(home, "20261127-100000-new", ended=time.time())
+    # 缺省（不保存）：正常结束删光，出错停下留着
+    assert storage.after_job(home, "20261127-100000-new", ok=False) == 0
+    assert storage.after_job(home, "20261127-100000-new", ok=True) == 5000
+    (home / "settings.json").write_text(json.dumps({"shots": "7d", "log_days": "7"}), encoding="utf-8")
+    logs = home / "work" / "reports"
+    logs.mkdir(parents=True)
+    (logs / "old.log").write_text("x", encoding="utf-8")
+    import os
+
+    os.utime(logs / "old.log", (old, old))
+    storage.prune(home)
+    assert not (home / "jobs/20261118-100000-old/frames").exists() and not (logs / "old.log").exists()
+    assert (home / "work/traces/20261118-100000-old/steps.jsonl").exists()
+    (home / "settings.json").write_text(json.dumps({"shots": "all"}), encoding="utf-8")
+    assert storage.after_job(home, "20261118-100000-old", ok=True) == 0  # 都留：不删
+
+
+def test_prune_cap_drops_oldest_shots_first(home, monkeypatch):
+    _job(home, "20261120-100000-a", ended=time.time(), frames=10)
+    _job(home, "20261121-100000-b", ended=time.time(), frames=10)
+    (home / "settings.json").write_text(json.dumps({"shots": "all", "storage_cap": "1"}), encoding="utf-8")
+    monkeypatch.setattr(storage, "GB", 20000)  # 上限 20 KB：删掉最旧的一局就够
+    storage.prune(home)
+    assert not (home / "jobs/20261120-100000-a/frames").exists()
+    assert (home / "jobs/20261121-100000-b/frames").exists()
+
+
+def test_daily_dirs_belong_to_daily_job(home, tmp_path):
+    _job(home, "20261127-173020-dddd", kind="daily", ended=time.time() + 600, frames=0)
+    dd = tmp_path / "daily" / "20261127-173022"
+    dd.mkdir(parents=True)
+    (dd / "shop-before.png").write_bytes(b"p" * 700)
+    (row,) = storage.usage(home)["jobs"]
+    assert row["shots"] == 2000 + 700 and row["shot_count"] == 2
+    storage.delete(home, ["20261127-173020-dddd"], "shots")
+    assert not dd.exists()
+
+
+def test_env_from_settings(home):
+    assert storage.env_from_settings(home) == {"HIRO_SAVE_SHOTS": "off", "HIRO_SAVE_DAILY_SHOTS": "off",
+                                               "HIRO_SHOTS_KEEP_ERROR": "1"}  # fmt: skip
+    (home / "settings.json").write_text(json.dumps({"shots": "all", "daily_shots": "7d", "error_shots_off": True}))
+    assert storage.env_from_settings(home) == {"HIRO_SAVE_SHOTS": "all", "HIRO_SAVE_DAILY_SHOTS": "7d",
+                                               "HIRO_SHOTS_KEEP_ERROR": "0"}  # fmt: skip
+
+
+def test_rolling_shots(tmp_path, monkeypatch):
+    monkeypatch.setattr(shots, "_dirs", {})
+    monkeypatch.setenv("HIRO_SAVE_SHOTS", "off")
+    monkeypatch.setenv("HIRO_SHOTS_KEEP_ERROR", "0")
+    for i in range(6):
+        p = tmp_path / f"{i}.jpg"
+        p.write_bytes(b"x")
+        shots.written(tmp_path, p)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["3.jpg", "4.jpg", "5.jpg"]  # 只留驾驶舱要的 3 张
+    monkeypatch.setenv("HIRO_SAVE_SHOTS", "all")
+    monkeypatch.setattr(shots, "_dirs", {})
+    for i in range(6, 10):
+        p = tmp_path / f"{i}.jpg"
+        p.write_bytes(b"x")
+        shots.written(tmp_path, p)
+    assert len(list(tmp_path.iterdir())) == 7
+    monkeypatch.delenv("HIRO_SAVE_SHOTS")
+    assert shots.mode() == "all"  # 命令行直接跑：照旧都存
+
+
+def test_drop_daily(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    a.write_bytes(b"1")
+    b.write_bytes(b"2")
+    summary = [{"task": "x", "ok": True, "before": str(a)}, {"task": "y", "ok": False, "before": str(b)}]
+    monkeypatch.setenv("HIRO_SAVE_DAILY_SHOTS", "off")
+    assert shots.drop_daily(summary) == 1 and not a.exists() and b.exists()  # 出错那项留着
+
+
+def test_child_env_has_shot_settings(hiro_home):
+    from hiro.cli.jobs import KINDS, Job
+
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    (hiro_home / "settings.json").write_text(json.dumps({"shots": "all"}), encoding="utf-8")
+    env = Job(hiro_home, KINDS["hajime"], {"command": "resume"}).child_env()
+    assert env["HIRO_SAVE_SHOTS"] == "all" and env["HIRO_SAVE_DAILY_SHOTS"] == "off"
+
+
+def test_trace_name_cannot_escape(home):
+    """job.json 里的 trace 带路径（../）时按任务编号找，删不到 traces 外面。"""
+    _job(home, "20261127-100000-aaaa", ended=time.time(), trace="../../victim")
+    j = storage.Job(home, home / "jobs" / "20261127-100000-aaaa")
+    assert j.trace == home / "work" / "traces" / "20261127-100000-aaaa"

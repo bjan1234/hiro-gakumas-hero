@@ -125,6 +125,16 @@ class Manager:
         return {"ok": True, "data": {"job": job.describe()}}
 
     def _exited(self, job: Job) -> None:
+        self._exited_report(job)
+        try:  # 设置「存储空间」：不保存截图时正常结束的删光，再按保留天数 / 总量上限清理（用户 11-28）
+            from hiro.cli import storage
+
+            storage.after_job(self.home, job.id, job.exit_code == 0 and job.state != "stopping")  # 状态这时还没改
+            storage.prune(self.home)
+        except Exception as e:  # noqa: BLE001 清理出错不影响任务
+            job.emit("log", f"清理截图没做完：{e}")
+
+    def _exited_report(self, job: Job) -> None:
         if job.kind.name in PRODUCE_KINDS:  # 对局结束：成绩摘要 + 本局模型用量（在结束事件之前）
             line, exams, hidden = "", [], False
             try:
@@ -288,6 +298,12 @@ def main() -> int:
         print("已经有一个 hiro 服务在跑", file=sys.stderr)
         return 3
     threading.Thread(target=_images_loop, args=(home,), daemon=True).start()
+    try:  # 开服务时按设置清理一次（日志天数、7 天截图、总量上限）
+        from hiro.cli import storage
+
+        threading.Thread(target=storage.prune, args=(home,), daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
     srv, token = make_server(home)
     info = write_info(home, srv.server_port, token)
     try:
