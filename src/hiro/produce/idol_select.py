@@ -89,6 +89,8 @@ def selected_by_name(texts, skin_id: str) -> bool:
 
 TAP_SETTLE = 0.8  # 点卡后顶部换成这张卡的时间（同 idol_scan）
 TAP_STEP = 100  # 点击点的行距：小于卡高（约 190），每行至少点到一次
+KNOWN_SURE = 6.0  # 点击点的裁剪图（不一定对齐）和图库这么近才算「认得出、不是目标」不点（11-28 实测错位的裁剪图对别的卡也有 9–10）
+TRIED_SAME = 3.0  # 和点过的格这么近才算同一张、不再点（11-28：用 MATCH_THRESHOLD 12 时同系列的【標】紫雲清夏点过后，【標】有村麻央被当成点过跳过）
 
 
 def _tap_points():
@@ -104,10 +106,10 @@ def tap_and_read(img, names: tuple[str, str], *, tap: Callable, ocr: Callable, s
 
     for x, y in _tap_points():
         crop = img[max(0, y - CARD_H // 2) : y + CARD_H // 2, x - CARD_W // 2 : x + CARD_W // 2]
-        if crop.shape[0] < MIN_H or idols.query(crop, threshold=MATCH_THRESHOLD) is not None:
+        if crop.shape[0] < MIN_H or idols.query(crop, threshold=KNOWN_SURE) is not None:
             continue
         desc = idols.descriptor(crop)
-        if any(0.5 * float(((d - desc) ** 2 / (d + desc + 1e-10)).sum()) < MATCH_THRESHOLD for d in tried):
+        if any(0.5 * float(((d - desc) ** 2 / (d + desc + 1e-10)).sum()) < TRIED_SAME for d in tried):
             continue
         tried.append(desc)
         tap(x, y)
