@@ -184,3 +184,37 @@ def test_write_freshness_uses_slice_scan_time_for_slice_plans(run_cli, hiro_home
     )
     code, env = run_cli("run", "start", "write-formation", "--scenario", "hajime")
     assert code == 3 and env["data"]["pending"], env
+
+
+def test_sliced_inventory_tolerates_a_few_runs(hiro_home, monkeypatch):
+    """用户 11-28：分片库存（入手排序、新的在前）扫完又打了两局，写回忆不要求重扫（新回忆只把旧的往后推几格，写的时候上下找、逐格核对）。
+    打得太多（超过 STALE_RUNS_OK）才要求重扫。"""
+    from datetime import datetime
+
+    from hiro.cli import cmd_run
+    from hiro.cli.store import Store
+
+    import pytest
+
+    hiro_home.mkdir(parents=True, exist_ok=True)
+    plan = {"created": "2026-11-28 10:00:00", "idol": {"idol_card_id": "i_card-fktn-3-000"}, "support": {"set": 16},
+            "memory": {"set": 9, "chosen": [{"cell": [3, 1], "slice": "logic:hajime"}]}}  # fmt: skip
+    path = hiro_home / "formation-plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    Store(hiro_home / "hiro.db")  # 建库
+    monkeypatch.setattr(Store, "slice_coverage", lambda self: {"logic:hajime": {"scanned_at": "2026-11-28 09:00:00"}})
+    ended = datetime.strptime("2026-11-28 11:00:00", "%Y-%m-%d %H:%M:%S").timestamp()
+
+    def runs(n):
+        for i in range(n):
+            d = hiro_home / "jobs" / f"20261128-1{i:05d}-aaaa"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "job.json").write_text(
+                json.dumps({"kind": "hajime", "state": "done", "ended_at": ended}), encoding="utf-8"
+            )
+
+    runs(2)
+    cmd_run._check_memory_freshness(path, hiro_home)  # 两局：不拦
+    runs(cmd_run.STALE_RUNS_OK + 1)
+    with pytest.raises(cmd_run.CliError, match="打完了"):
+        cmd_run._check_memory_freshness(path, hiro_home)

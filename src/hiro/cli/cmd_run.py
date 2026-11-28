@@ -115,10 +115,15 @@ def _precheck(a: dict) -> None:
 FORMATION_KINDS = ("hif", "hajime", "nia")  # 开局要走编成步骤（第 2、3 步）的模式
 
 
+# 分片库存扫描之后又打了这么多局以内，写回忆不要求重扫：每局最多多 1 份回忆、排在片的最前面，旧回忆最多挪这么多格；
+# 回忆选择页每行 3 格，写编成上下各找 SEARCH_ROWS（8）行 = 24 格，留一半余量
+STALE_RUNS_OK = 12
+
+
 def _check_memory_freshness(plan_path: Path, home: Path) -> None:
     """写回忆编成靠方案里记的库存位置（第几行第几列，按库存扫描时数的）：
     - 回忆扫描之后又打完过培育：每局多一份回忆，列表位置变了（Mac 11-24 16:44：11-23 11:22 扫的库存，
-      20:33 那局「初」之后再写，翻了 28 格没找到才停）；
+      20:33 那局「初」之后再写，翻了 28 格没找到才停）。分片库存打了 STALE_RUNS_OK 局以内不算（见上）；
     - 方案比最近一次回忆扫描还早：方案里的位置是旧库存的。
     两种都在写之前说清楚，不进游戏。没有回忆扫描记录（导入的库存）时不判断。"""
     from datetime import datetime
@@ -159,6 +164,11 @@ def _check_memory_freshness(plan_path: Path, home: Path) -> None:
             continue
         if j.get("kind") in FORMATION_KINDS and j.get("state") == "done" and (j.get("ended_at") or 0) > scanned_ts:
             played.append(j)
+    # 分片库存（按「入手」新的在前排）：之后打出的新回忆只排在每片最前面，旧回忆往后挪几格；写编成在目标行上下各找
+    # SEARCH_ROWS 行、每格点开核对，挪得不多就找得到，不用每打一局都重扫（用户 11-28）。只有整表库存（排序不按入手）或
+    # 打的局多到可能挪出搜索范围时才要求重扫
+    if played and used and len(played) <= STALE_RUNS_OK:
+        return
     if played:
         raise CliError(
             "inventory_stale",
