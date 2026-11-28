@@ -575,6 +575,8 @@ class HifCore:
         self.s.record(obs, decision=d, execution=result, timings_ms={"total": (time.monotonic() - t0) * 1000})
         return True
 
+    SHORT_READ_RETRIES = 3  # 选卡页候选没读全、决策序号越界时，重新观测几次再停
+    _short_reads = 0
     RESIDUAL_PICK_S = 30.0  # 拿卡后这么久内又出现候选完全相同的选卡页：当获得后的残留画面
     RESIDUAL_TAP = (12, 12)  # 同主循环过渡页点的空白处
     SELECT_RETRIES = 4  # 三选一候选为空时重读几次（每次等 SELECT_RETRY_WAIT 秒，约 2–3 秒）
@@ -637,7 +639,11 @@ class HifCore:
         raw = dict(raw or {})
         ids = tuple(o.get("card_id") for o in raw.get("options") or [])
         last = getattr(self, "_last_pick", None)
-        if last and ids and all(ids) and ids == last[0] and time.monotonic() - last[1] < self.RESIDUAL_PICK_S:
+        # 认出的候选都是刚才那页里的（有认不出的卡也算；淡出帧只读到一两张也算）：同样是残留
+        # （11-28 DMM 初 LEGEND：第 1 张卡认不出，原来要求全认出才比，拿完 立ち位置チェック+ 后又「选」了一次，越界停机）
+        known_ids = {x for x in ids if x}
+        residual = bool(last and known_ids and len(ids) <= len(last[0]) and known_ids <= {x for x in last[0] if x})
+        if residual and time.monotonic() - last[1] < self.RESIDUAL_PICK_S:
             # 刚拿过卡、候选（按 card_id，不看强化）完全相同：是获得后叠在原选卡页上的动画（「スター性獲得」等），不是又一次选卡
             # （mainz3 r3 04:20：又「选」了一次，账本多记一张 イメトレ+）。不选，点空白处等它过去
             self.s.recover(
@@ -700,8 +706,15 @@ class HifCore:
                 return
             d = replace(d, warnings=[*d.warnings, f"カード除去失败（{res.error}），改为拿卡"])
         i = self._pick_index(d, len(options), -1)
+        if not 0 <= i < len(options) and len(options) < 3 and self._short_reads < self.SHORT_READ_RETRIES:
+            # 候选没读全（淡入 / 淡出帧）、决策的序号越界：回主循环重新观测，不停机也不拿别的（几次都这样才停）
+            self._short_reads += 1
+            self.s.recover("missing_fields", f"选卡页只读到 {len(options)} 张候选、决策序号越界，重新观测（第 {self._short_reads} 次）")
+            sleep(1.0)
+            return
         if not 0 <= i < len(options):  # 决策和社区兜底都没给出可拿的卡：停下，不拿第 0 张（用户规则 3c）
             self._stop("SELECT_CARD", f"决策没给出可拿的候选（{d.action}，来源 {d.source}）", obs=obs, decision=d)
+        self._short_reads = 0
         self._rerolls_this_page = 0
         choice = options[i]
         self.rec.log("select_card", image=img, options=[_card_summary(o.card) for o in options], recommended=_card_summary(recommend.card) if recommend else None,
