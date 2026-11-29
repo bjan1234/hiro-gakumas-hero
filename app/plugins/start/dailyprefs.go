@@ -51,7 +51,7 @@ func (s *state) dailyLoad(h plugin.Host) {
 	s.dailySaved = s.dailyNow()
 }
 
-// dailySave 选项改了就写盘（每帧比一次，没改不写）。
+// dailySave 选项改了就写盘（每帧比一次，没改不写）。写不成时记下原因给日常页显示，下一帧再试（CodeRabbit #217）。
 func (s *state) dailySave() {
 	if s.dailyPath == "" {
 		return
@@ -60,7 +60,13 @@ func (s *state) dailySave() {
 	if now == s.dailySaved {
 		return
 	}
-	if b, err := json.MarshalIndent(now, "", "  "); err == nil && os.WriteFile(s.dailyPath, b, 0o644) == nil {
-		s.dailySaved = now
+	b, err := json.MarshalIndent(now, "", "  ")
+	if err == nil {
+		err = os.WriteFile(s.dailyPath, b, 0o644)
 	}
+	if err != nil {
+		s.dailyErr = err.Error()
+		return
+	}
+	s.dailySaved, s.dailyErr = now, ""
 }

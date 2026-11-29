@@ -87,6 +87,7 @@ type state struct {
 	dailyLoaded bool
 	dailyPath   string
 	dailySaved  dailyPrefs
+	dailyErr    string // 日常选项没存上的原因（存上了清空）
 	plan        *planBrief
 	planAt      time.Time
 
@@ -587,6 +588,9 @@ var gachaPools = [4][2]string{{"friend", "友情"}, {"sense", "感性"}, {"logic
 func (s *state) dailyOptions(c *ui.Context, h plugin.Host) {
 	s.dailyLoad(h)
 	defer s.dailySave()
+	if s.dailyErr != "" {
+		ui.Text(c, "日常选项保存失败："+s.dailyErr+"。将自动重试，未保存前重开会恢复上次设置。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
+	}
 	kit.Section(c, "竞赛对手")
 	ui.Segmented(c, &s.contestPick, "综合力最低", "第 1 位", "第 2 位", "第 3 位")
 	kit.Note(c, "每日 5 场，按列表顺序匹配对手。")

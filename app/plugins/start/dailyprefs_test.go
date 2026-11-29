@@ -50,3 +50,26 @@ func TestDailyPrefsBadValuesFallBack(t *testing.T) {
 		t.Errorf("写错的值要照缺省：%q", got)
 	}
 }
+
+// CodeRabbit #217：写不成时记下原因（日常页显示），存上了清掉。
+func TestDailyPrefsSaveErrorShown(t *testing.T) {
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "daily-prefs.json"), 0o755); err != nil { // 同名目录：写文件一定失败
+		t.Fatal(err)
+	}
+	h := plugintest.New(map[string]string{})
+	h.HomeDir = home
+	s := &state{}
+	tt := ui.NewTester(func(c *ui.Context) { s.dailyOptions(c, h) }, 700, 900)
+	tt.Frame()
+	s.contestPick = 2
+	tt.Frame()
+	if s.dailyErr == "" {
+		t.Fatal("没存上要记原因")
+	}
+	_ = os.Remove(filepath.Join(home, "daily-prefs.json"))
+	tt.Frame()
+	if s.dailyErr != "" {
+		t.Fatalf("存上了要清掉：%q", s.dailyErr)
+	}
+}
