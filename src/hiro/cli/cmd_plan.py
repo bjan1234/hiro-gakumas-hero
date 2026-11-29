@@ -55,6 +55,7 @@ def summarize(plan: dict) -> dict:
                     "attr": o.get("attr"),
                     "level": o.get("level"),
                     "level_now": o.get("level_now"),
+                    "level_reach": o.get("level_reach"),
                     "value": o.get("value"),
                     "why": (o.get("why") or [])[:4],
                     "share": o.get("share"),

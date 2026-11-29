@@ -128,12 +128,12 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
     swaps, shortages = [], []
     for attr, need in needs:
         while count(picked, attr) < need:
-            cand = next((s for s in ranked if s not in picked and attr in sp_attrs(s)), None)
-            if cand is None:
+            cands = [s for s in ranked if s not in picked and attr in sp_attrs(s)]
+            if not cands:
                 shortages.append(f"{attr} SP 卡只有 {count(picked, attr)} 张（要 {need} 张）：你没有更多 {attr} SP 卡")
                 break
 
-            def keeps_needs(s: ss.Slot, picked=picked, cand=cand, attr=attr) -> bool:
+            def keeps_needs(s: ss.Slot, cand: ss.Slot, picked=picked, attr=attr) -> bool:
                 """换下 s、换上 cand 以后：这个属性的 SP 卡要真的变多（换下的不能也是这个属性的 SP 卡，
                 否则两张同属性 SP 卡会来回换、死循环），已经够数的属性不能变得不够。"""
                 rest = [x for x in picked if x is not s] + [cand]
@@ -141,8 +141,13 @@ def choose_by_rate(inventory: dict, shares: dict[str, float], *, main: str, sub:
                     return False
                 return all(count(rest, a) >= min(n, count(picked, a)) for a, n in needs)
 
-            out_cands = [s for s in picked if keeps_needs(s)]
-            if not out_cands:
+            # 按推荐率依次试候选：排第一的换不进来（比如只有副属性 SP），后面的全属性 SP 可能换得进（CodeRabbit #214）
+            cand, out_cands = None, []
+            for c in cands:
+                if out_cands := [s for s in picked if keeps_needs(s, c)]:
+                    cand = c
+                    break
+            if cand is None:
                 shortages.append(f"{attr} SP 卡凑不到 {need} 张：换谁都会让别的属性 SP 不够")
                 break
             # 先换不是 SP 卡的，再换排名最靠后的

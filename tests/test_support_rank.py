@@ -182,3 +182,14 @@ def test_plan_writes_current_level_and_ranks_by_reachable(cards, monkeypatch):
     own = {o["support_card_id"]: o for o in r["own"]}
     assert own["s_card-3-0002"]["level"] == 1 and own["s_card-3-0002"]["level_reach"] == 60
     assert own["s_card-3-0002"]["level_now"] == 1 and own["s_card-3-0001"]["level"] == 60
+
+
+def test_tries_next_candidate_when_first_cannot_swap_in(cards):
+    """主 4 / 副 2：前 5 张是 4 张主属性 SP + 1 张副属性 SP。排第 6 的副属性 SP 换谁都会让主属性不够，
+    排第 7 的全属性 SP 换下一张主属性 SP 就两边都够（CodeRabbit #214）。"""
+    inv = _inv(*(cards(f"s_card-3-000{i}", "Da", sp=("Da",)) for i in range(1, 5)), cards("s_card-3-0005", "Vi", sp=("Vi",)),
+               cards("s_card-3-0006", "Vi", sp=("Vi",)), cards("s_card-3-0007", "Vo", sp=("Vo", "Da", "Vi")))  # fmt: skip
+    shares = {f"s_card-3-000{i}": 1 - i / 10 for i in range(1, 8)}
+    r = sr.choose_by_rate(inv, shares, main="Da", sub="Vi", need_main=4, need_sub=2)
+    assert r["sp_cards"]["Da"] == 4 and r["sp_cards"]["Vi"] == 2 and not r["shortages"]
+    assert [w["in_id"] for w in r["swaps"]] == ["s_card-3-0007"]
