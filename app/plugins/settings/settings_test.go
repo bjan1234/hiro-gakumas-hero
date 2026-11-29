@@ -849,8 +849,8 @@ func TestUserWaitSetting(t *testing.T) {
 	h := plugintest.New(map[string]string{})
 	tt := ui.NewTester(func(c *ui.Context) { p.Panel(c, h, "") }, 760, 3600)
 	tt.Frame()
-	if !tt.HasText("等你的时间") || !tt.HasText("1 分钟") {
-		t.Fatal("没有「等你的时间」")
+	if !tt.HasText("等待时间") || !tt.HasText("1 分钟") {
+		t.Fatal("没有「等待时间」")
 	}
 	if err := tt.Click("3 分钟"); err != nil {
 		t.Fatal(err)
@@ -859,7 +859,7 @@ func TestUserWaitSetting(t *testing.T) {
 	if f.s.UserWait != "180" {
 		t.Errorf("存的是 user_wait=%q", f.s.UserWait)
 	}
-	if !tt.HasText("再挑战之前先交给我 3 分钟（我点了再挑战就自己打）") {
+	if !tt.HasText("再挑战前等待 3 分钟供手动接管") {
 		t.Error("说明没跟着改")
 	}
 }
