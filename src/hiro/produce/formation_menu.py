@@ -244,6 +244,7 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
             break
     else:
         dev.snap(img, "rename-no-dialog")
+        _close_rename_dialog(dev)  # 框其实开了、只是「決定」没读到：先关掉，别留在编成页上（CodeRabbit #213）
         return "点了铅笔没弹出改名框，编成名没改"
     c = _counter(texts)
     field = (NAME_FIELD[0], int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER) if c else NAME_FIELD

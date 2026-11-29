@@ -45,7 +45,7 @@ func TestWriteFormationPassesName(t *testing.T) {
 	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
 	tt.Type("Hiro Hajime Da")
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "写进游戏"); err != nil {
+	if err := plugintest.ClickButton(tt, "写入游戏"); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.RunArgs_) != 1 || !strings.HasSuffix(strings.Join(h.RunArgs_[0], " "), "--scenario hajime --name Hiro Hajime Da") {

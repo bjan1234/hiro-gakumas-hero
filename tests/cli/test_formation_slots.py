@@ -31,8 +31,8 @@ def test_write_formation_passes_name_and_rejects_bad(run_cli, hiro_home):
     assert (
         k.argv({"scenario": "hif", "name": "-x"}, Path("."))[-1] == "--name=-x"
     )  # 以 - 开头也是一个参数（CodeRabbit #213）
-    assert "编成名改成「Hiro HIF Da」" in k.summary({"scenario": "hif", "name": "Hiro HIF Da"})
-    assert "顺便起编成名" in k.summary({"scenario": "hif"})
+    assert "编成名改为「Hiro HIF Da」" in k.summary({"scenario": "hif", "name": "Hiro HIF Da"})
+    assert "自动命名" in k.summary({"scenario": "hif"})
     import json
 
     hiro_home.mkdir(

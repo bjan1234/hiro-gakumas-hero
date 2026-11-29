@@ -78,19 +78,18 @@ def overwritable(current: str | None, ours: tuple[str, ...] | list[str] = ()) ->
         return True
     if any(o and same_name(cur, o) for o in ours):
         return True
-    words = cur.split(" ")
-    modes = {v.casefold() for v in MODE_LABEL.values()} | {m.casefold() for m in ("hif", "nia", "hajime")}
-    if 2 <= len(words) <= 3 and any(w.casefold() in modes for w in words[1:]) and bool(NAME_RE.match(cur)):
-        return True
+    # 只认「偶像名 + 模式 + 主属性」这一种程序名（有没有空格都行）；「My HIF」这类玩家名不算（CodeRabbit #213）
     return _auto_compact(cur)
 
 
 def program_names(root: str | Path, fam: str, kind: str, number: int) -> tuple[str, ...]:
     """登记里程序给这个号起过的名字（写的名字 + 写完读回来的游戏名），给 overwritable 认自己起的名字。"""
     s = ((load_registry(root).get(fam) or {}).get(kind) or {}).get(str(int(number))) or {}
-    if s.get("source") != "program":
+    name = s.get("name")
+    if s.get("source") != "program" or not name:  # 程序没改成名（玩家的名字没覆盖）：读回来的是玩家的名字，不算程序起的
         return ()
-    return tuple(n for n in (s.get("name"), s.get("game_name")) if n)
+    game = s.get("game_name")  # 读回来的名字只在和写的名字一样（OCR 容错）时才算（CodeRabbit #213）
+    return (name, game) if game and same_name(game, name) else (name,)
 
 
 def same_name(read: str | None, want: str) -> bool:
