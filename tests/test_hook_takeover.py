@@ -79,12 +79,10 @@ def test_reward_skip_without_decision_cancels_then_stops(monkeypatch):
 
 def test_reward_skip_confirmed_after_own_full_skip(monkeypatch):
     """饮料满时我们勾了「受け取らない」（_skip_incoming_drink）→「報酬スキップ」确认放行（qualify6 00:08 实机：之前误停）。"""
-    from types import SimpleNamespace as NS
-
     import hiro.produce.hif as hif
 
     clicked = []
-    monkeypatch.setattr(hif, "tpl", lambda name: NS(exists=lambda img: True))  # 确认框标题两帧都在
+    monkeypatch.setattr(hif, "_confirm_on_top", lambda img: True)  # 确认框标题两帧都在
     monkeypatch.setattr(hif, "tap", lambda name, img, click: clicked.append(name) or True)
     monkeypatch.setattr(
         hif, "device", type("D", (), {"screenshot": staticmethod(lambda: None), "click": staticmethod(lambda *a: None)})
@@ -295,3 +293,24 @@ def test_finals_retry_restarts_exam(monkeypatch):
     st._click_retry = lambda label, b, texts: "free"
     st._retry_took_effect = lambda label, **kw: True  # 考试重开的核对另有测试
     assert st._finals_retry(None, "r2") is True and st.exam_restarted is True
+
+
+def test_reward_skip_confirm_falls_back_to_ocr_button(monkeypatch):
+    """「決定」按钮模板没命中（DMM 小窗口放大后模板分数掉）：按 OCR 找右下的「決定」点它的中心。"""
+    import hiro.produce.hif as hif
+    from hiro.vision.ocr import Box, Text
+
+    clicks, rects = [], []
+    monkeypatch.setattr(hif, "tap", lambda name, img, click: False)
+    monkeypatch.setattr(hif, "device", type("D", (), {"click": staticmethod(lambda *a: clicks.append(a))}))
+
+    def find(img, match, rect=None):
+        rects.append(rect)
+        texts = [Text("キャンセル", Box(150, 1140, 290, 1180)), Text("決定", Box(460, 1140, 540, 1180))]
+        return next((t for t in texts if match(t.text)), None)
+
+    monkeypatch.setattr(hif, "find_text", find)
+    assert hif._tap_reward_skip_confirm(object()) is True
+    assert clicks == [(500, 1160)] and rects == [hif.REWARD_SKIP_CONFIRM_AREA]
+    monkeypatch.setattr(hif, "find_text", lambda img, match, rect=None: None)
+    assert hif._tap_reward_skip_confirm(object()) is False and len(clicks) == 1
