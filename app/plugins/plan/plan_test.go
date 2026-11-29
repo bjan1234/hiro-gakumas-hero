@@ -217,7 +217,7 @@ func TestRatePlanShowsShareSPAndMissing(t *testing.T) {
 		}
 		return false
 	}
-	for _, s := range []string{"推荐率 93%", "排行榜里没有", "Lv1，能升到 40", "全属性 SP", "为补 SP 换上", "声乐 SP 卡 2 / 2", "舞蹈 SP 卡 1 / 1", "缺的卡", "推荐率 92%", "舞蹈 SP", "没有", "现在顶替它的："} {
+	for _, s := range []string{"推荐率 93%", "排行榜里没有", "Lv1，能升到 40", "全属性 SP", "为补 SP 换上", "声乐 SP 卡 2 / 2", "舞蹈 SP 卡 1 / 1", "缺的卡", "推荐率 92%", "舞蹈 SP", "没有", "现在顶替它的：好吃的表情"} { // 顶替卡显示中文名（CodeRabbit #214）
 		if !has(s) {
 			t.Errorf("编成页没有 %q：%q", s, tt.Texts())
 		}

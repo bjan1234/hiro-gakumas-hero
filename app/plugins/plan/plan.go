@@ -348,7 +348,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary, compact bool) {
 						pill(c, "没有", kit.BadT, kit.Bad)
 					}
 					if m.Instead != "" {
-						ui.Text(c, "现在顶替它的："+m.Instead).FontSize(11).TextColor(kit.Ink3)
+						ui.Text(c, "现在顶替它的："+zh(m.InsteadID, m.Instead)).FontSize(11).TextColor(kit.Ink3) // 中文名优先（CodeRabbit #214）
 					}
 				})
 			}
