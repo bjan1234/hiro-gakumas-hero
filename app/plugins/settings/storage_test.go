@@ -115,3 +115,28 @@ func TestSizeText(t *testing.T) {
 		}
 	}
 }
+
+// CodeRabbit #215：读占用的途中任务开始 / 结束了，这次读回来的作废，下一帧重读。
+func TestStorageReloadWhenJobChangesDuringLoad(t *testing.T) {
+	f := &fake{s: Settings{Provider: "deepseek", WizardDone: true}, secrets: map[string]string{}, ready: true}
+	s := New(f.deps())
+	h := plugintest.New(map[string]string{"storage usage": storageJSON})
+	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { s.panel(c, h, "storage") }), 820, 4000)
+	tt.Frame()
+	st := &s.storage
+	st.loading = true // 假装还在读
+	h.Live = "20261129-000000-abcd"
+	tt.Frame()
+	if !st.stale || st.data == nil {
+		t.Fatalf("读的途中任务变了：要记过期、先留着旧数据（stale=%v）", st.stale)
+	}
+	st.loading = false
+	s.loadStorage(h) // 读完：过期的这份丢掉
+	if st.stale || st.data != nil {
+		t.Fatalf("过期的结果要丢掉（stale=%v data=%v）", st.stale, st.data != nil)
+	}
+	tt.Frame()
+	if st.data == nil {
+		t.Fatal("下一帧要重读")
+	}
+}

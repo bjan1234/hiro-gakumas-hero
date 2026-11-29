@@ -57,6 +57,7 @@ type storageState struct {
 	note    string
 	saveErr string // 「保存什么」没存上的原因
 	live    string // 上次画的时候在跑的任务：变了（任务开始 / 结束）就重读占用
+	stale   bool   // 读占用的途中任务开始 / 结束了：这次读回来的作废，再读一次（CodeRabbit #215）
 }
 
 // storageCats 是每类的名字、说明、标签、颜色（顺序同工具层）。
@@ -119,6 +120,10 @@ func (s *S) loadStorage(h plugin.Host) {
 		err := h.Call(context.Background(), []string{"storage", "usage"}).Decode(&d)
 		return func() {
 			st.loading = false
+			if st.stale {
+				st.stale, st.data = false, nil
+				return
+			}
 			if err != nil {
 				st.err = err.Error()
 				return
@@ -170,7 +175,9 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	}
 	if live := h.LiveJob(); live != st.live { // 任务开始 / 结束：占用和「在跑」都变了，重读
 		st.live = live
-		if !st.loading {
+		if st.loading {
+			st.stale = true
+		} else {
 			st.data = nil
 		}
 	}
