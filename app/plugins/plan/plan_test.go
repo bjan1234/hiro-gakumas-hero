@@ -126,7 +126,7 @@ func TestCardWarnsWhenSetMissingAndShowsNotes(t *testing.T) {
 	}
 }
 
-// CodeRabbit #88：编成页「重新出方案」要能填编成号（不打字的玩家也能补上），读过编成位时列出空着的号一点就填
+// CodeRabbit #88：编成页「重新生成」要能填编成号（不打字的玩家也能补上），读过编成位时列出空着的号一点就填
 func TestRegeneratePlanWithSetNumbers(t *testing.T) {
 	h := plugintest.New(map[string]string{
 		"plan show":       strings.Replace(strings.Replace(planJSON, `"set":2`, `"set":null`, 1), `"set":1`, `"set":null`, 1),
@@ -157,7 +157,7 @@ func TestRegeneratePlanWithSetNumbers(t *testing.T) {
 		}
 	}
 	if !strings.Contains(got, "--support-set 3") || !strings.Contains(got, "--memory-set 7") {
-		t.Errorf("重新出方案没带编成号：%q", got)
+		t.Errorf("重新生成没带编成号：%q", got)
 	}
 }
 
@@ -224,14 +224,14 @@ func TestRatePlanShowsShareSPAndMissing(t *testing.T) {
 	}
 }
 
-// 重新出方案带上模式（按这个模式的排行榜选）和 SP 卡数量。
+// 「重新生成」带上模式（按这个模式的排行榜选）和 SP 卡数量。
 func TestReplanPassesModeAndSP(t *testing.T) {
 	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`,
 		"plan formation": `{"ok":true}`, "info formations": `{"items":[]}`})
 	p := New()
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "重新出方案"); err != nil {
+	if err := plugintest.ClickButton(tt, "重新生成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -242,11 +242,11 @@ func TestReplanPassesModeAndSP(t *testing.T) {
 		}
 	}
 	if !strings.Contains(got, "--mode hajime --sp-main 2 --sp-sub 1") {
-		t.Errorf("重新出方案：%q", got)
+		t.Errorf("重新生成：%q", got)
 	}
 }
 
-// 自检：编成页的模式缺省跟着现在的方案走（原来缺省是初，H.I.F 的方案点「重新出方案」会出一份初的）。
+// 自检：编成页的模式缺省跟着现在的方案走（原来缺省是初，H.I.F 的方案点「重新生成」会出一份初的）。
 func TestReplanModeFollowsCurrentPlan(t *testing.T) {
 	h := plugintest.New(map[string]string{"plan show": strings.Replace(planJSON, `"created"`, `"mode":"hif","created"`, 1),
 		"catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "plan formation": `{"ok":true}`, "info formations": `{"items":[]}`})
@@ -254,7 +254,7 @@ func TestReplanModeFollowsCurrentPlan(t *testing.T) {
 	tt := ui.NewTester(plugintest.PanelView(func(c *ui.Context) { p.Panel(c, h, "") }), 900, 1600)
 	tt.Frame()
 	tt.Frame()
-	if err := plugintest.ClickButton(tt, "重新出方案"); err != nil {
+	if err := plugintest.ClickButton(tt, "重新生成"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -264,7 +264,7 @@ func TestReplanModeFollowsCurrentPlan(t *testing.T) {
 			got = strings.Join(c, " ")
 		}
 	}
-	if !strings.Contains(got, "--mode hif") || !tt.HasText("写进游戏（H.I.F）") {
+	if !strings.Contains(got, "--mode hif") || !tt.HasText("写入游戏（H.I.F）") {
 		t.Errorf("模式没跟着方案：%q", got)
 	}
 }

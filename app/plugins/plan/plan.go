@@ -440,7 +440,7 @@ func (s *state) load(h plugin.Host) {
 			}
 			s.err, s.plan = "", &p
 			if !s.modeSet && p.Mode != "" {
-				// 模式缺省跟着现在的方案走（自检：原来缺省是初，H.I.F 用户不改就点「重新出方案」会出一份初的）
+				// 模式缺省跟着现在的方案走（自检：原来缺省是初，H.I.F 用户不改就点「重新生成」会出一份初的）
 				for i, x := range scenarios {
 					if x[0] == p.Mode {
 						s.scenario = i
@@ -452,7 +452,7 @@ func (s *state) load(h plugin.Host) {
 	})
 }
 
-// setInputs 是「重新出方案」里的两个编成号输入；读过编成位时列出空着的号，点一下就填。
+// setInputs 是「重新生成」里的两个编成号输入；读过编成位时列出空着的号，点一下就填。
 func (s *state) setInputs(c *ui.Context, h plugin.Host) {
 	if !s.slotsLoaded {
 		s.slotsLoaded = true
