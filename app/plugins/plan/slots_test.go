@@ -48,7 +48,7 @@ func TestWriteFormationPassesName(t *testing.T) {
 	if err := plugintest.ClickButton(tt, "写入游戏"); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.RunArgs_) != 1 || !strings.HasSuffix(strings.Join(h.RunArgs_[0], " "), "--scenario hajime --name Hiro Hajime Da") {
+	if len(h.RunArgs_) != 1 || !strings.HasSuffix(strings.Join(h.RunArgs_[0], " "), "--scenario hajime --name=Hiro Hajime Da") {
 		t.Errorf("写编成：%v", h.RunArgs_)
 	}
 	for in, bad := range map[string]bool{"": false, "off": false, "広 HIF": true, "ABCDEFGHIJKLMNO": true, "Hiro_HIF-Da.1": false} {

@@ -441,7 +441,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入指定编成位").Disabled(CheckName(s.name) != "").Clicked() {
 			args := []string{"run", "start", "write-formation", "--scenario", sc}
 			if n := strings.TrimSpace(s.name); n != "" {
-				args = append(args, "--name", n)
+				args = append(args, "--name="+n) // 一个参数：「-」开头的名字不会被 argparse 当成选项（#213 review）
 			}
 			h.RunArgs("写入 "+scenarios[s.scenario][1]+" 编成", args)
 		}
