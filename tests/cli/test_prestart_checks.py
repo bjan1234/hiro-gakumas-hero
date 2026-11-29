@@ -220,7 +220,7 @@ def test_sliced_inventory_tolerates_a_few_runs(hiro_home, monkeypatch):
     runs(2)
     cmd_run._check_memory_freshness(path, hiro_home)  # 两局：不拦
     runs(cmd_run.STALE_NEW_OK + 1)
-    with pytest.raises(cmd_run.CliError, match="打完了"):
+    with pytest.raises(cmd_run.CliError, match="已完成"):
         cmd_run._check_memory_freshness(path, hiro_home)
 
 
@@ -257,5 +257,5 @@ def test_hif_runs_count_two_memories(hiro_home, monkeypatch):
         p.write_text(p.read_text(encoding="utf-8").replace('"hajime"', '"hif"'), encoding="utf-8")
     import pytest
 
-    with pytest.raises(cmd_run.CliError, match="约多了 2 份"):
+    with pytest.raises(cmd_run.CliError, match="约新增 2 份"):
         cmd_run._check_memory_freshness(hiro_home / "formation-plan.json", hiro_home)
