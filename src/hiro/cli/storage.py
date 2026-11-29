@@ -33,6 +33,9 @@ LOG_SUFFIXES = (".log", ".out", ".err", ".txt")  # 「日志保留天数」删�
 STALE_RUNNING_S = DAY  # job.json 还写着在跑、但开始超过一天：服务没收尾（崩了），不当在跑
 
 
+CAP_CHOICES = ("1", "2", "5", "10", "20", "0")  # 设置页「自动清理上限」能选的（GB）
+
+
 def _settings(home: Path) -> dict:
     try:
         s = json.loads((Path(home) / "settings.json").read_text(encoding="utf-8"))
@@ -54,7 +57,7 @@ def prefs(home: Path) -> dict:
         "daily_shots": pick("daily_shots", ("off", "7d", "all"), "off"),
         "keep_error": not s.get("error_shots_off", False),
         "log_days": int(pick("log_days", ("7", "30", "0"), "30")),
-        "cap_gb": int(pick("storage_cap", ("1", "2", "5", "0"), "2")),
+        "cap_gb": int(pick("storage_cap", CAP_CHOICES, "2")),  # 自动清理上限（GB），0 = 不限；缺省 2 GB（用户 11-29）
     }
 
 
@@ -144,7 +147,12 @@ class Job:
         return time.time() - self.started < STALE_RUNNING_S
 
     def shot_paths(self) -> list[Path]:
-        out = [p for p in self.dir.iterdir() if p.is_dir()] if self.dir.is_dir() else []
+        # 任务目录下的子目录是截图；放着 out.json 的是一键全收集各步的结果，不算截图、不删（#215 review）
+        out = (
+            [p for p in self.dir.iterdir() if p.is_dir() and not (p / "out.json").is_file()]
+            if self.dir.is_dir()
+            else []
+        )
         if (self.trace / "frames").is_dir():
             out.append(self.trace / "frames")
         return out + self.daily_dirs
@@ -178,12 +186,17 @@ def _jobs(home: Path) -> list[Job]:
 def _locked(jobs: list[Job]) -> set[str]:
     """记录不能删的任务：在跑的；每种培育最近一次打完（done）之后的所有任务（能接着打：续打要读前面每一段的对局记录，
     选过的卡、打过的考试都从那里来。11-28 review：原来只锁最近一个，续打过一次的局，前一段可以被「整局删掉」）。"""
+    from hiro.cli.jobs import RESUME_CHAIN, RESUME_CHAIN_MAX_AGE_S
+
     out = {j.id for j in jobs if j.running}
-    for kind in PRODUCE_KINDS:
+    now = time.time()
+    # 只锁续打真会接上的：hif / hajime / nia（偶像之路续打不读上一段），且停下不超过两天（再早的续打也不接，#215 review）
+    for kind in RESUME_CHAIN:
         for j in reversed([j for j in jobs if j.kind == kind]):
             if j.state == "done":
                 break
-            out.add(j.id)
+            if now - (j.ended or j.started) <= RESUME_CHAIN_MAX_AGE_S:
+                out.add(j.id)
     return out
 
 
@@ -278,6 +291,11 @@ def _drop_shots(j: Job) -> int:
     return sum(_rm(p) for p in j.shot_paths()) + _rm(j.review_path())
 
 
+def _drop_frames(j: Job) -> int:
+    """自动清理用：只删截图，复盘页留着（复盘页里的分数和决策删了就只能按记录重生成，#215 review）。"""
+    return sum(_rm(p) for p in j.shot_paths())
+
+
 def delete(home: Path, ids: list[str], what: str) -> dict:
     """what = shots：截图和复盘页；all：整个任务（在跑的不动；能接着打的只删截图）。"""
     if what not in ("shots", "all"):
@@ -352,7 +370,7 @@ def prune(home: Path, now: float | None = None) -> dict:
         for j in jobs:  # 旧的在前
             if total <= p["cap_gb"] * GB:
                 break
-            got = _drop_shots(j)
+            got = _drop_frames(j)
             total -= got
             freed += got
     return {"freed": freed}

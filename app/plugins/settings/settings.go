@@ -58,7 +58,7 @@ type Settings struct {
 	// hiro.brain.formation_plan.reserved_on 读）。关掉后回到挑空位、都满了停下问。
 	FormationAnySlot bool `json:"formation_any_slot,omitempty"`
 	// 存储空间（11-28 设置「存储空间」页；hiro.cli.storage 读）：Shots / DailyShots：""（= off，缺省不保存）/ 7d / all；
-	// ErrorShotsOff：截图不保存时出错也不留画面；LogDays：""（= 30）/ 7 / 0（不删）；StorageCap：""（= 2 GB）/ 1 / 5 / 0（不限）
+	// ErrorShotsOff：截图不保存时出错也不留画面；LogDays：""（= 30）/ 7 / 0（不删）；StorageCap（自动清理上限）：""（= 2 GB）/ 1 / 5 / 10 / 20 / 0（不自动清理）
 	Shots         string `json:"shots,omitempty"`
 	DailyShots    string `json:"daily_shots,omitempty"`
 	ErrorShotsOff bool   `json:"error_shots_off,omitempty"`

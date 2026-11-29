@@ -126,13 +126,20 @@ class Manager:
 
     def _exited(self, job: Job) -> None:
         self._exited_report(job)
-        try:  # 设置「存储空间」：不保存截图时正常结束的删光，再按保留天数 / 总量上限清理（用户 11-28）
-            from hiro.cli import storage
+        # 设置「存储空间」：不保存截图时正常结束的删光，再按保留天数 / 自动清理上限清理（用户 11-28）。
+        # 放到后台线程：清理要遍历整个 HIRO_HOME、可能删几个 GB，同步跑会卡住结束事件和状态，这期间开不了下一个任务（#215 review）
+        ok = job.exit_code == 0 and job.state != "stopping"  # 状态这时还没改
 
-            storage.after_job(self.home, job.id, job.exit_code == 0 and job.state != "stopping")  # 状态这时还没改
-            storage.prune(self.home)
-        except Exception as e:  # noqa: BLE001 清理出错不影响任务
-            job.emit("log", f"清理截图没做完：{e}")
+        def clean() -> None:
+            try:
+                from hiro.cli import storage
+
+                storage.after_job(self.home, job.id, ok)
+                storage.prune(self.home)
+            except Exception as e:  # noqa: BLE001 清理出错不影响任务
+                job.emit("log", f"清理截图没做完：{e}")
+
+        threading.Thread(target=clean, daemon=True).start()
 
     def _exited_report(self, job: Job) -> None:
         if job.kind.name in PRODUCE_KINDS:  # 对局结束：成绩摘要 + 本局模型用量（在结束事件之前）

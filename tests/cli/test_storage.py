@@ -259,3 +259,36 @@ def test_agent_cannot_run_storage_deletes():
     from hiro.cli.main import AGENT_READONLY_DENY
 
     assert {"storage delete", "storage clear-cache", "storage prune"} <= AGENT_READONLY_DENY
+
+
+# ---- 11-29 审查 / 用户定 ----
+
+
+def test_cap_cleanup_keeps_review_page(home, monkeypatch):
+    """自动清理上限只删截图，复盘页留着；能选 10 / 20 GB（用户 11-29：缺省 2 GB）。"""
+    d = _job(home, "20261120-100000-a", ended=time.time(), frames=10, review=True)
+    _job(home, "20261121-100000-b", ended=time.time(), frames=10)
+    (home / "settings.json").write_text(json.dumps({"shots": "all", "storage_cap": "1"}), encoding="utf-8")
+    monkeypatch.setattr(storage, "GB", 20000)
+    storage.prune(home)
+    assert not (d / "frames").exists() and (d / "review.html").exists()
+    (home / "settings.json").write_text(json.dumps({"storage_cap": "20"}), encoding="utf-8")
+    assert storage.prefs(home)["cap_gb"] == 20
+
+
+def test_resume_lock_expires_and_skips_tower(home):
+    """「能接着打」只锁续打真会接上的：停下两天以内的 hif / hajime / nia；更早的、偶像之路的都能整局删。"""
+    old = time.time() - 3 * 86400
+    _job(home, "20261120-090000-aaaa", state="failed", ended=old, started=old)
+    _job(home, "20261127-090000-bbbb", kind="tower", state="failed", ended=time.time())
+    rows = {r["id"]: r for r in storage.usage(home)["jobs"]}
+    assert not rows["20261120-090000-aaaa"]["resumable"] and not rows["20261127-090000-bbbb"]["resumable"]
+
+
+def test_collect_all_step_dirs_are_not_shots(home):
+    """一键全收集各步的结果目录（放着 out.json）不当截图删。"""
+    d = _job(home, "20261127-100000-aaaa", kind="collect-all", ended=time.time())
+    (d / "1-idols").mkdir()
+    (d / "1-idols" / "out.json").write_text("{}", encoding="utf-8")
+    storage.delete(home, ["20261127-100000-aaaa"], "shots")
+    assert (d / "1-idols" / "out.json").exists() and not (d / "frames").exists()

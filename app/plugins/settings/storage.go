@@ -266,7 +266,7 @@ func (s *S) storageTotals(c *ui.Context, d *storageData) {
 var shotChoices = []string{"off", "7d", "all"}
 
 var shotNotes = []string{
-	"只存对局记录（文字，很小）：续打、成绩、复盘页的分数和决策照常有，复盘页没有画面。",
+	"正常打完的局只存对局记录（文字，很小）：续打、成绩、复盘页的分数和决策照常有，复盘页没有画面；出错 / 被停下的局按下面的勾选留最后 30 张画面。",
 	"7 天前的截图每天自动删；对局记录不删。",
 	"每一步都存画面，一局初约 400–500 MB。开发、查识别问题时用。",
 }
@@ -307,14 +307,14 @@ func (s *S) storagePrefs(c *ui.Context) {
 		ui.Text(c, "运行日志保留").FontSize(kit.FSmall).TextColor(kit.Ink2)
 		ui.Select(c, &logSel, logOpts).Label("运行日志保留")
 	})
-	capOpts := []string{"1 GB", "2 GB", "5 GB", "不限"}
-	capVals := []string{"1", "", "5", "0"}
+	capOpts := []string{"1 GB", "2 GB（缺省）", "5 GB", "10 GB", "20 GB", "不自动清理"}
+	capVals := []string{"1", "", "5", "10", "20", "0"}
 	capSel := capOpts[choiceIndex(cur.StorageCap, capVals, 1)]
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("storage-cap").Children(func() {
-		ui.Text(c, "总量上限").FontSize(kit.FSmall).TextColor(kit.Ink2)
-		ui.Select(c, &capSel, capOpts).Label("总量上限")
+		ui.Text(c, "自动清理上限").FontSize(kit.FSmall).TextColor(kit.Ink2)
+		ui.Select(c, &capSel, capOpts).Label("自动清理上限")
 	})
-	kit.Note(c, "超过上限时先删最旧的截图。对局记录、正在跑的局不会被自动删。")
+	kit.Note(c, "总占用超过上限时，从最旧的局开始删截图，直到降到上限以下（用户 11-29）。对局记录、复盘页、正在跑的局不会被自动删。")
 
 	st.Shots = shotChoices[shots]
 	if st.Shots == "off" {
