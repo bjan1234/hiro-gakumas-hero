@@ -114,7 +114,16 @@ def test_start_failure_releases_keep_awake(hiro_home, monkeypatch):
     k = keep_awake.KeepAwake(_B(), grace=0, clock=lambda: 0.0)
     k._ensure_thread = lambda: None
     monkeypatch.setattr(keep_awake, "shared", lambda: k)
-    monkeypatch.setattr(jobs.subprocess, "Popen", lambda *a, **kw: type("P", (), {"pid": 1, "stdout": None})())
+    killed = []
+
+    class P:
+        pid, stdout = 1, None
+
+        def wait(self, timeout=None):
+            return -9
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", lambda *a, **kw: P())
+    monkeypatch.setattr(jobs, "_signal_tree", lambda proc, kill=False: killed.append(kill))
     job = jobs.Job(hiro_home, jobs.KINDS["selftest"], {})
 
     def boom():
@@ -123,4 +132,4 @@ def test_start_failure_releases_keep_awake(hiro_home, monkeypatch):
     monkeypatch.setattr(job, "_save", boom)
     with pytest.raises(OSError):
         job.start()
-    assert k._n == 0
+    assert k._n == 0 and killed == [True]  # 子进程先结束（不留孤儿），再放开防睡眠

@@ -908,10 +908,17 @@ class Job:
             pumping = True
             threading.Thread(target=self._tail_trace, daemon=True).start()
         except BaseException:
-            # 存盘 / 起线程出错（磁盘满等）：_pump 没跑起来就没人释放，机器会一直不睡（#216 review）
-            if not pumping and (awake := self._awake) is not None:
-                self._awake = None
-                awake.release()
+            # 存盘 / 起线程出错（磁盘满等）：_pump 没跑起来就没人收尾——子进程（连同下一层）先结束、等它退出，
+            # 再释放防睡眠，不然子进程成孤儿接着点游戏、机器一直不睡（#216 review / CodeRabbit）
+            if not pumping:
+                try:
+                    _signal_tree(self.proc, kill=True)
+                    self.proc.wait(STOP_GRACE)
+                except Exception:  # noqa: BLE001, S110  结束不了也要放开防睡眠
+                    pass
+                if (awake := self._awake) is not None:
+                    self._awake = None
+                    awake.release()
             raise
 
     def _read_steps(self) -> None:
