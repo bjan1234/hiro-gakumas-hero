@@ -74,3 +74,32 @@ def test_thread_holds_and_releases_for_real():
             break
         time.sleep(0.02)
     assert b.calls == ["hold", "release"]
+
+
+def test_backend_falls_back_when_windows_api_missing(monkeypatch):
+    """sys.platform 被改成 win32、却没有 ctypes.windll（Linux CI 上测 Windows 分支）：不防睡眠，不让任务起不来。"""
+    import ctypes
+
+    from hiro.cli import keep_awake
+
+    monkeypatch.setattr(keep_awake.sys, "platform", "win32")
+    monkeypatch.delattr(ctypes, "windll", raising=False)
+    assert keep_awake._backend() is None
+
+
+def test_mac_caffeinate_follows_service_pid(monkeypatch):
+    """caffeinate 带 -w 服务进程号：服务被杀时它也结束（CodeRabbit #216）。"""
+    import os
+
+    from hiro.cli import keep_awake
+
+    seen = []
+
+    class P:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(keep_awake.shutil, "which", lambda name: "/usr/bin/caffeinate")
+    monkeypatch.setattr(keep_awake.subprocess, "Popen", lambda argv, **kw: seen.append(argv) or P())
+    assert keep_awake._Mac().hold()
+    assert seen == [["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())]]

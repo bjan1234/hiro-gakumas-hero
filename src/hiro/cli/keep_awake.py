@@ -59,8 +59,9 @@ class _Mac:
             exe = shutil.which("caffeinate")
             if exe is None:
                 return False
-            self._proc = subprocess.Popen([exe, "-i"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL)  # fmt: skip
+            # -w 服务进程号：服务被杀、没走到 release 时 caffeinate 也跟着结束（CodeRabbit #216）
+            self._proc = subprocess.Popen([exe, "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
         return True
 
     def release(self) -> None:
@@ -70,10 +71,13 @@ class _Mac:
 
 
 def _backend():
-    if sys.platform == "win32":
-        return _Windows()
-    if sys.platform == "darwin":
-        return _Mac()
+    try:
+        if sys.platform == "win32":
+            return _Windows()
+        if sys.platform == "darwin":
+            return _Mac()
+    except (AttributeError, OSError) as e:  # 拿不到系统接口（测试里改了 sys.platform 之类）：不防睡眠，不影响任务
+        logger.info("防睡眠用不了：%r", e)
     return None
 
 
