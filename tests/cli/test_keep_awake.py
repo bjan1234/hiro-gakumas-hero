@@ -103,3 +103,24 @@ def test_mac_caffeinate_follows_service_pid(monkeypatch):
     monkeypatch.setattr(keep_awake.subprocess, "Popen", lambda argv, **kw: seen.append(argv) or P())
     assert keep_awake._Mac().hold()
     assert seen == [["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())]]
+
+
+def test_start_failure_releases_keep_awake(hiro_home, monkeypatch):
+    """#216 review：取得防睡眠之后存盘 / 起线程出错（磁盘满等），_pump 没跑起来：要当场释放，不然机器一直不睡。"""
+    from hiro.cli import jobs
+
+    import pytest
+
+    k = keep_awake.KeepAwake(_B(), grace=0, clock=lambda: 0.0)
+    k._ensure_thread = lambda: None
+    monkeypatch.setattr(keep_awake, "shared", lambda: k)
+    monkeypatch.setattr(jobs.subprocess, "Popen", lambda *a, **kw: type("P", (), {"pid": 1, "stdout": None})())
+    job = jobs.Job(hiro_home, jobs.KINDS["selftest"], {})
+
+    def boom():
+        raise OSError("磁盘满")
+
+    monkeypatch.setattr(job, "_save", boom)
+    with pytest.raises(OSError):
+        job.start()
+    assert k._n == 0

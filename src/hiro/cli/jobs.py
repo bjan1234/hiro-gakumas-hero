@@ -898,12 +898,21 @@ class Job:
         self._awake = keep_awake.shared()  # 跑着时不让系统自动睡眠；结束后再撑 2 分钟（跑完关游戏要几秒）
         if self._awake is not None:
             self._awake.acquire()
-        self._save()
-        self._tail_pos = 0
-        self._frame_pos, self._frame_at, self._frame_pending = 0, 0.0, None
-        self._tail_lock = threading.Lock()
-        threading.Thread(target=self._pump, daemon=True).start()
-        threading.Thread(target=self._tail_trace, daemon=True).start()
+        pumping = False  # _pump 起来以后由它的 finally 释放防睡眠
+        try:
+            self._save()
+            self._tail_pos = 0
+            self._frame_pos, self._frame_at, self._frame_pending = 0, 0.0, None
+            self._tail_lock = threading.Lock()
+            threading.Thread(target=self._pump, daemon=True).start()
+            pumping = True
+            threading.Thread(target=self._tail_trace, daemon=True).start()
+        except BaseException:
+            # 存盘 / 起线程出错（磁盘满等）：_pump 没跑起来就没人释放，机器会一直不睡（#216 review）
+            if not pumping and (awake := self._awake) is not None:
+                self._awake = None
+                awake.release()
+            raise
 
     def _read_steps(self) -> None:
         with self._tail_lock:  # 跟读线程和收尾都会调
