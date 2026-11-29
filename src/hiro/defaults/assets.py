@@ -49,7 +49,8 @@ def repo_pack_dir(repo_root: Path | None = None) -> Path | None:
     return None
 
 
-_OVERLAYS: dict[tuple[str, str, str], Path] = {}
+_OVERLAYS: dict[tuple[str, str, str], tuple[Path, float]] = {}
+OVERLAY_RECHECK_S = 60.0  # 同一进程里多久再核一次指纹（服务后台补了新图，长跑的进程也能用上，CodeRabbit #212）
 
 
 def _png_stamp(*folders: Path) -> str:
@@ -71,10 +72,12 @@ def _overlay(base: Path | None, extra: Path | None, out: Path) -> Path | None:
         return base
     if base is None:
         return extra
-    key = (str(base), str(extra), str(out))
-    if key in _OVERLAYS:
-        return _OVERLAYS[key]
     import shutil
+    import time
+
+    key = (str(base), str(extra), str(out))
+    if (hit := _OVERLAYS.get(key)) is not None and time.monotonic() - hit[1] < OVERLAY_RECHECK_S:
+        return hit[0]
 
     stamp = _png_stamp(base, extra)
     mark = out / ".stamp"
@@ -98,7 +101,7 @@ def _overlay(base: Path | None, extra: Path | None, out: Path) -> Path | None:
             tmp.replace(out)
     except OSError:
         return base  # 合并不了（权限 / 磁盘）：照旧只用原图
-    _OVERLAYS[key] = out
+    _OVERLAYS[key] = (out, time.monotonic())
     return out
 
 

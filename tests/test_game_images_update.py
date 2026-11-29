@@ -102,3 +102,38 @@ def test_overlay_merges_extra_after_pinned(env, monkeypatch):
     os.utime(env / "idol_cards" / "c_0.png", (2e9, 2e9))
     monkeypatch.setattr(da, "_OVERLAYS", {})  # 新进程
     assert (src.game_data("idol_cards") / "c_0.png").read_bytes() == b"pinned c"
+
+
+def test_missing_zip_is_retried_next_day(env):
+    """manifest 列了缺图、但这次发布还没有对应压缩包：不记这个版本，次日再试（CodeRabbit #212）。"""
+    md5s = {"new_0.png": hashlib.md5(b"new card").hexdigest()}
+    calls = []
+    get = _fake_get({}, md5s, calls)
+
+    def no_zip(url, timeout=60):
+        body = get(url, timeout)
+        if url == gu.API:
+            rel = json.loads(body)
+            rel[1]["assets"] = [a for a in rel[1]["assets"] if a["name"] != "idol_cards.zip"]
+            return json.dumps(rel).encode()
+        return body
+
+    gu.update(get=no_zip, now=lambda: 1e9)
+    state = json.loads((env.parent / "game_data_extra" / gu.STATE).read_text(encoding="utf-8"))
+    assert state["tag"] is None
+
+
+def test_overlay_picks_up_new_extra_in_same_process(env, monkeypatch):
+    """服务后台补了新图：同一进程过了 OVERLAY_RECHECK_S 再取，合并目录里就有（CodeRabbit #212）。"""
+    from hiro.defaults import assets as da
+    from hiro.defaults.assets import PublicAssetSource
+
+    monkeypatch.setattr(da, "_OVERLAYS", {})
+    monkeypatch.setattr(da, "OVERLAY_RECHECK_S", 0.0)
+    extra = env.parent / "game_data_extra" / "idol_cards"
+    extra.mkdir(parents=True)
+    (extra / "b_0.png").write_bytes(b"new b")
+    src = PublicAssetSource(kaa_game_data=env, bundled_assets="0")
+    assert not (src.game_data("idol_cards") / "c_0.png").exists()
+    (extra / "c_0.png").write_bytes(b"new c")
+    assert (src.game_data("idol_cards") / "c_0.png").read_bytes() == b"new c"

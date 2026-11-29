@@ -129,6 +129,7 @@ def update(*, force: bool = False, get=_get, now=time.time) -> dict:
             if not want:
                 continue
             if (zip_url := _asset(rel, f"{cat}.zip")) is None:
+                short = True  # 这次没有压缩包：不记版本，上游补上以后次日再试（CodeRabbit #212）
                 continue
             logger.info("公开游戏图：%s 缺 %d 张，从 %s 补", cat, len(want), tag)
             added[cat] = extract(get(zip_url, timeout=600), want, extra / cat)
@@ -156,6 +157,10 @@ def update_quietly() -> None:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from hiro.cli import paths
+    from hiro.cli.home import hiro_home
+
+    paths.apply_to_process(hiro_home())  # 游戏图路径和服务 / 任务一致（不随当前目录走，CodeRabbit #212）
     res = update(force="--force" in sys.argv)
     added = res.get("added") or {}
     if res.get("skipped"):
