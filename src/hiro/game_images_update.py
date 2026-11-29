@@ -69,18 +69,19 @@ def _asset(rel: dict, name: str) -> str | None:
     return next((a["browser_download_url"] for a in rel.get("assets", []) if a.get("name") == name), None)
 
 
-def missing(manifest: dict, category: str, have: set[str]) -> dict[str, str]:
-    """manifest 里这一类、本地（原目录 + 补图目录）没有的：{文件名: md5}。"""
+def missing(manifest: dict, category: str, have: set[str]) -> dict[str, tuple[str, int | None]]:
+    """manifest 里这一类、本地（原目录 + 补图目录）没有的：{文件名: (md5, 大小)}。没有 md5 的不收（没法校验，#212 review）。"""
     out = {}
     for key, meta in (manifest.get("files") or {}).items():
         cat, _, name = key.partition("/")
-        if cat == category and name and "/" not in name and name not in have:
-            out[name] = meta.get("md5", "")
+        if cat == category and name and "/" not in name and name not in have and (md5 := meta.get("md5")):
+            size = meta.get("size")
+            out[name] = (str(md5), int(size) if isinstance(size, int) else None)
     return out
 
 
-def extract(data: bytes, want: dict[str, str], dest: Path) -> list[str]:
-    """zip 里 want 列出的文件（按文件名，不管包里的目录），md5 对得上才写进 dest。返回写了哪些。"""
+def extract(data: bytes, want: dict[str, tuple[str, int | None]], dest: Path) -> list[str]:
+    """zip 里 want 列出的文件（按文件名，不管包里的目录），大小和 md5 对得上才写进 dest。返回写了哪些。"""
     dest.mkdir(parents=True, exist_ok=True)
     wrote = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -88,8 +89,14 @@ def extract(data: bytes, want: dict[str, str], dest: Path) -> list[str]:
             name = Path(info.filename).name  # 只取文件名：防止解压到目录外
             if info.is_dir() or name not in want:
                 continue
+            md5, size = want[name]
+            if (
+                size is not None and info.file_size != size
+            ):  # 先比大小再读：坏包 / 异常大的文件不读进内存（#212 review）
+                logger.warning("补图 %s 大小对不上（%d ≠ %d），跳过", name, info.file_size, size)
+                continue
             blob = z.read(info)
-            if want[name] and hashlib.md5(blob).hexdigest() != want[name]:  # noqa: S324  上游 manifest 用的就是 md5
+            if hashlib.md5(blob).hexdigest() != md5:  # noqa: S324  上游 manifest 用的就是 md5
                 logger.warning("补图 %s md5 对不上，跳过", name)
                 continue
             tmp = dest / (name + ".part")
@@ -112,6 +119,12 @@ def update(*, force: bool = False, get=_get, now=time.time) -> dict:
     st = _state(extra)
     if not force and now() - float(st.get("checked_at") or 0) < CHECK_EVERY_S:
         return {"checked": False, "skipped": "一天内查过", "tag": st.get("tag")}
+    # 先记下「查过了」（版本照旧）：下载失败、补图目录写不进、上游限流时也一天才再试一次，不每小时重下整包（#212 review）
+    try:
+        extra.mkdir(parents=True, exist_ok=True)
+        (extra / STATE).write_text(json.dumps({**st, "checked_at": now()}, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        return {"checked": False, "skipped": f"补图目录写不进：{e}", "tag": st.get("tag")}
     rel = latest_release(json.loads(get(API)))
     if rel is None:
         return {"checked": True, "skipped": "上游没有数据发布", "tag": None}
@@ -124,7 +137,12 @@ def update(*, force: bool = False, get=_get, now=time.time) -> dict:
             return {"checked": True, "skipped": f"{tag} 没有 manifest.json", "tag": tag}
         manifest = json.loads(get(man_url))
         for cat in CATEGORIES:
-            have = {p.name for d in (base_dir() / cat, extra / cat) if d.is_dir() for p in d.iterdir()}
+            base = base_dir() / cat
+            if not (base.is_dir() and any(base.iterdir())):
+                # 钉住版本的原图还没装好：不补（不然整套拉上游最新、没回归过的图，#212 review），等装好以后再补
+                logger.info("公开游戏图：%s 原图还没装好，这次不补", cat)
+                continue
+            have = {p.name for d in (base, extra / cat) if d.is_dir() for p in d.iterdir()}
             want = missing(manifest, cat, have)
             if not want:
                 continue

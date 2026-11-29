@@ -137,3 +137,40 @@ def test_overlay_picks_up_new_extra_in_same_process(env, monkeypatch):
     assert not (src.game_data("idol_cards") / "c_0.png").exists()
     (extra / "c_0.png").write_bytes(b"new c")
     assert (src.game_data("idol_cards") / "c_0.png").read_bytes() == b"new c"
+
+
+# ---- #212 review ----
+
+
+def test_failed_download_backs_off_a_day(env):
+    """下载失败（没网、限流、补图目录写不进）也记下查过：一天内不再重下整包。"""
+    calls = []
+
+    def boom(url, timeout=60):
+        calls.append(url)
+        raise OSError("没网")
+
+    with pytest.raises(OSError):
+        gu.update(get=boom, now=lambda: 1e9)
+    calls.clear()
+    assert gu.update(get=boom, now=lambda: 1e9 + 3600)["checked"] is False and calls == []
+
+
+def test_no_pinned_base_no_extra(env):
+    """钉住版本的原图还没装好：这一类不补（不拉整套上游最新的图）。"""
+    for p in (env / "idol_cards").iterdir():
+        p.unlink()
+    files = {"new_0.png": b"new card"}
+    md5s = {"new_0.png": hashlib.md5(b"new card").hexdigest()}
+    res = gu.update(get=_fake_get(files, md5s, []), now=lambda: 1e9)
+    assert res["added"] == {} and not (env.parent / "game_data_extra" / "idol_cards" / "new_0.png").exists()
+
+
+def test_missing_md5_or_wrong_size_not_written(env, tmp_path):
+    """manifest 里没有 md5 的不写；大小对不上的不读进内存、不写。"""
+    manifest = {"files": {"idol_cards/a.png": {"md5": ""}, "idol_cards/b.png": {"md5": "x", "size": 999},
+                          "idol_cards/c.png": {"md5": hashlib.md5(b"c").hexdigest(), "size": 1}}}  # fmt: skip
+    want = gu.missing(manifest, "idol_cards", set())
+    assert set(want) == {"b.png", "c.png"}
+    wrote = gu.extract(_zip({"a.png": b"a", "b.png": b"b", "c.png": b"c"}), want, tmp_path / "out")
+    assert wrote == ["c.png"]
