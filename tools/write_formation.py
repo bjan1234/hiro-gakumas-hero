@@ -103,7 +103,8 @@ def main() -> int:
         out = formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
                                  read_list=read_support_list, dry_run=args.dry_run,
                                  blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
-                                 on_write=on_write, name=name)  # fmt: skip
+                                 on_write=on_write, name=name,
+                                 ours=lambda k, n: fnames.program_names(plan_path.parent, args.mode, k, n))  # fmt: skip
     except FormationWriteError as e:
         print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
         return 3

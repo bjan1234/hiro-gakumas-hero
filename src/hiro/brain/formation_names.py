@@ -55,17 +55,42 @@ def auto_name(idol_card_id: str | None, fam: str, main_attr: str | None = None) 
 _DEFAULT_RE = re.compile(r"^(サポートカード|サポート|メモリー|プロデュース)?\s*編成\s*\d{1,2}$")
 
 
-def overwritable(current: str | None) -> bool:
-    """编成位现在的名字可以被程序覆盖吗：游戏的缺省名（「メモリー編成 18」）、没读到、或者程序起的名字（偶像名 模式 主属性）。
-    别的名字当成玩家自己起的，不覆盖（11-28 review：原来每次写编成都改名，会冲掉玩家的名字）。"""
+def _auto_compact(cur: str) -> bool:
+    """去掉空格后像程序起的名字吗（OCR 常把「Hiro HIF Da」读成一个框「HiroHIFDa」，CodeRabbit #213）：偶像名（可截短）+ 模式 + 主属性。"""
+    s = re.sub(r"\s+", "", cur).casefold()
+    whos = [w.casefold() for w in (*IDOL_NAMES.values(), "Idol")]
+    for mode in {v.casefold() for v in MODE_LABEL.values()}:
+        for attr in ("", "vo", "da", "vi"):
+            tail = mode + attr
+            if s.endswith(tail) and (head := s[: -len(tail)]) and any(w.startswith(head) for w in whos):
+                return True
+    return False
+
+
+def overwritable(current: str | None, ours: tuple[str, ...] | list[str] = ()) -> bool:
+    """编成位现在的名字可以被程序覆盖吗：游戏的缺省名（「メモリー編成 18」）、程序起的名字（偶像名 模式 主属性），
+    或者登记里记着是程序给这个号起的（ours）。别的名字当成玩家自己起的，不覆盖（11-28 review：原来每次写编成都改名，会冲掉玩家的名字）。
+    没读到名字也不覆盖：纯数字的名字 header_name 会滤掉、读成 None，不能当成空的（CodeRabbit #213）。"""
     if not current or not current.strip():
-        return True
+        return False
     cur = re.sub(r"\s+", " ", current.strip())
     if _DEFAULT_RE.match(cur.replace(" ", "")) or _DEFAULT_RE.match(cur):
         return True
+    if any(o and same_name(cur, o) for o in ours):
+        return True
     words = cur.split(" ")
     modes = {v.casefold() for v in MODE_LABEL.values()} | {m.casefold() for m in ("hif", "nia", "hajime")}
-    return 2 <= len(words) <= 3 and any(w.casefold() in modes for w in words[1:]) and bool(NAME_RE.match(cur))
+    if 2 <= len(words) <= 3 and any(w.casefold() in modes for w in words[1:]) and bool(NAME_RE.match(cur)):
+        return True
+    return _auto_compact(cur)
+
+
+def program_names(root: str | Path, fam: str, kind: str, number: int) -> tuple[str, ...]:
+    """登记里程序给这个号起过的名字（写的名字 + 写完读回来的游戏名），给 overwritable 认自己起的名字。"""
+    s = ((load_registry(root).get(fam) or {}).get(kind) or {}).get(str(int(number))) or {}
+    if s.get("source") != "program":
+        return ()
+    return tuple(n for n in (s.get("name"), s.get("game_name")) if n)
 
 
 def same_name(read: str | None, want: str) -> bool:

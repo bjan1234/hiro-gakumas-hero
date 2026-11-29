@@ -93,6 +93,10 @@ func (s *state) mySlots(c *ui.Context, h plugin.Host, mode, modeName string) {
 	if d == nil {
 		if e := s.regErr[mode]; e != "" {
 			kit.Note(c, "读不到编成登记："+e)
+			if kit.Ghost(c, "重试").Key("reg-retry-" + mode).Clicked() {
+				delete(s.regErr, mode)
+				s.loadReg(h, mode)
+			}
 		} else {
 			s.loadReg(h, mode)
 			kit.Note(c, "正在读编成登记…")

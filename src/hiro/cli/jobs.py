@@ -397,7 +397,7 @@ def _write_formation_argv(p: dict, d: Path) -> list[str]:
     if p.get("dry_run"):
         argv.append("--dry-run")
     if p.get("name"):
-        argv += ["--name", str(p["name"])]
+        argv.append(f"--name={p['name']}")  # 一个参数：名字以 - 开头时 argparse 不会当成选项（CodeRabbit #213）
     return argv
 
 

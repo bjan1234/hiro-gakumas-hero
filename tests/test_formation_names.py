@@ -187,7 +187,19 @@ def test_overwritable_keeps_player_names():
     """11-28 review：写编成时原来总改名，会冲掉玩家自己起的名字。缺省名 / 程序起的名字才改。"""
     from hiro.brain.formation_names import overwritable
 
-    for ok in ("メモリー編成 18", "サポートカード編成18", "Mao Hajime Vo", "Hiro HIF Da", "", None):
+    for ok in ("メモリー編成 18", "サポートカード編成18", "Mao Hajime Vo", "Hiro HIF Da", "HiroHIFDa", "TsubaHajimeVi"):
         assert overwritable(ok), ok
-    for keep in ("好印象", "My Best", "Mao main", "Saki-Vo"):
+    # 没读到（纯数字名会被滤掉读成 None）也不改（CodeRabbit #213）；去掉空格后不是偶像名 + 模式的不算程序名
+    for keep in ("好印象", "My Best", "Mao main", "Saki-Vo", "", None, "MyHIF", "123"):
         assert not overwritable(keep), keep
+    assert overwritable("Campus", ours=("Campus",)) and not overwritable("Campus")  # 登记里记着是程序起的
+
+
+def test_program_names_from_registry(tmp_path):
+    """先命名、再换偶像写同一个号：登记里记着这个号是程序起的名字，认得出（CodeRabbit #213）。"""
+    from hiro.brain import formation_names as fn
+
+    plan = {"idol": {"idol_card_id": "i_card-shro-3-007"}, "memory": {"cards": ["a"]}}
+    fn.record_written(tmp_path, "hif", "memory", 4, plan, name="Hiro HIF Da", game_name="HiroHIFDa")
+    ours = fn.program_names(tmp_path, "hif", "memory", 4)
+    assert fn.overwritable("HiroHIFDa", ours) and fn.program_names(tmp_path, "hif", "memory", 5) == ()

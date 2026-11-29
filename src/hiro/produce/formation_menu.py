@@ -194,12 +194,12 @@ def _counter(texts):
     return next(((t, b) for t, b in texts if re.fullmatch(r"\d{1,2}/14", t)), None)
 
 
-def rename(dev: Device, name: str) -> str:
+def rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     """把当前编成页的编成名改成 name（只能英文、数字、空格）。返回 "renamed" / "same"，没改成时返回原因（中文）：
     改名框打不开、打进去的字读回来不对时点キャンセル，不保存。不抛错（卡已经写好了，名字没改成不算失败）：
     中途出错也先关掉改名框、回到编成页（11-28 review：原来没找到「決定」/ 等编成页超时会让整个写编成停下）。"""
     try:
-        return _rename(dev, name)
+        return _rename(dev, name, ours)
     except Exception as e:  # noqa: BLE001  改名是顺带的
         logger.warning("改编成名出错：%r", e)
         with contextlib.suppress(Exception):
@@ -208,15 +208,16 @@ def rename(dev: Device, name: str) -> str:
 
 
 def _close_rename_dialog(dev: Device) -> None:
-    """改名框还开着就点キャンセル（只点キャンセル，不点決定），等回到编成页。"""
+    """改名框还开着就点キャンセル（只点キャンセル，不点決定），等回到编成页。
+    认改名框只要标题「名変更」和「キャンセル」：「決定」没读到也要能关（CodeRabbit #213）。"""
     texts = _texts(dev.shoot(), dev.ocr)
-    if _dialog_open(texts) and (cancel := _find(texts, "キャンセル", y_min=1000)) is not None:
+    if _find(texts, "名変更") is not None and (cancel := _find(texts, "キャンセル", y_min=1000)) is not None:
         dev.click(*_center(cancel))
         with contextlib.suppress(FormationWriteError):
             Menu(dev).wait_menu(why="改名框关掉")
 
 
-def _rename(dev: Device, name: str) -> str:
+def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     from hiro.brain.formation_names import check_name, overwritable, same_name
 
     if (why := check_name(name)) is not None:
@@ -230,7 +231,9 @@ def _rename(dev: Device, name: str) -> str:
     current = header_name(texts)
     if same_name(current, name):
         return "same"
-    if not overwritable(current):
+    if current is None:
+        return "没读到编成位现在的名字，怕冲掉你起的名字，编成名没改"
+    if not overwritable(current, ours):
         return f"编成位已经有你起的名字「{current}」，不改"
     dev.click(*NAME_PENCIL)
     for _ in range(WAIT_TRIES):
@@ -581,10 +584,10 @@ def write_support(
 
 def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support", "memory"), make_picker=None,
         read_formation=None, read_list=None, dry_run: bool = False, blank_only: tuple[str, ...] = (),
-        on_write=None, name: str | None = None) -> dict:  # fmt: skip
+        on_write=None, name: str | None = None, ours=None) -> dict:  # fmt: skip
     """进菜单、切模式，按 what 写支援卡 / 回忆（编成号用方案的 support.set / memory.set）。返回 {support: [...], memory: [...]}。
     blank_only：这几样只在编成位全空时才写（开局前自动准备：编成号是从之前的读数里挑的空位，写之前再看一眼，玩家后来填了就不覆盖）。
-    on_write(kind, 编成号)：真要改某一样之前调（N63）。"""
+    on_write(kind, 编成号)：真要改某一样之前调（N63）。ours(kind, 编成号) → 登记里程序给这个号起过的名字（改名时认得是自己起的）。"""
     menu = Menu(dev)
     menu.open()
     menu.ensure_mode(mode)
@@ -605,9 +608,13 @@ def run(dev: Device, plan: dict, mode: str, *, what: tuple[str, ...] = ("support
                                       blank_only=kind in blank_only, on_write=hook)  # fmt: skip
         logger.info("编成菜单：%s 编成 %s %s", kind, number, out[kind] or "不用改")
         if name and not dry_run:  # 卡写好、核对过了再改名；改名没成不算失败（out[<kind>_name] 写原因）
-            out[f"{kind}_name"] = rename(dev, name)
-            _img, texts, _m = Menu(dev).look()
-            out[f"{kind}_game_name"] = header_name(texts)
+            out[f"{kind}_name"] = rename(dev, name, tuple(ours(kind, int(number))) if ours is not None else ())
+            try:  # 读回来的名字只是给登记用的：读不成不影响已经写好的编成（CodeRabbit #213）
+                _img, texts, _m = Menu(dev).look()
+                out[f"{kind}_game_name"] = header_name(texts)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("写完读编成名出错：%r", e)
+                out[f"{kind}_game_name"] = None
     return out
 
 
