@@ -44,10 +44,13 @@ def drop_daily(summary: list[dict], env=None) -> int:
     for r in summary:
         if r.get("ok") is False and keep_bad:
             continue
-        for key in ("before", "after"):
-            if r.get(key):
+        # 前后两张之外还有超时那张、弹窗的几张（CodeRabbit #215）
+        paths = [r.get("before"), r.get("after"), r.get("timeout_shot")]
+        paths += [p.get("shot") for p in r.get("popups") or [] if isinstance(p, dict)]
+        for p in paths:
+            if p:
                 try:
-                    Path(r[key]).unlink()
+                    Path(p).unlink()
                     n += 1
                 except OSError:
                     pass
@@ -66,6 +69,27 @@ def rolling_limit(env=None) -> int | None:
 
 
 _dirs: dict[str, deque] = {}
+SHOT_SUFFIXES = (".jpg", ".jpeg", ".png")
+
+
+def _existing_frames(folder: Path, skip: set[Path]) -> deque:
+    """目录里已经有的截图（续打时上一段留下的），按帧分组、从旧到新：也算进保留上限（CodeRabbit #215）。
+    同一帧的几个文件（12.jpg、12.native.png）按第一个点前的名字归成一组，一起删。"""
+    groups: dict[str, list[Path]] = {}
+    try:
+        files = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in SHOT_SUFFIXES and f not in skip]
+    except OSError:
+        return deque()
+    for f in files:
+        groups.setdefault(f.name.split(".", 1)[0], []).append(f)
+
+    def age(fs: list[Path]) -> float:
+        try:
+            return min(f.stat().st_mtime for f in fs)
+        except OSError:
+            return 0.0
+
+    return deque(tuple(fs) for fs in sorted(groups.values(), key=age))
 
 
 def written(folder, *paths) -> None:
@@ -73,7 +97,10 @@ def written(folder, *paths) -> None:
     limit = rolling_limit()
     if limit is None:
         return
-    q = _dirs.setdefault(str(Path(folder)), deque())
+    key = str(Path(folder))
+    if key not in _dirs:
+        _dirs[key] = _existing_frames(Path(folder), {Path(p) for p in paths})
+    q = _dirs[key]
     q.append(tuple(Path(p) for p in paths))
     while len(q) > limit:
         for p in q.popleft():

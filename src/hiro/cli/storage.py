@@ -14,7 +14,9 @@ log_days："7" / "30"（缺省）/ "0"（不删）；storage_cap："1" / "2"（�
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -132,7 +134,14 @@ class Job:
 
     @property
     def running(self) -> bool:
-        return self.state in LIVE_STATES and not self.ended and time.time() - self.started < STALE_RUNNING_S
+        """还在跑（含暂停）：记了进程号就看进程还在不在（暂停到第二天的也保护，CodeRabbit #215）；
+        没记进程号的旧记录按开始时间，超过一天当服务没收尾。"""
+        if self.state not in LIVE_STATES or self.ended:
+            return False
+        pid = self.rec.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            return _pid_alive(pid)
+        return time.time() - self.started < STALE_RUNNING_S
 
     def shot_paths(self) -> list[Path]:
         out = [p for p in self.dir.iterdir() if p.is_dir()] if self.dir.is_dir() else []
@@ -228,7 +237,32 @@ def usage(home: Path) -> dict:
 # ---------------------------------------------------------------- 删
 
 
+def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _rm(p: Path) -> int:
+    """删掉 p，返回实际腾出的字节（有删不掉的文件时按删前删后的差算，CodeRabbit #215）。"""
     b = _size(p)[0]
     try:
         if p.is_dir():
@@ -236,8 +270,8 @@ def _rm(p: Path) -> int:
         elif p.exists():
             p.unlink()
     except OSError:
-        return 0
-    return b
+        pass
+    return b - _size(p)[0] if p.exists() else b
 
 
 def _drop_shots(j: Job) -> int:
@@ -250,7 +284,7 @@ def delete(home: Path, ids: list[str], what: str) -> dict:
         raise CliError("bad_args", f"不认识要删什么：{what}", "写 shots（只删截图）或 all（整局删掉）", exit_code=2)
     jobs = {j.id: j for j in _jobs(home)}
     locked = _locked(list(jobs.values()))
-    freed, done, kept, skipped = 0, [], [], []
+    freed, done, kept, skipped, partial = 0, [], [], [], []
     for jid in ids:
         j = jobs.get(jid)
         if j is None:
@@ -266,8 +300,14 @@ def delete(home: Path, ids: list[str], what: str) -> dict:
             _rm(j.dir)
         elif what == "all":
             kept.append(jid)
+        left = [p for p in j.shot_paths() if p.exists() and any(p.iterdir() if p.is_dir() else [p])]
+        if what == "all" and jid not in locked:
+            left += [p for p in (j.dir, j.trace) if p.exists()]
+        if left:  # 有删不掉的（文件被占用之类）：如实报，不算删好了（CodeRabbit #215）
+            partial.append(jid)
+            continue
         done.append(jid)
-    return {"freed": freed, "deleted": done, "kept_record": kept, "skipped": skipped}
+    return {"freed": freed, "deleted": done, "kept_record": kept, "skipped": skipped, "partial": partial}
 
 
 def clear_cache(home: Path) -> dict:

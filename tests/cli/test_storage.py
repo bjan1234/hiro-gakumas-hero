@@ -202,3 +202,60 @@ def test_log_days_keeps_run_reports(home, monkeypatch):
         os.utime(f, (1, 1))
     storage.prune(home)
     assert (runs / "x.json").exists() and not (home / "work" / "reports" / "old.log").exists()
+
+
+def test_paused_job_with_live_process_is_protected(home):
+    """暂停到第二天、进程还在：照样当在跑，不删截图；进程没了才放开（CodeRabbit #215）。"""
+    import os
+
+    started = time.time() - 2 * storage.DAY
+    _job(home, "20261126-100000-paus", state="paused", started=started)
+    rec_p = home / "jobs/20261126-100000-paus/job.json"
+    rec = json.loads(rec_p.read_text(encoding="utf-8"))
+    rec["pid"] = os.getpid()
+    rec_p.write_text(json.dumps(rec), encoding="utf-8")
+    assert storage.delete(home, ["20261126-100000-paus"], "shots")["skipped"] == ["20261126-100000-paus"]
+    rec["pid"] = 2**22 + 12345  # 不存在的进程
+    rec_p.write_text(json.dumps(rec), encoding="utf-8")
+    assert storage.delete(home, ["20261126-100000-paus"], "shots")["deleted"] == ["20261126-100000-paus"]
+
+
+def test_delete_reports_undeletable_as_partial(home, monkeypatch):
+    """删不掉的（文件被占用）：不报已删、不算腾出的空间（CodeRabbit #215）。"""
+    _job(home, "20261127-100000-aaaa", ended=time.time())
+    monkeypatch.setattr(storage.shutil, "rmtree", lambda p, ignore_errors=False: None)
+    r = storage.delete(home, ["20261127-100000-aaaa"], "shots")
+    assert r["partial"] == ["20261127-100000-aaaa"] and r["deleted"] == [] and r["freed"] == 0
+
+
+def test_rolling_counts_frames_left_from_earlier_run(tmp_path, monkeypatch):
+    """续打：目录里上一段留下的截图也算进上限，同一帧的 jpg 和原生 png 一起删（CodeRabbit #215）。"""
+    import os
+
+    monkeypatch.setattr(shots, "_dirs", {})
+    monkeypatch.setenv("HIRO_SAVE_SHOTS", "off")
+    monkeypatch.setenv("HIRO_SHOTS_KEEP_ERROR", "0")
+    for i in range(5):
+        for name in (f"{i}.jpg", f"{i}.native.png"):
+            (tmp_path / name).write_bytes(b"x")
+            os.utime(tmp_path / name, (1000 + i, 1000 + i))
+    p = tmp_path / "5.jpg"
+    p.write_bytes(b"x")
+    shots.written(tmp_path, p)
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["3.jpg", "3.native.png", "4.jpg", "4.native.png", "5.jpg"]
+
+
+def test_drop_daily_includes_timeout_and_popup_shots(tmp_path, monkeypatch):
+    files = [tmp_path / n for n in ("b.png", "t.png", "p1.png")]
+    for f in files:
+        f.write_bytes(b"1")
+    summary = [{"task": "x", "ok": True, "before": str(files[0]), "timeout_shot": str(files[1]),
+                "popups": [{"kind": "k", "shot": str(files[2])}]}]  # fmt: skip
+    monkeypatch.setenv("HIRO_SAVE_DAILY_SHOTS", "off")
+    assert shots.drop_daily(summary) == 3 and not any(f.exists() for f in files)
+
+
+def test_agent_cannot_run_storage_deletes():
+    from hiro.cli.main import AGENT_READONLY_DENY
+
+    assert {"storage delete", "storage clear-cache", "storage prune"} <= AGENT_READONLY_DENY

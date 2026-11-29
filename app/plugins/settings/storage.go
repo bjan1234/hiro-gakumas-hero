@@ -55,6 +55,8 @@ type storageState struct {
 	askOpen bool
 	busy    bool
 	note    string
+	saveErr string // 「保存什么」没存上的原因
+	live    string // 上次画的时候在跑的任务：变了（任务开始 / 结束）就重读占用
 }
 
 // storageCats 是每类的名字、说明、标签、颜色（顺序同工具层）。
@@ -134,6 +136,7 @@ func (s *S) storageRun(h plugin.Host, args []string, done string) {
 			Freed      int64    `json:"freed"`
 			KeptRecord []string `json:"kept_record"`
 			Skipped    []string `json:"skipped"`
+			Partial    []string `json:"partial"`
 		}
 		err := h.Call(context.Background(), args).Decode(&r)
 		return func() {
@@ -147,6 +150,9 @@ func (s *S) storageRun(h plugin.Host, args []string, done string) {
 				}
 				if len(r.Skipped) > 0 {
 					st.note += fmt.Sprintf("；%d 个在跑的没动", len(r.Skipped))
+				}
+				if len(r.Partial) > 0 {
+					st.note += fmt.Sprintf("；%d 项有文件删不掉（可能正被别的程序打开），关掉后再删一次", len(r.Partial))
 				}
 			}
 			st.sel = map[string]bool{}
@@ -162,10 +168,21 @@ func (s *S) storagePanel(c *ui.Context, h plugin.Host) {
 	if st.sel == nil {
 		st.sel = map[string]bool{}
 	}
+	if live := h.LiveJob(); live != st.live { // 任务开始 / 结束：占用和「在跑」都变了，重读
+		st.live = live
+		if !st.loading {
+			st.data = nil
+		}
+	}
 	if st.data == nil && st.err == "" {
 		s.loadStorage(h)
 	}
-	ui.Text(c, "存储空间").FontSize(17).FontWeight(650).TextColor(kit.Ink)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "存储空间").FontSize(17).FontWeight(650).TextColor(kit.Ink).Grow(1)
+		if kit.Ghost(c, "刷新").Key("storage-reload").Disabled(st.loading).Clicked() {
+			st.data = nil
+		}
+	})
 	if st.err != "" {
 		ui.Text(c, "读不到占用："+st.err).FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
 		if kit.Secondary(c, "再读一次").Key("storage-retry").Clicked() {
@@ -313,7 +330,14 @@ func (s *S) storagePrefs(c *ui.Context) {
 	}
 	if st.Shots != cur.Shots || st.DailyShots != cur.DailyShots || st.ErrorShotsOff != cur.ErrorShotsOff ||
 		st.LogDays != cur.LogDays || st.StorageCap != cur.StorageCap {
-		_ = s.d.Save(st, "")
+		if err := s.d.Save(st, ""); err != nil {
+			s.storage.saveErr = err.Error()
+		} else {
+			s.storage.saveErr = ""
+		}
+	}
+	if e := s.storage.saveErr; e != "" {
+		ui.Text(c, "设置没存上："+e+"。再改一次会重新保存。").FontSize(kit.FNote).TextColor(kit.Bad).Wrap()
 	}
 }
 
@@ -330,7 +354,8 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 				if j.EndedAt != nil {
 					end = *j.EndedAt
 				}
-				if !j.Running && end < cut && j.Total > 0 {
+				// 只选当前分类里看得到的（筛「日常」时不连带选上培育，CodeRabbit #215）
+				if !j.Running && end < cut && j.Total > 0 && (st.kind == 0 || kindGroup(j.Kind) == st.kind) {
 					st.sel[j.ID] = true
 				}
 			}
