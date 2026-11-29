@@ -178,6 +178,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         if any("開始確認" in s or "本戦へ" in s for s in texts):
             if not go_home:
                 logger.info("结算后到了培育开始确认页，停止点击（是否开局由上层决定）")
+                _farm_result(rt)  # 这个出口也是这局结束：刷回忆结果照样记（CodeRabbit #219）
                 return True
             if (m := nav.find(f, "Common.ButtonHome")) is not None:
                 nav.tap_match(rt, m)

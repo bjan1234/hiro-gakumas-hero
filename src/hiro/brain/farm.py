@@ -351,6 +351,11 @@ def result_summary() -> str | None:
             return "刷回忆：回忆结果页没读出卡名，不知道这次的回忆带什么卡，请在游戏的「メモリー一覧」里看一下"
         return None
     name, first = last["name"], _regen.get("first")
+    if _regen.get("aborted"):  # 点了再生成、确认框要花钻石 / 不是免费，取消了：结果还是第一次的（CodeRabbit #219）
+        tail = {"hit": "，是转写目标", "unsure": "，卡名读得不确定（像目标 / 太短），请在游戏里看一下"}.get(
+            last["match"]
+        )
+        return f"刷回忆：回忆带「{name}」" + (tail or "，不是转写目标（再生成要花钻石或不是免费，取消了）")
     if _regen["done"] and last["after_regen"] == 0:
         return (f"刷回忆：回忆带「{name}」，不是转写目标；点了「再生成」但没读到再生成后的结果，"
                 "可能没生效，请在游戏的「メモリー一覧」里看一下")  # fmt: skip
@@ -359,8 +364,8 @@ def result_summary() -> str | None:
     )
     if last["match"] == "hit":
         return head + "，是转写目标"
-    if last["match"] == "unsure":
-        return head + "，卡名读得不确定（像目标 / 太短），没有再生成，请在游戏里看一下"
+    if last["match"] == "unsure":  # 再生成过的不能写「没有再生成」（CodeRabbit #219）
+        return head + "，卡名读得不确定（像目标 / 太短），不再继续再生成，请在游戏里看一下"
     if last["after_regen"]:
         return head + "，还不是转写目标（这局的再生成次数用完了）"
     why = "没有再生成次数了" if not last.get("left") else "转写目标的卡名没取到，没再生成"
@@ -546,7 +551,9 @@ def regen_step(boxes) -> tuple[int, int] | str | None:
     targets = _target_names()
     match = target_match(r["name"], targets)
     _regen.setdefault("first", r["name"])
-    _regen["last"] = {"name": r["name"], "match": match, "after_regen": _regen["done"], "left": r["left"]}
+    # 再生成取消了（花钻石 / 不是免费）的：页面上还是第一次的结果，不算再生成后的（CodeRabbit #219）
+    _regen["last"] = {"name": r["name"], "match": match, "after_regen": 0 if _regen.get("aborted") else _regen["done"],
+                      "left": r["left"]}  # fmt: skip
     key = (r["name"], _regen["done"])
     if key not in _regen["reported"]:
         _regen["reported"].add(key)
@@ -646,6 +653,7 @@ def _answer_dialog(boxes, texts: list[str], cancel) -> tuple[int, int]:
                else "没读到免费 / 再生成券")  # fmt: skip
         logger.warning("刷回忆：再生成确认框%s，点キャンセル：%s", why, " ".join(texts)[:160])
         _regen["cancelled"] = True  # 记住这个框已决定取消，框关掉之前不再重判
+        _regen["aborted"] = True  # 这局的再生成没做成（一直记着，结果摘要用）
         return int(cancel.rect.center.x), int(cancel.rect.center.y)
     logger.info("刷回忆：确认再生成（%s）", " ".join(texts)[:120])
     _regen.update(confirmed=True, since=_clock())  # 超时从确认那一刻重新算

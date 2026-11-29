@@ -1124,3 +1124,24 @@ def test_farm_line_reads_last_segment(tmp_path):
         (tmp_path / name / "farm_result.json").write_text(json.dumps({"text": text}), encoding="utf-8")
     assert report.farm_line(tmp_path, "j1") == "刷回忆：回忆带「B」，是转写目标"
     assert report.farm_line(tmp_path, "j2") == ""
+
+
+def test_result_summary_after_cancelled_regen(monkeypatch):
+    """再生成的确认框要花钻石、取消了：页面上还是第一次的结果，不写成「再生成后带…」（CodeRabbit #219）。"""
+    from hiro.brain import farm
+
+    monkeypatch.setenv("HIRO_FARM", "bad")
+    monkeypatch.setattr(farm, "_target_names", lambda: {"輝くキミへ"})
+    monkeypatch.setattr(farm, "_regen", {"done": 0, "pending": False, "reported": set()})
+    now = [0.0]
+    monkeypatch.setattr(farm, "_clock", lambda: now[0])
+    farm.regen_step(_boxes(*RESULT))
+    dlg = _boxes(
+        ("ジュエルを50個使用して再生成しますか", 360, 640), ("キャンセル", 218, 1000), ("再生成する", 500, 1000)
+    )
+    assert farm.regen_step(dlg) == (218, 1000)
+    for _ in range(farm.CLEAR_FRAMES + 2):  # 框关了，回到结果页（同一张回忆）
+        now[0] += farm.DIALOG_GRACE_S + 1
+        farm.regen_step(_boxes(*RESULT))
+    s = farm.result_summary()
+    assert "再生成后" not in s and "リズミカル" in s and "取消了" in s
