@@ -2,8 +2,12 @@ package start
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
@@ -65,8 +69,26 @@ func (s *state) dailySave() {
 		err = os.WriteFile(s.dailyPath, b, 0o644)
 	}
 	if err != nil {
-		s.dailyErr = err.Error()
+		why := saveErrText(err)
+		if why != s.dailyErr { // 每帧都会重试：原始错误只在原因变了时记一次日志
+			log.Printf("日常选项存盘失败（%s）：%v", s.dailyPath, err)
+		}
+		s.dailyErr = why
 		return
 	}
 	s.dailySaved, s.dailyErr = now, ""
+}
+
+// saveErrText 把存盘错误说成玩家看得懂的一句（原始错误进日志；CodeRabbit #217）。
+func saveErrText(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "没有写入权限"
+	case errors.Is(err, syscall.ENOSPC):
+		return "磁盘空间不足"
+	case errors.Is(err, fs.ErrNotExist):
+		return "数据目录不存在"
+	default:
+		return "写入 daily-prefs.json 失败"
+	}
 }

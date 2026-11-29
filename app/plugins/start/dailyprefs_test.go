@@ -1,9 +1,12 @@
 package start
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -71,5 +74,20 @@ func TestDailyPrefsSaveErrorShown(t *testing.T) {
 	tt.Frame()
 	if s.dailyErr != "" {
 		t.Fatalf("存上了要清掉：%q", s.dailyErr)
+	}
+}
+
+// CodeRabbit #217：存盘失败的原因说成白话，不直接显示系统报错原文。
+func TestSaveErrText(t *testing.T) {
+	cases := map[error]string{
+		&fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}: "没有写入权限",
+		&fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}:  "磁盘空间不足",
+		&fs.PathError{Op: "open", Path: "x", Err: fs.ErrNotExist}:   "数据目录不存在",
+		errors.New("奇怪的错误"):                                         "写入 daily-prefs.json 失败",
+	}
+	for err, want := range cases {
+		if got := saveErrText(err); got != want {
+			t.Errorf("%v → %q，要 %q", err, got, want)
+		}
 	}
 }
