@@ -830,11 +830,19 @@ class HifCore:
         end, left = time.monotonic() + self.LEGEND_PICK_WAIT, False
         while time.monotonic() < end:  # 等页面换掉（获得演出等交给主循环）
             sleep(0.5)
-            if read_card_dialog(device.screenshot()).get("selected_card") is None:
+            after = device.screenshot()
+            # 选中卡读不到不一定是离开了（详情栏和卡格对不上也是 None）：还要底部「獲得」按钮也不在了才算领到（CodeRabbit #211）
+            if read_card_dialog(after).get("selected_card") is None and not any(
+                t.text.strip().endswith("獲得") and t.rect.center.y > 1100 for t in screen_texts(after)
+            ):
                 left = True
                 break
         res = ExecutionResult(Action.activate_effect(i), ok=left, taps=[[x + w // 2, y + h // 2], [bx, by]],
                               waited_s=round(time.monotonic() - t0, 2), page_before="LEGEND_CARD_PICK")  # fmt: skip
+        if left:  # 和三选一一样记下这局拿到的卡（刷回忆删卡的正向名单；没领成不记）（CodeRabbit #211）
+            self.deciders.picked_musts.add(str(want["card_id"]))
+            if (fp := getattr(self.deciders, "farm_picked", None)) is not None:
+                fp[str(want["card_id"])] += 1
         assert self.rec is not None
         self.rec.log("legend_card_pick", image=img, options=[c.get("name") for c in cards], choice=want.get("name"),
                      source=d.source, reason=d.reason)  # fmt: skip

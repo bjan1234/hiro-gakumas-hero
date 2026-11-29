@@ -1,5 +1,6 @@
 """偶像卡入库：只会多不会少（用户 11-28：一次扫描只读了 28 张，整份盖掉 99 张，编成页只剩这 28 张）。"""
 
+from hiro.cli import cmd_info
 from hiro.cli.cmd_info import import_inventory
 from hiro.cli.store import open_store
 
@@ -20,3 +21,11 @@ def test_rescan_keeps_cards_it_missed(hiro_home):
     assert [x["id"] for x in rows] == ["i_card-amao-3-018", "i_card-amao-3-000", "i_card-shro-3-007"]
     # 同一张卡再扫到：不重复
     assert import_inventory("idols", _inv(("A", "有村麻央", "i_card-amao-3-000")), "scan:3")["count"] == 3
+
+
+def test_old_entry_without_id_replaced_by_new_with_id():
+    """旧记录没 idol_card_id、这次扫描同名同角色的补上了 id：不留两条（CodeRabbit #211）。"""
+    old = [{"title": "A", "character": "x"}, {"title": "B", "character": "y"}]
+    st = type("S", (), {"latest_raw": lambda self, k: {"idols": old}})()
+    out = cmd_info._merge_idols(st, {"idols": [{"idol_card_id": "i1", "title": "A", "character": "x"}]})
+    assert [c.get("title") for c in out["idols"]] == ["A", "B"] and out["kept_from_previous"] == 1

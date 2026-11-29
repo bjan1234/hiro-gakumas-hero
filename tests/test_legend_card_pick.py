@@ -19,14 +19,14 @@ CARDS = [
 ]
 
 
-def _core(monkeypatch, pick: int, select_reads):
+def _core(monkeypatch, pick: int, select_reads, stuck: bool = False):
     import hiro.produce.hif as hif
     import hiro.vision.deck as deck
     import hiro.vision.ocr as ocr
 
     clicks, recorded, stops = [], [], []
     reads = iter(select_reads)
-    state = {"selected": None}
+    state = {"selected": None, "acquired": False}
 
     def read_card_dialog(img, *a, **k):
         return {"cards": CARDS, "selected_card": state["selected"]}
@@ -35,11 +35,13 @@ def _core(monkeypatch, pick: int, select_reads):
         clicks.append((x, y))
         if y < 1100:  # 点卡：选中按 select_reads 给
             state["selected"] = next(reads, None)
-        else:  # 点「獲得」：页面换掉
+        else:  # 点「獲得」：页面换掉（stuck 时没换）
             state["selected"] = None
+            state["acquired"] = not stuck
 
     monkeypatch.setattr(deck, "read_card_dialog", read_card_dialog)
-    monkeypatch.setattr(ocr, "screen_texts", lambda img: [NS(text="SELECT 獲得", rect=NS(center=NS(x=380, y=1160)))])
+    button = [NS(text="SELECT 獲得", rect=NS(center=NS(x=380, y=1160)))]
+    monkeypatch.setattr(ocr, "screen_texts", lambda img: [] if state["acquired"] else button)
     monkeypatch.setattr(hif, "device", NS(screenshot=lambda: None, click=click))
     monkeypatch.setattr(hif, "sleep", lambda s: None)
     core = hif.HifCore.__new__(hif.HifCore)
@@ -48,7 +50,8 @@ def _core(monkeypatch, pick: int, select_reads):
     core.deciders = NS(
         decide=lambda page, st, **kw: Decision(
             Action(ActionKind.ACTIVATE_EFFECT, {"pick_indexes": [pick]}), "选它", "rule", 0.9
-        )
+        ),
+        picked_musts=set(),
     )
     core.rec = NS(log=lambda *a, **k: None)
     core._note_fallback = lambda *a: None
@@ -71,6 +74,18 @@ def test_picks_decided_card_then_taps_acquire(monkeypatch):
     x, y, w, h = CARDS[4]["rect"]
     assert clicks == [(x + w // 2, y + h // 2), (380, 1160)] and not stops
     assert recorded and recorded[0]["execution"].ok
+    assert core.deciders.picked_musts == {CARDS[4]["card_id"]}
+
+
+def test_acquire_not_confirmed_when_button_still_there(monkeypatch):
+    """点了「獲得」后选中卡读不到、但按钮还在：不算领到，不记进已有卡（CodeRabbit #211）。"""
+    import hiro.produce.hif as hif
+
+    monkeypatch.setattr(hif.HifCore, "LEGEND_PICK_WAIT", 0.05)
+    core, _clicks, recorded, stops, _ = _core(monkeypatch, 4, [CARDS[4]], stuck=True)
+    core.on_legend_card_pick()
+    assert not stops and recorded and not recorded[0]["execution"].ok
+    assert core.deciders.picked_musts == set()
 
 
 def test_wrong_selection_stops_without_acquiring(monkeypatch):

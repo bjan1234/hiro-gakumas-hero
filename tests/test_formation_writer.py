@@ -337,7 +337,7 @@ def test_fix_memory_matches_core_when_ability_text_differs(monkeypatch):
     assert mem.decided == [(7, 1)] and done and done[0]["to"] == "act-3_039"
 
 
-def _core_rig(monkeypatch, target_cell, ability_of):
+def _core_rig(monkeypatch, target_cell, ability_of, timing="start"):
     import json
 
     from hiro.produce import memory_picker
@@ -354,7 +354,7 @@ def _core_rig(monkeypatch, target_cell, ability_of):
     def key(e):
         r, c = mem.selected
         # 属性是「当前编成 + 这份回忆」的总加成：开局时读到的和扫描时不一样
-        return json.dumps([e["card"], 1, "start", 145, 160, 15, 0, [{"text": ability_of(r, c)}]], ensure_ascii=False)
+        return json.dumps([e["card"], 1, timing, 145, 160, 15, 0, [{"text": ability_of(r, c)}]], ensure_ascii=False)
 
     monkeypatch.setattr(fw, "memory_key", key)
     want = json.dumps(["act-3_039", 1, "start", 10, 20, 0, 0, [{"text": "初期ダンス上昇+20"}]], ensure_ascii=False)
@@ -378,6 +378,14 @@ def test_fix_memory_core_only_match_on_second_pass(monkeypatch):
     mem, card_of, plan, dev = _core_rig(monkeypatch, (9, 1), lambda r, c: "全然違う能力")
     done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
     assert mem.decided == [(9, 1)] and done
+
+
+def test_fix_memory_no_fallback_when_timing_unread_and_ability_differs(monkeypatch):
+    """入手时机没读到、能力文字也不像：可能是另一份同卡同强化的回忆，不兜底选它（CodeRabbit #211）。"""
+    mem, card_of, plan, dev = _core_rig(monkeypatch, (9, 1), lambda r, c: "全然違う能力", timing=None)
+    with pytest.raises(fw.FormationWriteError):
+        fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
+    assert mem.decided == []
 
 
 def test_fix_memory_reads_inventory_cell_first(monkeypatch):

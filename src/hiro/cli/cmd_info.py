@@ -125,12 +125,12 @@ def _merge_idols(st, inv: dict) -> dict:
     if not old:
         return inv
 
-    def key(c):
-        return c.get("idol_card_id") or (c.get("title"), c.get("character"))
+    def keys(c):  # id 和卡名 + 角色都算：旧记录没 id、新的补上了 id 时也认成同一张（CodeRabbit #211）
+        return {k for k in (c.get("idol_card_id"), (c.get("title"), c.get("character"))) if k and k != (None, None)}
 
     new = list(inv.get("idols") or [])
-    seen = {key(c) for c in new}
-    kept = [c for c in old if key(c) not in seen]
+    seen = set().union(*(keys(c) for c in new)) if new else set()
+    kept = [c for c in old if not (keys(c) & seen)]
     if kept:
         logger.info("偶像卡：这次没读到、上次有的 %d 张照留", len(kept))
     return {**inv, "idols": new + kept, "kept_from_previous": len(kept)}

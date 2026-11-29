@@ -58,7 +58,24 @@ def test_locate_gives_up_at_list_end(monkeypatch):
         )
         is None
     )
-    assert len(swipes) == 1  # 第二屏和第一屏一样 = 只有一屏、到底了，不回顶重找
+    # 第二屏和第一屏一样：只有一屏或打开时就在底，分不清，回顶再翻一遍（CodeRabbit #211）
+    assert len(swipes) == 1 + idol_select.TOP_SWIPES + 1
+
+
+def test_locate_opened_at_bottom_finds_card_above():
+    """打开时就停在底部（第一次上滑画面不变），目标在上面：回顶后找到。"""
+    key = idols._db()[0][20]
+    skin = key.rsplit("_", 1)[0]
+    blank = np.full((1280, 720, 3), 235, np.uint8)
+    state = {"top": False}
+
+    def swipe(x1, y1, x2, y2, d):
+        if y2 > y1:
+            state["top"] = True
+
+    hit = idol_select.locate(skin, shoot=lambda: _overview(key) if state["top"] else blank, swipe=swipe,
+                             sleep=lambda s: None)  # fmt: skip
+    assert hit is not None
 
 
 def test_locate_back_to_top_when_not_found_below():

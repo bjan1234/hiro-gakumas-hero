@@ -191,9 +191,7 @@ def locate(skin_id: str, *, shoot: Callable, swipe: Callable, sleep: Callable[[f
     if pages >= MAX_PAGES:
         logger.info("翻了 %d 页仍未找到 %s", MAX_PAGES, skin_id)
         return None
-    if pages <= 1:
-        logger.info("偶像列表只有一屏，没有 %s", skin_id)
-        return None
+    # 第一次上滑画面就没变：可能只有一屏，也可能打开时就停在底部、上面还有卡（CodeRabbit #211），一样回顶再找一遍
     logger.info("翻到底没找到 %s：回到顶部再找一遍（打开时可能不在顶上）", skin_id)
     for _ in range(TOP_SWIPES):  # 回到顶部
         swipe(cx, y0 + 60, cx, bottom - 40, 0.4)

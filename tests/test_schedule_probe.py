@@ -409,3 +409,19 @@ def test_closed_but_exam_not_recognized_does_not_reopen():
                    ocr_boxes=s.ocr, is_exam=lambda im: False, clock=s.clock, sleep=s.sleep)  # fmt: skip
     assert out["closed"] and s.state == "exam"
     assert s.taps.count(sp.BONUS_TAP) == 1  # 只有打开那一下
+    # 关上后的考试画面和打开前差得多（角色动了、6 人名次条变了）：只能靠「面板不在了」认出，走 panel_gone（CodeRabbit #211）
+    after = s.exam.copy()
+    after[400:1000] = 140
+    s2 = Screen(exam_img, "x_closes")
+    orig2 = s2.click
+
+    def click2(x, y):
+        orig2(x, y)
+        if s2.state == "panel" and (x, y) == sp.CLOSE_X:
+            s2.state = "exam"
+
+    s2.click = click2
+    out = sp.probe(s2.exam, exam="hajime-mid1", shoot=lambda: after if s2.state == "exam" else s2.panel, click=s2.click,
+                   ocr_boxes=s2.ocr, is_exam=lambda im: False, clock=s2.clock, sleep=s2.sleep)  # fmt: skip
+    assert out["closed"] and out["close_by"] == "panel_gone" and s2.state == "exam"
+    assert s2.taps.count(sp.BONUS_TAP) == 1

@@ -277,6 +277,11 @@ def _core_match(got, want) -> bool:
     return got[2] is None or want[2] is None or got[2] == want[2]
 
 
+def _core_exact(got, want) -> bool:
+    """卡、强化、入手时机三项都读到且一致：能力文字对不上时只认这种（时机没读到又能力不像的可能是另一份同卡回忆，CodeRabbit #211）。"""
+    return got is not None and want is not None and None not in got[:3] and list(got[:3]) == list(want[:3])
+
+
 def _similar(a: str, b: str) -> float:
     from difflib import SequenceMatcher
 
@@ -306,7 +311,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     want_core, want_ab = _core(target["key"]), _abilities_text(target["key"])
     tried = 0
     seen: set[int] = set()  # 读过的位置
-    core_at: list[int] = []  # 读到过的卡 / 强化 / 时机一致的位置（兜底用）
+    core_at: list[int] = []  # 读到过的卡 / 强化 / 时机三项都读到且一致的位置（兜底用）
 
     reached = {"max": -1}  # 列表实际走到的最大位置（数行对不上时 iter_rows 提前结束，走不到目标）
 
@@ -329,7 +334,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 picker.select(cell)
                 got = memory_key(picker.read_selected())
                 tried += 1
-                if _core_match(_core(got), want_core):
+                if _core_exact(_core(got), want_core):
                     core_at.append(i)
                 if accept(got):
                     picker.click(*decide)
@@ -357,7 +362,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     if core_at:  # 兜底：读到过的第一份卡 / 强化 / 时机一致的（再走过去选它）
         first = core_at[0]
         seen.discard(first)
-        if walk(lambda key: _core_match(_core(key), want_core), [first]):
+        if walk(lambda key: _core_exact(_core(key), want_core), [first]):
             logger.warning(
                 "回忆选择页：位置 %d 附近没有能力文字也对得上的，选了第一份卡 / 强化 / 时机一致的（位置 %d）",
                 pos,
