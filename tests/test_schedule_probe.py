@@ -425,3 +425,4 @@ def test_closed_but_exam_not_recognized_does_not_reopen():
                    ocr_boxes=s2.ocr, is_exam=lambda im: False, clock=s2.clock, sleep=s2.sleep)  # fmt: skip
     assert out["closed"] and out["close_by"] == "panel_gone" and s2.state == "exam"
     assert s2.taps.count(sp.BONUS_TAP) == 1
+    assert s2.taps.count(sp.CLOSE_X) == 1  # 第一下已经关上：第二下 ✕ 不再盲点在考试页上（#211 review）

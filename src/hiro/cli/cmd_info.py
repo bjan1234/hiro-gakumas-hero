@@ -130,7 +130,16 @@ def _merge_idols(st, inv: dict) -> dict:
 
     new = list(inv.get("idols") or [])
     seen = set().union(*(keys(c) for c in new)) if new else set()
-    kept = [c for c in old if not (keys(c) & seen)]
+
+    # 旧记录只留像样的：有编号的，或卡名（至少 2 个字）和角色都有的（主数据里还没有的新卡）。没编号又读得像乱码的
+    # （「【rr】LL」、单个字）不再一直留着——以前只影响那一次扫描，「只增不减」以后会永久留在资料库（#211 review）
+    def sane(c) -> bool:
+        if c.get("idol_card_id"):
+            return True
+        title, who = str(c.get("title") or "").strip(), str(c.get("character") or "").strip()
+        return len(title) >= 2 and bool(who)
+
+    kept = [c for c in old if not (keys(c) & seen) and sane(c)]
     if kept:
         logger.info("偶像卡：这次没读到、上次有的 %d 张照留", len(kept))
     return {**inv, "idols": new + kept, "kept_from_previous": len(kept)}

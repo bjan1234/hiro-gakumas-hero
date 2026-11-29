@@ -156,9 +156,10 @@ def probe(
     attempts.append(("retap", BONUS_TAP))
     t_close = clock()
     back = False
-    for how, xy in attempts:
-        if how == "retap":
-            # 点开关是来回切换的：面板已经不在时再点会把它重新打开（11-28 DMM：关上了只是没认出考试页，这一下又打开了）
+    for i, (how, xy) in enumerate(attempts):
+        if i > 0:
+            # 第 2 次起每次点之前都先看面板还在不在：上一下其实已经关上、只是考试页没认出时，再点 ✕ 会点在真实考试页的手牌区，
+            # 再点开关会把面板重新打开（11-28 DMM；#211 review：原来只有最后一招查）
             cur = shoot()
             if not panel_open(cur):
                 back, img = True, cur

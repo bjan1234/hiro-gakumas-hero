@@ -25,7 +25,19 @@ def test_rescan_keeps_cards_it_missed(hiro_home):
 
 def test_old_entry_without_id_replaced_by_new_with_id():
     """旧记录没 idol_card_id、这次扫描同名同角色的补上了 id：不留两条（CodeRabbit #211）。"""
-    old = [{"title": "A", "character": "x"}, {"title": "B", "character": "y"}]
+    old = [{"title": "【初心】A", "character": "x"}, {"title": "【初心】B", "character": "y"}]
     st = type("S", (), {"latest_raw": lambda self, k: {"idols": old}})()
-    out = cmd_info._merge_idols(st, {"idols": [{"idol_card_id": "i1", "title": "A", "character": "x"}]})
-    assert [c.get("title") for c in out["idols"]] == ["A", "B"] and out["kept_from_previous"] == 1
+    out = cmd_info._merge_idols(st, {"idols": [{"idol_card_id": "i1", "title": "【初心】A", "character": "x"}]})
+    assert [c.get("title") for c in out["idols"]] == ["【初心】A", "【初心】B"] and out["kept_from_previous"] == 1
+
+
+def test_garbage_rows_without_id_not_kept_forever():
+    """旧记录里没编号、读得像乱码的行（单个字、没有角色）：下次扫描不再照留（#211 review）。"""
+    old = [
+        {"title": "標", "character": "x"},
+        {"title": "【rr】LL", "character": ""},
+        {"title": "【新】C", "character": "z"},
+    ]
+    st = type("S", (), {"latest_raw": lambda self, k: {"idols": old}})()
+    out = cmd_info._merge_idols(st, {"idols": [{"idol_card_id": "i1", "title": "【初心】A", "character": "x"}]})
+    assert [c.get("title") for c in out["idols"]] == ["【初心】A", "【新】C"]
