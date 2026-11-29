@@ -352,7 +352,12 @@ func (s *S) storageJobs(c *ui.Context, h plugin.Host, d *storageData) {
 	st := &s.storage
 	kit.Section(c, "按任务看")
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Key("storage-filter").Children(func() {
+		before := st.kind
 		ui.Segmented(c, &st.kind, storageKinds...)
+		if st.kind != before {
+			// 换了分类：清掉之前勾的，不然看不见的那一类也会被「整局删掉」一起删（确认框只显示数量；CodeRabbit #215）
+			st.sel = map[string]bool{}
+		}
 		if kit.Secondary(c, "选 7 天前的").Key("storage-old").Clicked() {
 			cut := float64(h.Now().Add(-7 * 24 * time.Hour).Unix())
 			st.sel = map[string]bool{}

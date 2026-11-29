@@ -140,3 +140,24 @@ func TestStorageReloadWhenJobChangesDuringLoad(t *testing.T) {
 		t.Fatal("下一帧要重读")
 	}
 }
+
+// CodeRabbit #215：勾了培育的一局再切到「日常」：之前勾的清掉，不会被看不见地一起删。
+func TestStorageKindSwitchClearsSelection(t *testing.T) {
+	_, _, tt := storageTester(t)
+	a, ok := tt.AccessByRole(ui.RoleCheckBox, "选中 11-27 22:20 接着打进行中的「初」培育（刷回忆）")
+	if !ok {
+		t.Fatal("没有勾选框")
+	}
+	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("已选 1 项") {
+		t.Fatal("没选上")
+	}
+	if err := tt.Click("日常"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("已选 1 项") {
+		t.Error("换了分类还留着之前勾的")
+	}
+}
