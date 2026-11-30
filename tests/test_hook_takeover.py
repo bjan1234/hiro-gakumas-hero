@@ -70,11 +70,29 @@ def test_reward_skip_without_decision_cancels_then_stops(monkeypatch):
         "device",
         type("D", (), {"click": staticmethod(lambda *a: clicks.append(a)), "screenshot": staticmethod(lambda: None)}),
     )
+    on_top = iter([True, False])  # 点之前确认框在；点了以后关了
+    monkeypatch.setattr(hif, "_confirm_on_top", lambda img: next(on_top, False))
     st = _strategy()
     st.on_pdrink_max_confirm(object())
     assert clicks == [hif.REWARD_SKIP_CANCEL] and st.s.recovers[-1][0] == "dialog"
     with pytest.raises(UnhandledPage):
         st.on_pdrink_max_confirm(object())
+
+
+def test_reward_skip_cancel_not_tapped_when_dialog_gone(monkeypatch):
+    """#256 CodeRabbit：点固定坐标的キャンセル之前再看一眼，「報酬スキップ」框已经不在（判错页 / 画面变了）就不点。"""
+    import hiro.produce.hif as hif
+
+    clicks = []
+    monkeypatch.setattr(
+        hif,
+        "device",
+        type("D", (), {"click": staticmethod(lambda *a: clicks.append(a)), "screenshot": staticmethod(lambda: None)}),
+    )
+    monkeypatch.setattr(hif, "_confirm_on_top", lambda img: False)
+    st = _strategy()
+    st.on_pdrink_max_confirm(object())
+    assert clicks == [] and "没点キャンセル" in st.s.recovers[-1][1]
 
 
 def test_reward_skip_confirmed_after_own_full_skip(monkeypatch):
