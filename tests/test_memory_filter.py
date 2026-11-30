@@ -536,3 +536,23 @@ def test_direction_never_readable_snaps_and_stops():
     with pytest.raises(mf.MemoryFilterError, match="None → None"):
         mf.ensure_newest_first(p)
     assert p.dir_clicks == 1 and p.snaps == ["sort-direction-unknown"]
+
+
+def test_section_tolerates_one_misread_char_and_missing_other_labels():
+    """11-29 千奈写编成「滑了 10 次没找到『プラン』那一组」：标题读成「ブラン」、同组别的选项（共通）没读出来，
+    只要要点的那一项在标题和下一组标题之间就行。下一组的标题也允许读错一个字。"""
+    picker = FakePicker()
+    picker.ocr = lambda img: [("ブラン", 1.0, (60, 300, 140, 330)), ("センス", 1.0, (100, 360, 200, 390)),
+                              ("スキルカードタイフ", 1.0, (60, 600, 300, 630)), ("センス", 1.0, (100, 660, 200, 690))]  # fmt: skip
+    _h, got = mf._section(picker, "プラン", ("センス",), "スキルカードタイプ")
+    assert got["センス"][1] == 360  # 「タグ」组里的センス（标题下面那组之后）不算
+
+
+def test_section_missing_saves_snapshot():
+    picker = FakePicker()
+    picker.snaps = []
+    picker.snap = lambda img, tag: picker.snaps.append(tag)
+    picker.ocr = lambda img: [("何か", 1.0, (100, 300, 200, 320))]
+    with pytest.raises(mf.MemoryFilterError, match="没找到「プラン」那一组"):
+        mf._section(picker, "プラン", ("センス",), "スキルカードタイプ")
+    assert picker.snaps == ["filter-no-プラン"]

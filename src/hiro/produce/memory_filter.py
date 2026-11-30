@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 from hiro.state.memory_slices import PLAN_LABELS, PRODUCE_LABELS
-from hiro.vision.textnorm import contains, fold
+from hiro.vision.textnorm import contains, distance, fold
 
 import numpy as np
 
@@ -131,25 +131,44 @@ def _scroll_top(p) -> None:
     p.sleep(0.6)
 
 
+def _header(boxes, word: str, *, y_min: int = 0, y_max: int = 1280):
+    """组标题：整个框就是 word，允许读错一个字（「プラン」只有 3 个字，textnorm 不给容错；11-29 千奈写编成在这里停下）。"""
+    w = fold(word)
+    for t, b in boxes:
+        cy = (b[1] + b[3]) // 2
+        if y_min <= cy <= y_max and (t == w or (len(t) == len(w) and distance(t, w) <= 1)):
+            return b
+    return None
+
+
+SECTION_ROUNDS = 2  # 从顶往下找一组，没找到时从顶再找一轮
+
+
 def _section(p, header: str, labels: tuple[str, ...], stop: str | None):
-    """往下滑到 header 标题和它下面的 labels 都在画面里（只认 header 和 stop 标题之间的），返回 (标题框, {label: 框})。"""
-    _scroll_top(p)
-    blank = 0
-    for _ in range(SCROLL_TRIES):
-        boxes = _boxes(p)
-        blank += not boxes
-        h = _find(boxes, header, exact=True, y_min=140, y_max=930)
-        if h is not None:
-            end = _find(boxes, stop, exact=True, y_min=h[3]) if stop else None
-            y_end = end[1] if end else 930
-            got = {w: _find(boxes, w, y_min=h[3], y_max=y_end) for w in labels}
-            if all(got.values()):
-                return h, got
-        p.swipe(360, 850, 360, 550)
-        p.sleep(0.6)
-    if blank == SCROLL_TRIES:
+    """往下滑到 header 标题和它下面的 labels 都在画面里（只认 header 和 stop 标题之间的），返回 (标题框, {label: 框})。
+    labels 只给要点的那几项（11-29：原来要求一组 4 个选项同时在画面里，读歪一个就找不到）。找不到时存一帧截图（有 snap 时）。"""
+    blank, tries, img = 0, 0, None
+    for _ in range(SECTION_ROUNDS):
+        _scroll_top(p)
+        for _ in range(SCROLL_TRIES):
+            img = p.shoot()
+            boxes = [(fold(t), (int(b[0]), int(b[1]), int(b[2]), int(b[3]))) for t, _, b in p.ocr(img)]
+            tries += 1
+            blank += not boxes
+            h = _header(boxes, header, y_min=140, y_max=930)
+            if h is not None:
+                end = _header(boxes, stop, y_min=h[3]) if stop else None
+                y_end = end[1] if end else 930
+                got = {w: _find(boxes, w, y_min=h[3], y_max=y_end) for w in labels}
+                if all(got.values()):
+                    return h, got
+            p.swipe(360, 850, 360, 550)
+            p.sleep(0.6)
+    if blank == tries:
         # N60（G1 第 5 轮 11-26）：本机锁屏时 MaaTools 只给空帧（拿黑帧顶上），一个字都读不到，原来报成「没找到那一组」像是筛选的问题
         raise MemoryFilterError(BLANK_SCREEN)
+    if img is not None and hasattr(p, "snap"):
+        p.snap(img, f"filter-no-{header}")
     raise MemoryFilterError(f"滑了 {SCROLL_TRIES} 次没找到「{header}」那一组")
 
 
@@ -305,10 +324,10 @@ def apply_slice(p, slice_key: str) -> None:
     _tap(p, "入手", y_min=SORT_ZONE[0], y_max=SORT_ZONE[1], why="（排序）")
     _tab(p, "フィルタ")
     _tap(p, "リセット", y_min=900, y_max=1000, why="（フィルタをリセット）")
-    _, got = _section(p, "プラン", tuple(PLAN_LABELS.values()), "スキルカードタイプ")
+    _, got = _section(p, "プラン", (PLAN_LABELS[plan],), "スキルカードタイプ")
     p.click(*_center(got[PLAN_LABELS[plan]]))
     p.sleep(0.4)
-    _, got = _section(p, "プロデュース", tuple(PRODUCE_LABELS.values()), "保護済みメモリー")
+    _, got = _section(p, "プロデュース", (PRODUCE_LABELS[produce],), "保護済みメモリー")
     p.click(*_center(got[PRODUCE_LABELS[produce]]))
     p.sleep(0.4)
     _confirm(p)
