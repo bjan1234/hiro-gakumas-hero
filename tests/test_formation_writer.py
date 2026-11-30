@@ -192,6 +192,7 @@ class FakeMemory:
         self.rows = rows
         self.view, self.open_slot, self.top_row, self.selected = "step3", None, 0, None
         self.decided = []
+        self.lost_clicks: set = set()
 
     def shoot(self):
         return self.view
@@ -220,6 +221,13 @@ class FakeMemory:
 
             def select(self, cell):
                 mem.selected = (cell["row"], cell["col"])
+
+            def select_checked(self, cell):
+                if (cell["row"], cell["col"]) in mem.lost_clicks:
+                    mem.lost_clicks.discard((cell["row"], cell["col"]))
+                    return False, "picker"  # 点击丢了：详情栏还是上一格
+                self.select(cell)
+                return True, "picker"
 
             def read_selected(self):
                 r, c = mem.selected
@@ -678,3 +686,30 @@ def test_fix_memory_follows_position_shift_across_columns(monkeypatch):
     assert sorted(mem.decided) == [(8, 0), (10, 2)]
     first, second = reads[: reads.index(mem.decided[0]) + 1], reads[reads.index(mem.decided[0]) + 1 :]
     assert len(first) == 3 and len(second) == 2  # 第一格：原位 + 往后两格；第二格：原位 + 偏移位
+
+
+def test_fix_memory_skips_cell_when_click_lost(monkeypatch):
+    """11-29 审查：点格子时点击丢了，详情栏还是上一格（打开时默认选中的那份）。原来照样读详情、当成这一格点「決定」；
+    现在这一格没选中就跳过，留给后面再试，「決定」只点在真选中的那一格上。"""
+    from hiro.produce import memory_picker
+
+    mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"])
+    mem.lost_clicks = {(7, 1)}
+    card_of = lambda r, c: "act-3_039" if (r, c) == (7, 1) else f"other{r}{c}"  # noqa: E731
+    mem.selected = (0, 0)  # 打开选择页时默认选中第一格
+    monkeypatch.setattr(
+        memory_picker,
+        "iter_rows",
+        lambda p: (
+            (g, [{"row": g, "col": c, "center": (0, 0), "rect": (0, 0, 1, 1)} for c in range(3)])
+            for g in range(mem.rows)
+        ),
+    )
+    monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
+    monkeypatch.setattr(memory_picker, "cell_selected", lambda img, cell: mem.selected == (cell["row"], cell["col"]))
+    monkeypatch.setattr(fw, "memory_key", lambda e: e["key_override"])
+    plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
+                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": "key71"}]}}  # fmt: skip
+    dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
+    done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
+    assert done == [{"slot": 3, "from": "men-1_035", "to": "act-3_039"}] and mem.decided == [(7, 1)]

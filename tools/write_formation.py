@@ -108,6 +108,12 @@ def main() -> int:
     except FormationWriteError as e:
         print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
         return 3
+    except Exception as e:  # noqa: BLE001
+        # 回忆筛选（MemoryFilterError）、设备断了、读数异常…：原来带 traceback 以码 1 退出，没有「停下：」那一行，
+        # 任务失败原因和截图目录到不了界面（11-29 审查）。traceback 照样打进日志
+        logging.getLogger("write_formation").exception("写编成出错")
+        print(f"停下：写编成出错（{type(e).__name__}: {e}）（截图在 {calib_dir}）", file=sys.stderr)
+        return 3
     names = {"renamed": "编成名改好了", "same": "编成名本来就是这个"}
     for kind in what:
         done = out.get(kind)

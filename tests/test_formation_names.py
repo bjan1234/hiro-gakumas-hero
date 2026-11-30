@@ -230,3 +230,20 @@ def test_refused_rename_does_not_mark_player_name_as_ours(tmp_path):
     assert fn.program_names(tmp_path, "hif", "memory", 4) == ()
     fn.record_written(tmp_path, "hif", "memory", 5, plan, name="Hiro HIF Da", game_name="Other")
     assert fn.program_names(tmp_path, "hif", "memory", 5) == ("Hiro HIF Da",)
+
+
+def test_rename_ignores_pencil_merged_into_text_box(game):
+    """OCR 把名字和铅笔图标合成一个框（「MaoHIFVo CI」）：字数对（10/14）、读到的以名字开头只多两个字，算打对了。"""
+    g, dev = game
+    assert g.name != "Mao HIF Vo"
+    plain = dev.ocr
+
+    def ocr(img):
+        if img["where"] != "dialog" or not img["buf"]:
+            return plain(img)
+        return [(t + " CI", c, b) if t == img["buf"] else (t, c, b) for t, c, b in plain(img)]
+
+    assert fm.rename(dataclasses.replace(dev, ocr=ocr), "Mao HIF Vo") == "renamed"
+    assert g.name == "Mao HIF Vo"
+    assert fn.typed_matches("MaoHIFVo CI", "Mao HIF Vo") and not fn.typed_matches("MaoHIF", "Mao HIF Vo")
+    assert not fn.typed_matches("Mao HIF Vo XYZW", "Mao HIF Vo")

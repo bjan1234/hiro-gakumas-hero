@@ -46,6 +46,7 @@ SET_NUMBER_LEFT = 70  # 「/20」左边裁多宽去补读编号（两位数「20
 WAIT_TRIES, WAIT_GAP = 12, 0.5
 HOME_TRIES = 6  # 开始时认主页 / 编成页：每次隔 1 秒，最多约 6 秒（过场）
 ARROW_RETRIES = 2  # 翻编号的箭头点了没反应时再点几次
+SET_REREADS = 4  # 点一下箭头读到的号不是 ±1 时再读几帧
 
 
 # ---------------------------------------------------------------- 读页面
@@ -221,7 +222,7 @@ def _close_rename_dialog(dev: Device) -> None:
 
 
 def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
-    from hiro.brain.formation_names import check_name, overwritable, same_name
+    from hiro.brain.formation_names import check_name, overwritable, same_name, typed_matches
 
     if (why := check_name(name)) is not None:
         return why
@@ -264,7 +265,7 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
                      if abs((b[1] + b[3]) / 2 - fy) < 25 and (b[0] + b[2]) / 2 >= 150 and b[0] < FIELD_TEXT_RIGHT)  # fmt: skip
     count_ok = c is not None and c[0] == f"{len(name)}/14"
-    if not (count_ok and same_name(typed, name)):
+    if not (count_ok and typed_matches(typed, name)):
         dev.snap(img, "rename-typed-wrong")
         _close_rename_dialog(dev)
         return f"打进去读到「{typed or '?'}」（{c[0] if c else '没读到字数'}），没保存"
@@ -436,10 +437,18 @@ class Menu:
         for _ in range(SET_MAX_TAPS):
             cur = m["number"]
             if cur == number:
-                return m
+                # 到了：隔一会儿再读一次，两次都是才算（11-29 审查：只凭一帧 OCR，17 读成 18 就会写进玩家的 17 号）
+                self.dev.sleep(WAIT_GAP)
+                _, again = self.wait_menu(why="プロデュース編成页")
+                if again["number"] == number:
+                    return again
+                logger.warning("编成号两次读数不一样（%s / %s），重新翻", cur, again["number"])
+                m = again
+                continue
+            step = 1 if number > cur else -1
             for attempt in range(ARROW_RETRIES + 1):
                 # DMM 后台点击偶尔丢一下（11-21：12→18 都翻了，18 这一下没反应）：编号没变就再点，最多 ARROW_RETRIES 次
-                self.dev.click(*ARROWS["next" if number > cur else "prev"])
+                self.dev.click(*ARROWS["next" if step > 0 else "prev"])
                 try:
                     _, m = self.wait_menu(lambda x, cur=cur: x["number"] != cur, why=f"编成号从 {cur} 变")
                     break
@@ -449,22 +458,30 @@ class Menu:
                     _, m = self.wait_menu(why="プロデュース編成页")
                     if m["number"] != cur:
                         break
+            m = self._expect_number(m, cur + step)
         raise FormationWriteError(f"点了 {SET_MAX_TAPS} 次箭头还没到编成 {number}")
+
+    def _expect_number(self, m: dict, want: int) -> dict:
+        """点一下箭头编号只会变 1：读到的不是 want 就再读几帧（动画中途 / OCR 读歪），还不是就停下，不按读歪的号往下写。"""
+        for _ in range(SET_REREADS):
+            if m["number"] == want:
+                return m
+            self.dev.sleep(WAIT_GAP)
+            _, m = self.wait_menu(why="プロデュース編成页")
+        if m["number"] == want:
+            return m
+        raise FormationWriteError(f"点了一下箭头，编成号应该是 {want}，读到的是 {m['number']}（读歪了？），停下不写")
 
 
 # ---------------------------------------------------------------- 写入 + 回读
-def _settle_icons(dev: Device, tries: int = 6):
-    """回忆大图标读两次一样才算（翻编号 / 決定 后有动画）。"""
-    prev = None
-    reads = []
-    for _ in range(tries):
-        reads = read_memory_icons(dev.shoot())
-        cur = [r.get("card") if r.get("known") else None for r in reads]
-        if cur == prev:
-            return reads
-        prev = cur
-        dev.sleep(WAIT_GAP)
-    return reads
+def _settle_icons(dev: Device, tries: int = 12):
+    """回忆大图标读数稳定才算（翻编号 / 決定 后有动画）：认出了卡的连续两次一样；一份都没认出的要多读几次
+    （formation_writer.settle_reads，11-29 审查：两帧都认不出也算稳定，4 份回忆全部重写）。"""
+    from hiro.produce.formation_writer import settle_reads
+
+    return settle_reads(lambda: read_memory_icons(dev.shoot()),
+                        lambda reads: [r.get("card") if r.get("known") else None for r in reads],
+                        tries=tries, gap=WAIT_GAP, sleep=dev.sleep) or []  # fmt: skip
 
 
 def memory_diff(plan: dict, reads: list[dict]) -> list[tuple[int, str]]:

@@ -159,24 +159,41 @@ def pick_support(dev: Device, target: str, *, read_list) -> None:
     raise FormationWriteError(f"支援卡选择列表里没找到 {target}（库存里没有，或认不出）")
 
 
-SETTLE_READS, SETTLE_GAP_S = 8, 0.5
+SETTLE_READS, SETTLE_GAP_S = 12, 0.5
+BLANK_SAME_READS = 3  # 一张都没认出时，要再连续读到这么多次一样才当真（约 2 秒）
+
+
+def settle_reads(read, cards, *, tries: int, gap: float, sleep, blank_same: int = BLANK_SAME_READS):
+    """反复 read()，直到读数稳定：认出了卡的，连续两次一样就算；一张都没认出的（卡片还在动画里，或者真的是空编成），
+    要连续 blank_same + 1 次一样才算（11-29 审查：两帧都认不出也算「稳定」，于是 5 张支援卡、4 份回忆全部重写，写编成 13 分钟）。
+    cards(读数) → 每格的卡（认不出 None）；读数是 None（页面不对）不算。读不到稳定结果时返回最后一次（可能是 None）。"""
+    prev, same, got = None, 0, None
+    for i in range(tries):
+        got = read()
+        cur = cards(got) if got is not None else None
+        if cur is not None:
+            same = same + 1 if cur == prev else 0
+            if same >= (1 if any(cur) else blank_same):
+                return got
+        prev = cur
+        if i + 1 < tries:
+            sleep(gap)
+    return got
 
 
 def _settled_step2(dev: Device, read_formation, view: str = "step2"):
-    """第 2 步 5 格读到连续两次一样才算数（刚从别的编成号翻过来时卡片还在动画里，第 1 格常读成认不出，
+    """第 2 步 5 格读数稳定才算数（刚从别的编成号翻过来时卡片还在动画里，第 1 格常读成认不出，
     11-16 Mac 实机：于是去列表里找一张已经在编成里的卡，找不到就不开局）。读不到稳定结果时用最后一次。"""
-    prev, page = None, None
-    for _ in range(SETTLE_READS):
+
+    def read():
         page = read_formation(dev.shoot())
-        if page is not None and page.get("view") == view:
-            cur = [s.get("support_card_id") for s in page["slots"]]
-            if cur == prev:
-                return page
-            prev = cur
-        dev.sleep(SETTLE_GAP_S)
-    return page if page is not None and page.get("view") == view else None
+        return page if page is not None and page.get("view") == view else None
+
+    return settle_reads(read, lambda p: [s.get("support_card_id") for s in p["slots"]], tries=SETTLE_READS,
+                        gap=SETTLE_GAP_S, sleep=dev.sleep)  # fmt: skip
 
 
+VERIFY_REREADS = 6  # 每格決定后核对不上时再读几次（每次隔 SETTLE_GAP_S）
 SLOT_OPEN_TRIES = 3  # 点支援卡格没打开选择列表时再点几次（DMM 后台点击偶尔丢，11-21）
 SLOT_OPEN_TRANSIT_WAITS = 3  # 点完画面既不是列表也不是编成页（过场）时，不再点、再等几轮（每轮 6 张 × 0.5 s）
 
@@ -228,6 +245,15 @@ def fix_support(dev: Device, plan: dict, *, read_formation, read_list, view: str
         if page2 is None:
             raise FormationWriteError("決定后没回到第 2 步" if view == "step2" else "決定后没回到支援卡编成页")
         got = page2["slots"][slot].get("support_card_id")
+        for _ in range(VERIFY_REREADS if got != target else 0):
+            # 決定后卡片还在动画里，这一格读成认不出 / 旧卡：多读几次再判（11-29 审查：一读就报「改完是 X」，编成只写了一半）
+            dev.sleep(SETTLE_GAP_S)
+            img = dev.shoot()
+            again = read_formation(img)
+            if again is not None and again.get("view") == view:
+                page2, got = again, again["slots"][slot].get("support_card_id")
+                if got == target:
+                    break
         if got != target:
             dev.snap(img, f"support-verify-fail-{slot}")
             raise FormationWriteError(f"支援卡第 {slot + 1} 格改完是 {got}，不是 {target}")
@@ -301,7 +327,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     挪了 1、2 格就找不到）。顺序：库存记的那一格 → hint 里上一格找到时的偏移 → 往后 SHIFT_FWD 格 → 往前 SHIFT_BACK 格 → 同一列上下 SEARCH_ROWS 行。
     内容键完全一样、或卡 / 强化 / 时机一致且能力文字相似（≥ ABILITY_SIMILAR）才选；都没有时，选读到过的第一份卡 / 强化 / 时机一致的。
     hint：同一次写编成里几格共用（{"d": 偏移}），第一格找到后后面几格直接去对的位置，一般各读一格。"""
-    from hiro.produce.memory_picker import COL_X, iter_rows
+    from hiro.produce.memory_picker import COL_X, cell_selected, iter_rows
 
     ncol = len(COL_X)
     row, col = target["cell"]
@@ -332,13 +358,22 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 i = g * ncol + cell["col"]
                 if i not in want_set or i in seen:
                     continue
+                changed, shot = picker.select_checked(cell)
+                if not changed and cell.get("rect") and not cell_selected(shot, cell):
+                    # 点击丢了（DMM 后台点击偶尔丢）：详情栏还是上一格 / 打开时默认选中的那份，读了会当成这一格（11-29 审查）。
+                    # 这一格不算读过，留给后面的轮次再试
+                    logger.info("回忆选择页：点位置 %d 的格子没选中，这一格先跳过", i)
+                    continue
                 seen.add(i)
-                picker.select(cell)
                 got = memory_key(picker.read_selected())
                 tried += 1
                 if _core_exact(_core(got), want_core):
                     core_at.append(i)
                 if accept(got):
+                    if cell.get("rect") and not cell_selected(picker.shoot(), cell):
+                        logger.warning("回忆选择页：位置 %d 读完详情后选中的不是这一格了，不点「決定」", i)
+                        seen.discard(i)
+                        continue
                     picker.click(*decide)
                     picker.sleep(1.5)
                     if hint is not None:
@@ -371,7 +406,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 first,
             )
             return
-    picker.cancel()
+    _cancel(picker)
     if reached["max"] < pos - SHIFT_BACK and getattr(picker, "iter_end", None) == "bottom":
         # 列表真到底了还没到库存记的那一行：回忆比扫描时少了（用掉 / 分解），库存过期（rc.6 发版前审查：原来也报「行号对不上」，重试没用）
         raise FormationWriteError(
@@ -434,17 +469,47 @@ def fix_memory(dev: Device, plan: dict, *, read_icons, make_picker, slots=STEP3_
     return done
 
 
+CANCEL_TRIES = 3
+
+
+def _cancel(picker) -> bool:
+    """点キャンセル关选择页，没关就再点（最多 CANCEL_TRIES 次；11-29 审查：点丢了选择页还开着，回读读到选择页的图案报「还差」）。"""
+    for _ in range(CANCEL_TRIES):
+        if picker.cancel():
+            return True
+    logger.warning("回忆选择页点了 %d 次キャンセル还没关", CANCEL_TRIES)
+    return False
+
+
+def _on_menu(dev: Device, img) -> bool:
+    """还停在编成菜单页（认得出「N/20」和页签）：只有这时才补点回忆格（formation_menu.read_menu）。"""
+    if dev.ocr is None:
+        return False
+    from hiro.produce.formation_menu import _texts, read_menu
+
+    try:
+        return read_menu(img, _texts(img, dev.ocr)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _open_slot(dev: Device, make_picker, xy):
-    """点回忆格打开选择页；页面打开有时慢（11-16 Mac 实机：1.5 秒后还没开 → 不开局）：多等、没开再点一次。"""
+    """点回忆格打开选择页；页面打开有时慢（11-16 Mac 实机：1.5 秒后还没开 → 不开局）：多等、没开再点一次。
+    再点之前要认得出还停在编成菜单页（11-29 审查：选择页其实开了、只是「編成詳細」读歪，第二下会落在列表格子上，
+    点到已选中的格子就等于「決定」）；认不出就不点、接着等。"""
     from hiro.produce.memory_picker import picker_open
 
     picker = make_picker()
     for attempt in range(PICKER_OPEN_TRIES):
-        if attempt == 0 or attempt == PICKER_OPEN_TRIES // 2:
+        if attempt == 0:
             dev.click(*xy)
         dev.sleep(1.5)
-        if picker_open(picker.ocr(picker.shoot())):
+        img = picker.shoot()
+        if picker_open(picker.ocr(img)):
             return picker
+        if attempt == PICKER_OPEN_TRIES // 2 and _on_menu(dev, img):
+            logger.info("点回忆格没打开选择页，还在编成页：再点一次")
+            dev.click(*xy)
     raise FormationWriteError("点回忆格没打开回忆选择页")
 
 
@@ -470,7 +535,7 @@ def _restore_filter(dev: Device, make_picker, xy, state: dict, *, read_icons=Non
             print("提示：回忆列表的筛选已重置为默认（写编成前自己设过筛选的，要在游戏里重新设）", flush=True)
         if not ok:
             print("注意：回忆列表的排序 / 升降序可能被改了，请到游戏里看一下", flush=True)
-        picker.cancel()
+        _cancel(picker)
     except Exception as e:  # noqa: BLE001  恢复失败不影响已经写好的编成
         print(f"注意：写完编成后恢复回忆列表的排序 / 筛选失败（{e}），请到游戏里看一下", flush=True)
 
