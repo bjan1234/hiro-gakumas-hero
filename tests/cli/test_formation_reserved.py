@@ -279,7 +279,9 @@ def test_prepare_start_does_not_overwrite_switched_current_plan(hiro_home, monke
     key = fp.plan_key_path(hiro_home, KOTONE, "hajime")
     monkeypatch.setenv("HIRO_HOME", str(hiro_home))
     monkeypatch.setenv("HIRO_FORMATION_PLAN", str(key))
-    monkeypatch.setattr(ps, "_write", lambda mode, what=(), blank_only=(): fp.mark_written(key, mode, tuple(what)) or 0)
+    monkeypatch.setattr(
+        ps, "_write", lambda mode, what=(), blank_only=(): (fp.mark_written(key, mode, tuple(what)), 0)[1]
+    )
     monkeypatch.setattr(ps, "_exec", lambda argv: 0)
     monkeypatch.setattr(ps, "_check_memory_freshness", lambda plan_path, home: None)
 
@@ -322,3 +324,33 @@ def test_sync_current_checks_family_and_created(hiro_home):
     fp._write_json(key, no_created)
     fp.mark_written(key, "hajime", ("memory",))
     assert "written" not in (fp.load(cur_path) or {})
+
+
+def test_job_pin_plan_rejects_path_traversal(hiro_home):
+    """CodeQL py/path-injection：含 ../ 或 / 的 idol 绝不会命中目录外文件。"""
+    from hiro.cli import paths
+    from hiro.cli.jobs import KINDS, Job
+
+    _plan(hiro_home, sets=(18, 18))
+    outside = hiro_home / "secret.json"
+    outside.write_text("{}", encoding="utf-8")
+    env = Job(hiro_home, KINDS["hajime"], {"command": "new", "idol": "../../secret"}).child_env()
+    assert env["HIRO_FORMATION_PLAN"] == str(paths.plan_path(hiro_home))
+    env2 = Job(hiro_home, KINDS["hajime"], {"command": "new", "idol": "../hajime/i_card-fktn-3-000"}).child_env()
+    assert env2["HIRO_FORMATION_PLAN"] == str(paths.plan_path(hiro_home))
+
+
+def test_mark_written_expected_skips_when_plan_regenerated(hiro_home):
+    """写编成期间用户为同偶像同模式重生成了新方案（created 变了）：mark_written(..., expected=old_plan) 返回 False，不污染新方案。"""
+    from hiro.brain import formation_plan as fp
+
+    _plan(hiro_home, sets=(18, 18))
+    key = fp.plan_key_path(hiro_home, KOTONE, "hajime")
+    old_plan = fp.load(key)
+    assert old_plan is not None
+    new_plan = dict(old_plan, created="2026-11-30 12:00:00", support={"set": 19, "own": []})
+    fp.save_plan(hiro_home, new_plan, "hajime")
+    assert fp.mark_written(key, "hajime", ("support", "memory"), expected=old_plan) is False
+    assert "written" not in (fp.load(key) or {})
+    assert fp.mark_written(key, "hajime", ("support",), expected=new_plan) is True
+    assert (fp.load(key) or {})["written"]["hajime"]["what"] == ["support"]

@@ -609,12 +609,23 @@ def apply_consent(plan: dict, fam: str, consent: dict) -> tuple[dict, bool]:
     return out, changed
 
 
-def mark_written(current: str | Path, fam: str, what) -> None:
-    """写编成任务写完、回读核对通过后调：当前方案和 plans/<模式>/<偶像卡>.json 都记上 written[模式]。"""
+def mark_written(current: str | Path, fam: str, what, *, expected: dict | None = None) -> bool:
+    """写编成任务写完、回读核对通过后调：当前方案和 plans/<模式>/<偶像卡>.json 都记上 written[模式]。
+    传了 expected 时先校验当前文件仍是同一份方案（避免写编成耗时期间用户重生成方案，把旧写入记到新方案上）。"""
     current = Path(current)
     plan = load(current)
     if not plan:
-        return
+        return False
+    if expected is not None:
+        if expected.get("created") is not None:
+            if not _same_plan(plan, expected):
+                return False
+        elif (
+            plan.get("created") is not None
+            or (plan.get("idol") or {}).get("idol_card_id") != (expected.get("idol") or {}).get("idol_card_id")
+            or plan_family(plan) != plan_family(expected)
+        ):
+            return False
     w = dict(plan.get("written") or {})
     prev = set((w.get(fam) or {}).get("what") or ())  # 分次写（先支援卡、后回忆）：合并写过的部分
     w[fam] = {"what": sorted(prev | set(what)), "at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -630,6 +641,7 @@ def mark_written(current: str | Path, fam: str, what) -> None:
         if key.is_file() and key.resolve() != current.resolve():
             _write_json(key, plan)
         _sync_current(root, plan, current)
+    return True
 
 
 def forget_written(current: str | Path, fam: str, what, idol: str | None = None) -> bool:

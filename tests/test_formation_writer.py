@@ -778,3 +778,11 @@ def test_fix_memory_single_copy_accepts_digit_slip_at_once(monkeypatch):
 
     mem = _two_copies_rig(monkeypatch, ability, siblings=False)
     assert mem.decided == [(7, 1)] and reads == [(7, 1)]
+
+
+def test_fix_memory_searches_shift_back_before_taking_near_copy(monkeypatch):
+    """CodeRabbit：pos 是同卡不同数字的近似副本（+10）、pos-1（(7,0)）是数字一致的真正目标（+20）：
+    必须搜完 SHIFT_BACK 与 SEARCH_ROWS 后再回退 near，不能在 forward 搜索结束时提前选了 pos。"""
+    abil = {(7, 1): "初期ダンス上昇+10 初期ビジュアル上昇+20", (7, 0): "初期ダンス上昇+20 初期ビジュアル上昇+20"}
+    mem = _two_copies_rig(monkeypatch, lambda r, c: abil.get((r, c), f"別の能力{r}{c}"), siblings=True)
+    assert mem.decided == [(7, 0)]

@@ -426,14 +426,16 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     # 每读一格详情约 20 秒（11-20 MuMu 从窗口顶读起一个槽位要 4 分钟以上）：先读最可能的格子
     d = (hint or {}).get("d")
     order = [[pos]] + ([[pos + d]] if d else [])
-    order += [list(range(pos + 1, pos + SHIFT_FWD + 1))]
-    if any(walk(strong, w) for w in order) or take_near():
+    order += [
+        list(range(pos + 1, pos + SHIFT_FWD + 1)),
+        list(range(pos - SHIFT_BACK, pos)),
+        # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）
+        [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)],
+    ]
+    if any(walk(strong, w) for w in order):
         return
-    for w in (list(range(pos - SHIFT_BACK, pos)),
-              # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）
-              [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)]):  # fmt: skip
-        if walk(strong, w) or take_near():
-            return
+    if take_near():
+        return
     if core_at:  # 兜底：读到过的第一份卡 / 强化 / 时机一致的（再走过去选它）
         first = max(core_at, key=lambda t: t[1])[0]  # 能力文字最像的那份（原来是读到的第一份）
         seen.discard(first)

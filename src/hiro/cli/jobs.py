@@ -909,21 +909,26 @@ class Job:
         11-29：当前方案在助手里给别的偶像生成开局确认卡、出方案时就会被换掉；写编成要十几分钟，期间换掉会把别人的方案记成
         已写入，对局里的考试搜索也会拿别人的支援卡 / 回忆。外面指定了方案文件（HIRO_FORMATION_PLAN 不是缺省的当前方案）、
         刷回忆（off）、没有按偶像卡存的那份时照旧。"""
-        from hiro.brain import formation_plan as fp
         from hiro.cli import paths
 
         home = self.work.parent
+        fam = {"hif": "hif", "hajime": "hajime", "nia": "nia"}.get(self.kind.name)
         idol = self.params.get("idol")
-        if self.kind.name not in ("hif", "hajime", "nia") or not idol:
+        if fam is None or not idol:
             return
         cur_env = (env.get("HIRO_FORMATION_PLAN") or "").strip()
         if not cur_env or cur_env.lower() == "off":
             return
         if Path(cur_env).resolve() != paths.plan_path(home).resolve():
             return
-        key = fp.plan_key_path(home, str(idol), self.kind.name)
-        if key.is_file():
-            env["HIRO_FORMATION_PLAN"] = str(key)
+        plans_dir = home / "plans" / fam
+        if not plans_dir.is_dir():
+            return
+        want = f"{str(idol).replace('i_card-skin-', 'i_card-')}.json"
+        for p in plans_dir.iterdir():
+            if p.name == want and p.is_file():
+                env["HIRO_FORMATION_PLAN"] = str(p)
+                break
 
     def start(self) -> None:
         env = self.child_env()

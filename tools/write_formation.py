@@ -135,7 +135,8 @@ def main() -> int:
     if not args.dry_run or not any(out.values()):  # 写完核对通过，或只看差异时两样都不用改：游戏里就是这套编成
         from hiro.brain.formation_plan import mark_written
 
-        mark_written(plan_path, args.mode, what)
+        if not mark_written(plan_path, args.mode, what, expected=plan):
+            print("注意：写编成期间方案已更新，没有把这次写入记到新方案上", flush=True)
     return 0
 
 
