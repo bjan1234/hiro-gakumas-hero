@@ -556,3 +556,85 @@ def test_section_missing_saves_snapshot():
     with pytest.raises(mf.MemoryFilterError, match="没找到「プラン」那一组"):
         mf._section(picker, "プラン", ("センス",), "スキルカードタイプ")
     assert picker.snaps == ["filter-no-プラン"]
+
+
+def test_section_recovers_when_starting_on_sort_tab():
+    """今天 17:26 实机：点完重置进 _section 时弹窗切回了「ソート」页（有「表示順」），自动切回「フィルタ」并找到「プラン」和目标，不在ソート页空滑。"""
+    p = SelectedTabUnreadable()
+    p.popup, p.tab = True, "sort"
+    swipes = []
+    orig_swipe = p.swipe
+
+    def swipe(x1, y1, x2, y2):
+        swipes.append(p.tab)
+        orig_swipe(x1, y1, x2, y2)
+
+    p.swipe = swipe
+    _h, got = mf._section(p, "プラン", ("センス",), "スキルカードタイプ")
+    assert p.tab == "filter" and got["センス"][1] > 0
+    assert "sort" not in swipes
+
+
+def test_section_recovers_when_switched_to_sort_mid_scroll():
+    """往下滑找「プロデュース」途中弹窗突然切回「ソート」页，切回「フィルタ」继续找并成功命中。"""
+    p = SelectedTabUnreadable()
+    p.popup, p.tab = True, "filter"
+    swipes = []
+    orig_swipe = p.swipe
+
+    def swipe(x1, y1, x2, y2):
+        orig_swipe(x1, y1, x2, y2)
+        swipes.append(1)
+        if len(swipes) == 2:
+            p.tab = "sort"  # 第 2 次向下滑动后误切回ソート页
+
+    p.swipe = swipe
+    _h, got = mf._section(p, "プロデュース", ("FESTIVAL",), "保護済みメモリー")
+    assert p.tab == "filter" and got["FESTIVAL"][1] > 0
+
+
+def test_section_skips_scroll_top_in_first_round_and_falls_back_in_second():
+    """第 1 轮在当前画面/下方能找到时不调用向上回顶（y1 < y2）；若已滑过头第 1 轮找不到，第 2 轮先回顶再找到。"""
+    p = FakePicker()
+    p.popup, p.tab, p.offset = True, "filter", 0
+    up_swipes = []
+    orig_swipe = p.swipe
+
+    def swipe(x1, y1, x2, y2):
+        if y1 < y2:
+            up_swipes.append((y1, y2))
+        orig_swipe(x1, y1, x2, y2)
+
+    p.swipe = swipe
+    _h, got = mf._section(p, "プラン", ("センス",), "スキルカードタイプ")
+    assert got["センス"][1] > 0 and up_swipes == []  # 第 1 轮找到：0 次向上回顶
+    _h2, got2 = mf._section(p, "プロデュース", ("FESTIVAL",), "保護済みメモリー")
+    assert got2["FESTIVAL"][1] > 0 and up_swipes == []  # 紧接着找下面的プロデュース：同样 0 次向上回顶
+
+    # 已滑过头到「プラン」下面：第 1 轮找不到，第 2 轮 _scroll_top 回顶后找到
+    p.offset = 1500
+    _h3, got3 = mf._section(p, "プラン", ("センス",), "スキルカードタイプ")
+    assert got3["センス"][1] > 0 and len(up_swipes) == mf.TOP_SWIPES
+
+
+def test_tab_skips_when_already_active_and_retries_once_on_drop():
+    """已经在目标页签时不点；点页签丢了一次时最多补点 1 次成功切过去。"""
+    p = SelectedTabUnreadable()
+    p.popup, p.tab = True, "filter"
+    mf._tab(p, "フィルタ")
+    assert p.clicks == []  # 已有「リセット」且无「表示順」：不重复点
+
+    # 切到ソート丢一次点击：第 2 下切成功
+    drops = [1]
+    orig_click = p.click
+
+    def flaky(x, y):
+        if drops:
+            drops.pop()
+            p.clicks.append((x, y))
+            return
+        orig_click(x, y)
+
+    p.click = flaky
+    mf._tab(p, "ソート")
+    assert p.tab == "sort" and len(p.clicks) == 2

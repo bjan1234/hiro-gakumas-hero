@@ -13,17 +13,21 @@
 
 from __future__ import annotations
 
+import logging
+
 from hiro.state.memory_slices import PLAN_LABELS, PRODUCE_LABELS
 from hiro.vision.textnorm import contains, distance, fold
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 SORTS = ("プロデュースクリアランク", "入手", "アイドル", "タグ")
 PILL = (485, 1051)
 # 弹窗底部两个页签（720x1280）。选中的页签是橙字白底，RapidOCR 认不出（G2 11-26 Mac rc.7：Vision 坏了换 RapidOCR 后
 # 只读出「-」和「フィルタ」，一直找不到「ソート」）：认不出就按位置点
 TABS = {"ソート": (205, 1029), "フィルタ": (514, 1029)}
-TAB_MARK = {"ソート": "表示順"}  # 已经在这一页的标志：看得到就不用点页签
+TAB_MARK = {"ソート": "表示順", "フィルタ": "リセット"}  # 已经在这一页的标志：看得到就不用点页签
 SORT_ZONE = (240, 400)
 DIR_BTN = (653, 1051)  # 选择页右下的升降序按钮
 DIR_ICON = (
@@ -115,14 +119,31 @@ def _tap(p, word: str, *, exact: bool = False, y_min: int = 0, y_max: int = 1280
     p.sleep(0.6)
 
 
+def _on_sort(boxes) -> bool:
+    return _find(boxes, TAB_MARK["ソート"], y_max=300) is not None
+
+
+def _on_tab(boxes, name: str) -> bool:
+    if name == "ソート":
+        return _on_sort(boxes)
+    if name == "フィルタ":
+        return _find(boxes, TAB_MARK["フィルタ"], y_min=900, y_max=1000) is not None and not _on_sort(boxes)
+    return False
+
+
 def _tab(p, name: str) -> None:
-    """切到弹窗的某个页签：OCR 认得出就点字；认不出（选中态橙字）时，已经在这一页就不点，否则按位置点。"""
+    """切到弹窗的某个页签：已经在目标页直接返回；OCR 认不出（选中态橙字）时按位置点，切过去后按页签标志核对，没切过去最多补点 1 次。"""
     boxes = _boxes(p)
-    b = _find(boxes, name, exact=True, y_min=1000)
-    if b is None and (mark := TAB_MARK.get(name)) and _find(boxes, mark, y_max=1000) is not None:
+    if _on_tab(boxes, name):
         return
+    b = _find(boxes, name, exact=True, y_min=1000)
     p.click(*(_center(b) if b is not None else TABS[name]))
     p.sleep(0.6)
+    after = _boxes(p)
+    if (name == "フィルタ" and _on_sort(after)) or (name == "ソート" and not _on_sort(after)):
+        b2 = _find(after, name, exact=True, y_min=1000)
+        p.click(*(_center(b2) if b2 is not None else TABS[name]))
+        p.sleep(0.6)
 
 
 def _scroll_top(p) -> None:
@@ -141,20 +162,34 @@ def _header(boxes, word: str, *, y_min: int = 0, y_max: int = 1280):
     return None
 
 
-SECTION_ROUNDS = 2  # 从顶往下找一组，没找到时从顶再找一轮
+SECTION_ROUNDS = 2  # 第 1 轮从当前位置往下找；没找到时第 2 轮先回顶再从头找
+TAB_RECOVER_MAX = 2  # 每轮最多从「ソート」切回「フィルタ」这么多次，防止无限循环
 
 
 def _section(p, header: str, labels: tuple[str, ...], stop: str | None):
     """往下滑到 header 标题和它下面的 labels 都在画面里（只认 header 和 stop 标题之间的），返回 (标题框, {label: 框})。
-    labels 只给要点的那几项（11-29：原来要求一组 4 个选项同时在画面里，读歪一个就找不到）。找不到时存一帧截图（有 snap 时）。"""
+    labels 只给要点的那几项（11-29：原来要求一组 4 个选项同时在画面里，读歪一个就找不到）。
+    第 1 轮直接从当前位置往下找（重置后已在顶、下一组在下方，省去盲目回顶），第 2 轮再 _scroll_top 兜底；
+    扫描中若误切回「ソート」页（看到「表示順」），立即切回「フィルタ」重读而不空滑。找不到时存一帧截图（有 snap 时）。"""
     blank, tries, img = 0, 0, None
-    for _ in range(SECTION_ROUNDS):
-        _scroll_top(p)
+    for round_idx in range(SECTION_ROUNDS):
+        if round_idx > 0:
+            _scroll_top(p)
+        tab_recovers = 0
         for _ in range(SCROLL_TRIES):
-            img = p.shoot()
-            boxes = [(fold(t), (int(b[0]), int(b[1]), int(b[2]), int(b[3]))) for t, _, b in p.ocr(img)]
-            tries += 1
-            blank += not boxes
+            boxes = []
+            for _ in range(TAB_RECOVER_MAX + 1):
+                img = p.shoot()
+                boxes = [(fold(t), (int(b[0]), int(b[1]), int(b[2]), int(b[3]))) for t, _, b in p.ocr(img)]
+                tries += 1
+                blank += not boxes
+                if not _on_sort(boxes) or tab_recovers >= TAB_RECOVER_MAX:
+                    break
+                tab_recovers += 1
+                logger.warning("「%s」查找时弹窗切到了「ソート」页，第 %d 次切回「フィルタ」", header, tab_recovers)
+                _tab(p, "フィルタ")
+            if _on_sort(boxes):
+                continue
             h = _header(boxes, header, y_min=140, y_max=930)
             if h is not None:
                 end = _header(boxes, stop, y_min=h[3]) if stop else None
