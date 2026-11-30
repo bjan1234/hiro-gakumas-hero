@@ -660,20 +660,44 @@ def forget_written(current: str | Path, fam: str, what, idol: str | None = None)
     return True
 
 
-def _sync_current(root: Path, plan: dict, written_to: Path) -> None:
-    """当前方案（formation-plan.json）就是同一份方案（同一张偶像卡、同一个出方案时刻）时，written 跟着更新：
-    任务读的是按偶像卡存的那份时，界面看的当前方案也要知道已经写进游戏。不是同一份（期间给别的偶像出了方案）就不动。"""
+def _same_plan(cur: dict | None, plan: dict) -> bool:
+    if not cur:
+        return False
+    created = plan.get("created")
+    if created is None or cur.get("created") != created:
+        return False
+    return (cur.get("idol") or {}).get("idol_card_id") == (plan.get("idol") or {}).get("idol_card_id") and plan_family(
+        cur
+    ) == plan_family(plan)
+
+
+def _sync_current(root: Path, plan: dict, written_to: Path, *, full: bool = False) -> None:
+    """当前方案（formation-plan.json）就是同一份方案（同一张偶像卡、同模式、同一个出方案时刻）时同步更新；
+    不是同一份（期间给别的偶像或同偶像新出了方案）就不动。"""
     cur_path = Path(root) / CURRENT
     if cur_path.resolve() == Path(written_to).resolve():
         return
     cur = load(cur_path)
-    if not cur:
+    if not _same_plan(cur, plan):
         return
-    same = (cur.get("idol") or {}).get("idol_card_id") == (plan.get("idol") or {}).get("idol_card_id") and cur.get(
-        "created"
-    ) == plan.get("created")
-    if same:
-        _write_json(cur_path, dict(cur, written=plan.get("written")))
+    assert cur is not None
+    _write_json(cur_path, dict(plan) if full else dict(cur, written=plan.get("written")))
+
+
+def update_plan(path: str | Path, plan: dict, fam: str) -> Path:
+    """写回方案文件本身（及对应的 plans/<模式>/<偶像卡>.json），仅当当前方案 formation-plan.json 仍是同一份方案时同步更新，
+    不再无条件 activate 覆写用户在助手里切走的当前方案。"""
+    target = Path(path)
+    updated: dict = {**plan, "family": fam}
+    _write_json(target, updated)
+    root = home_of(target)
+    cid = (updated.get("idol") or {}).get("idol_card_id")
+    if cid and updated.get("version") == PLAN_VERSION:
+        key = plan_key_path(root, cid, fam)
+        if key.resolve() != target.resolve():
+            _write_json(key, updated)
+        _sync_current(root, updated, target, full=True)
+    return target
 
 
 def main(argv: list[str] | None = None) -> int:

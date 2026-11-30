@@ -19,7 +19,7 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
     给了 shoot / sleep 时先等读数稳定（5 格都认出，或连续两次一样），刚翻过编成号时卡片还在动画里
     （账号 2 11-16：5 格都认不出却记成「核对通过」）。等完还是一格都认不出：核对不了，抛 FormationMismatch；
     部分认不出：记「核对不完整」，不说通过。"""
-    if not plan:
+    if not plan or not (plan.get("support") or {}).get("own"):
         return
     if _other_set(plan, "support", set_no):
         return
@@ -216,7 +216,8 @@ def settled_step3(shoot, plan: dict, sleep=None):
 def check_memory_set(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None) -> None:
     """有开局编成方案时，选完回忆编成后读「N/20」核对编成号，再核对四格回忆卡；对不上抛 FormationMismatch
     （第 3 步不自动写回忆，提示去编成菜单写，见 MEMORY_MENU_HINT）。给了 shoot 就先等四格图标停稳（settled_step3）再核对。"""
-    if not plan:
+    mem = (plan or {}).get("memory") or {}
+    if not plan or not mem.get("set") or not mem.get("cards"):
         return
     if _other_set(plan, "memory", set_no):
         return

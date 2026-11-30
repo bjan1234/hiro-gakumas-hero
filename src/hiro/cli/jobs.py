@@ -916,7 +916,10 @@ class Job:
         idol = self.params.get("idol")
         if self.kind.name not in ("hif", "hajime", "nia") or not idol:
             return
-        if env.get("HIRO_FORMATION_PLAN") != str(paths.plan_path(home)):
+        cur_env = (env.get("HIRO_FORMATION_PLAN") or "").strip()
+        if not cur_env or cur_env.lower() == "off":
+            return
+        if Path(cur_env).resolve() != paths.plan_path(home).resolve():
             return
         key = fp.plan_key_path(home, str(idol), self.kind.name)
         if key.is_file():

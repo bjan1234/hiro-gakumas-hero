@@ -252,7 +252,7 @@ def test_mark_written_on_per_idol_plan_records_under_home(hiro_home):
 
 
 def test_prepare_start_saves_pinned_plan_through_home(hiro_home, monkeypatch):
-    """复查：任务固定了 plans/<模式>/<偶像卡>.json 后，开局前定的编成号要用 save_plan 同时写进当前方案（原来只写了按偶像卡存的那份）。"""
+    """复查：任务固定了 plans/<模式>/<偶像卡>.json 后，开局前定的编成号同步更新同一份当前方案。"""
     from hiro.brain import formation_plan as fp
     from hiro.cli import paths
     from hiro.runtime import prepare_start
@@ -266,3 +266,59 @@ def test_prepare_start_saves_pinned_plan_through_home(hiro_home, monkeypatch):
     other = hiro_home.parent / "elsewhere" / "plan.json"
     monkeypatch.setenv("HIRO_FORMATION_PLAN", str(other))
     assert not prepare_start._home_plan(other)
+
+
+def test_prepare_start_does_not_overwrite_switched_current_plan(hiro_home, monkeypatch):
+    """隔离：任务跑着期间用户在助手切到了咲季，prepare_start 只写固定方案（琴音），绝不把 formation-plan.json 覆写回琴音。"""
+    from hiro.brain import formation_plan as fp
+    from hiro.cli import paths
+    from hiro.runtime import prepare_start as ps
+
+    _plan(hiro_home, sets=(None, None))  # 琴音方案（设为当前）
+    _plan(hiro_home, sets=(19, 19), idol=SAKI, name="咲季")  # 期间助手切到了咲季
+    key = fp.plan_key_path(hiro_home, KOTONE, "hajime")
+    monkeypatch.setenv("HIRO_HOME", str(hiro_home))
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(key))
+    monkeypatch.setattr(ps, "_write", lambda mode, what=(), blank_only=(): fp.mark_written(key, mode, tuple(what)) or 0)
+    monkeypatch.setattr(ps, "_exec", lambda argv: 0)
+    monkeypatch.setattr(ps, "_check_memory_freshness", lambda plan_path, home: None)
+
+    assert ps.main(["--mode", "hajime", "--", "python"]) == 0
+    assert _saved(hiro_home)["support"]["set"] == 18
+    assert (fp.load(paths.plan_path(hiro_home)) or {})["idol"]["idol_card_id"] == SAKI
+
+
+def test_job_pins_noncanonical_plan_path_and_skips_off(hiro_home, monkeypatch):
+    from hiro.brain import formation_plan as fp
+    from hiro.cli.jobs import KINDS, Job
+
+    _plan(hiro_home, sets=(18, 18))
+    slash_plan = str(hiro_home / "formation-plan.json").replace("\\", "/")
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", slash_plan)
+    env = Job(hiro_home, KINDS["hajime"], {"command": "new", "idol": KOTONE}).child_env()
+    assert env["HIRO_FORMATION_PLAN"] == str(fp.plan_key_path(hiro_home, KOTONE, "hajime"))
+
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    off_env = Job(hiro_home, KINDS["hajime"], {"command": "new", "idol": KOTONE}).child_env()
+    assert off_env["HIRO_FORMATION_PLAN"] == "off"
+
+
+def test_sync_current_checks_family_and_created(hiro_home):
+    from hiro.brain import formation_plan as fp
+    from hiro.cli import paths
+
+    _plan(hiro_home, sets=(18, 18))
+    cur_path = paths.plan_path(hiro_home)
+    cur = fp.load(cur_path)
+    assert cur is not None
+    # 同偶像、同 created、不同模式（nia vs hajime）：不同步
+    fp._write_json(cur_path, dict(cur, family="nia"))
+    key = fp.plan_key_path(hiro_home, KOTONE, "hajime")
+    fp.mark_written(key, "hajime", ("support",))
+    assert "written" not in (fp.load(cur_path) or {})
+    # created 为 None 时不同步
+    fp._write_json(cur_path, {k: v for k, v in cur.items() if k != "created"})
+    no_created = {k: v for k, v in (fp.load(key) or {}).items() if k != "created"}
+    fp._write_json(key, no_created)
+    fp.mark_written(key, "hajime", ("memory",))
+    assert "written" not in (fp.load(cur_path) or {})

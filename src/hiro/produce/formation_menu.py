@@ -431,12 +431,12 @@ class Menu:
 
     def ensure_set(self, number: int) -> dict:
         """左右箭头翻到编成号 number（每点一下都核对编号变了，不靠首尾循环）。
-        编号按两次一样的读数算（_stable_number）；点一下编号不是 ±1 时（读歪 / 点了两下）不停下，按新读数接着翻，
+        编号按两次一样的读数算（_stable_number）；未读稳或点一下编号不是 ±1 时不停下，按读数接着翻，
         但这样到的号要「往旁边翻一下再翻回来」核对一次才算（11-29 审查：只凭一帧 OCR，17 读成 18 会写进玩家的 17 号）。"""
         if not 1 <= number <= 20:
             raise ValueError("编成号要在 1–20")
-        m = self._stable_number()
-        jumped = False
+        m, stable = self._stable_number()
+        jumped = not stable
         for _ in range(SET_MAX_TAPS):
             cur = m["number"]
             if cur == number:
@@ -455,40 +455,45 @@ class Menu:
                 except FormationWriteError:
                     if attempt == ARROW_RETRIES:
                         raise
-                    if self._stable_number()["number"] != cur:
+                    if self._stable_number()[0]["number"] != cur:
                         break
-            m = self._stable_number()
-            if m["number"] != cur + step:
+            m, stable = self._stable_number()
+            if not stable or m["number"] != cur + step:
                 logger.warning(
-                    "点了一下箭头，编成号应该是 %d，读到 %s：按读数接着翻，到了再核对", cur + step, m["number"]
+                    "点了一下箭头，编成号应该是 %d，读到 %s（%s）：按读数接着翻，到了再核对",
+                    cur + step,
+                    m["number"],
+                    "稳态" if stable else "未读稳",
                 )
                 jumped = True
         raise FormationWriteError(f"点了 {SET_MAX_TAPS} 次箭头还没到编成 {number}")
 
-    def _stable_number(self) -> dict:
-        """编成号连续两次读到一样才算（隔 WAIT_GAP）；SET_REREADS 次内读不稳就用最后一次。"""
+    def _stable_number(self) -> tuple[dict, bool]:
+        """编成号连续两次读到一样才算稳（隔 WAIT_GAP）；SET_REREADS 次内读不稳时返回 (最后一帧, False)。"""
         _, m = self.wait_menu(why="プロデュース編成页")
         for _ in range(SET_REREADS):
             self.dev.sleep(WAIT_GAP)
             _, again = self.wait_menu(why="プロデュース編成页")
             if again["number"] == m["number"]:
-                return again
+                return again, True
             m = again
-        return m
+        return m, False
 
     def _bounce_ok(self, number: int) -> bool:
-        """往旁边翻一下（读到的应是 number ∓ 1），再翻回来（应是 number）：两次都对才信 number。"""
+        """往旁边翻一下（稳态读到的应是 number ∓ 1），再翻回来（稳态读到的应是 number）：两次都稳态且对上才信 number。"""
         away, back = ("prev", "next") if number > 1 else ("next", "prev")
         side = number - 1 if away == "prev" else number + 1
         self.dev.click(*ARROWS[away])
         with contextlib.suppress(FormationWriteError):
             self.wait_menu(lambda x: x["number"] != number, why=f"编成号从 {number} 变")
-        if self._stable_number()["number"] != side:
+        m_side, ok1 = self._stable_number()
+        if not ok1 or m_side["number"] != side:
             return False
         self.dev.click(*ARROWS[back])
         with contextlib.suppress(FormationWriteError):
             self.wait_menu(lambda x: x["number"] != side, why=f"编成号从 {side} 变")
-        return self._stable_number()["number"] == number
+        m_back, ok2 = self._stable_number()
+        return ok2 and m_back["number"] == number
 
 
 # ---------------------------------------------------------------- 写入 + 回读

@@ -169,3 +169,44 @@ def test_rental_decide_failed_survives_fallback_and_closes_list(monkeypatch):
     assert rental._pick_once("Da", set(), None, refreshes=0) is None
     assert rental.last_failure() == {"reason": "decide_failed"}
     assert clicks[-1] == (220, 1157)  # 关掉了列表
+
+
+def test_rental_decide_failed_through_scorer_fallback_and_closes_list(monkeypatch):
+    """审查：带 scorer（全部打不上分返回 None）走 fallback 回退分支时，決定点不上也保留 decide_failed、关掉列表。"""
+    from hiro.produce import rental
+
+    clicks = []
+    monkeypatch.setattr(rental, "device", type("D", (), {"click": staticmethod(lambda *a: clicks.append(a))}))
+    monkeypatch.setattr(rental, "_sleep", lambda s: None)
+    monkeypatch.setattr(rental, "_ensure_plan_fit", lambda: None)
+    monkeypatch.setattr(rental, "progress", lambda why: None)
+    monkeypatch.setattr(rental, "_list_still_open", lambda: True)
+    monkeypatch.setattr(rental, "FALLBACK_ON", True)
+    row = {
+        "player": "p",
+        "center": (360, 600),
+        "card": {"support_card_id": "s1", "name": "x", "attr": "Da", "level": 60},
+    }
+    lst = {"rows": [row], "controls": {"cancel": (220, 1157)}, "pager": {}}
+    monkeypatch.setattr(rental, "_rows", lambda: lst)
+    monkeypatch.setattr(rental, "_seek", lambda match, sc, ex: (row, lst, None, []))
+    monkeypatch.setattr(rental.device, "swipe", staticmethod(lambda *a, **k: None), raising=False)
+    assert (
+        rental._pick_once(
+            "Da",
+            set(),
+            scorer=lambda c: None,
+            refreshes=0,
+            fallback=lambda a: a == "Da",
+            _record_failure=True,
+        )
+        is None
+    )
+    assert rental.last_failure() == {"reason": "decide_failed", "refreshes": 0, "max_refreshes": 0}
+    assert clicks[-1] == (220, 1157)
+
+
+def test_check_support_skips_when_plan_has_no_own(monkeypatch):
+    """单侧指定支援卡编成号剥离 support 后，plan['support'] 没有 own：安全跳过，即使识别不到页面也不误报。"""
+    _reads([None] * 20, monkeypatch)
+    formation_steps.check_support("img", {"memory": {"set": 20}}, 4, shoot=lambda: "img", sleep=lambda s: None)

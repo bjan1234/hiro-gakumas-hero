@@ -88,10 +88,12 @@ def ensure_fresh(
     return {"scanned": keys, "pending": list(r.get("pending") or [])}
 
 
-def check_plan_memories(plan_path: Path, style: str | None, *, store) -> None:
-    """方案选的回忆（带签名的，即分片库存出的方案）都还在库存里；不在了抛 PlanMemoryMissing。旧方案没有签名，不查。"""
+def check_plan_memories(plan_path: Path | None, style: str | None, *, store) -> None:
+    """方案选的回忆（带签名的，即分片库存出的方案）都还在库存里；不在了抛 PlanMemoryMissing。旧方案没有签名或关了方案（None），不查。"""
     from hiro.produce.memory_sig import KnownSet
 
+    if plan_path is None:
+        return
     try:
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -143,7 +145,7 @@ def _scan(keys: list[str], budget_s: float | None, out_dir: Path) -> dict:
 
 
 def refresh_and_start(
-    style, cmd: list[str], *, store, scan, run, plan_path: Path, budget_s: float | None = BUDGET_S
+    style, cmd: list[str], *, store, scan, run, plan_path: Path | None, budget_s: float | None = BUDGET_S
 ) -> int:
     """补扫 → 核对方案的回忆 → 开局（run(cmd)）→ 打完补完没补完的片。补扫时编成可能被改就停、不开局（#116 审查重要 3）。"""
     try:
@@ -198,12 +200,14 @@ def main() -> int:
                              budget_s=a.budget_s)  # fmt: skip
 
 
-def _plan_file(home: Path) -> Path:
-    """这个任务的方案文件：任务固定下来的那份（HIRO_FORMATION_PLAN，jobs._pin_plan），没有时用当前方案（11-29 审查）。"""
+def _plan_file(home: Path) -> Path | None:
+    """这个任务的方案文件：任务固定下来的那份（HIRO_FORMATION_PLAN，jobs._pin_plan），off 时返回 None（不核对），没有时用当前方案。"""
     from hiro.cli import paths
 
-    env = os.environ.get("HIRO_FORMATION_PLAN")
-    return Path(env) if env and env.lower() != "off" else paths.plan_path(home)
+    env = (os.environ.get("HIRO_FORMATION_PLAN") or "").strip()
+    if env.lower() == "off":
+        return None
+    return Path(env) if env else paths.plan_path(home)
 
 
 if __name__ == "__main__":

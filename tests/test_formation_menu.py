@@ -671,3 +671,40 @@ def test_ensure_set_double_tap_is_verified_by_bounce(game, monkeypatch):
     dev = dataclasses.replace(dev, click=click)
     assert fm.Menu(dev).ensure_set(18)["number"] == 18
     assert g.number == 18 and fm.ARROWS["prev"] in g.clicks  # 往回翻了一下核对
+
+
+def test_ensure_set_unstable_initial_read_triggers_bounce(game, monkeypatch):
+    """_stable_number 在 SET_REREADS 次内一直没读稳、最后一帧恰好落到目标号时，不能直接返回：必须走 _bounce_ok 核对。"""
+    g, dev = game
+    g.number = 16
+    seq = iter([1, 2, 3, 4, 18])  # 4 次重读全不一致，最后一帧恰好误读成目标 18
+
+    def flaky(img, texts):
+        m = _fake_read_menu(img, texts)
+        if m is not None and g.number == 16:
+            n = next(seq, None)
+            if n is not None:
+                return dict(m, number=n)
+        return m
+
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    with pytest.raises(FormationWriteError, match="读数不可信"):
+        fm.Menu(dev).ensure_set(18)
+    assert g.clicks  # 走了 _bounce_ok 核对而非直接信任未读稳的 18
+
+    # 若真在 18 号、只是刚开始读数抖动，往旁边翻再翻回来读稳后照样通过
+    g2, dev2 = game
+    g2.number = 18
+    seq2 = iter([1, 2, 3, 4, 18])
+
+    def flaky2(img, texts):
+        m = _fake_read_menu(img, texts)
+        if m is not None and g2.number == 18:
+            n = next(seq2, None)
+            if n is not None:
+                return dict(m, number=n)
+        return m
+
+    monkeypatch.setattr(fm, "read_menu", flaky2)
+    assert fm.Menu(dev2).ensure_set(18)["number"] == 18
+    assert fm.ARROWS["prev"] in g2.clicks and fm.ARROWS["next"] in g2.clicks

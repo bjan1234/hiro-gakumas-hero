@@ -41,12 +41,22 @@ def plan_path() -> Path:
 
 
 def _home_plan(path: Path) -> bool:
-    """方案文件在 HIRO_HOME 下（当前方案，或任务固定下来的 plans/<模式>/<偶像卡>.json，jobs._pin_plan）：改了编成号要用
-    save_plan 同时更新按偶像卡存的那份和当前方案（11-29 审查：固定方案后只写了按偶像卡存的那份，当前方案的号一直是旧的）。"""
+    """方案文件在 HIRO_HOME 下（当前方案，或任务固定下来的 plans/<模式>/<偶像卡>.json，jobs._pin_plan）。"""
     from hiro.brain import formation_plan as fp
     from hiro.cli.home import hiro_home
 
-    return path == plan_path() and fp.home_of(path) == Path(hiro_home()).resolve()
+    return path.resolve() == plan_path().resolve() and fp.home_of(path) == Path(hiro_home()).resolve()
+
+
+def _save_home_or_file(path: Path, plan: dict, mode: str) -> None:
+    """更新方案编成号：在 HIRO_HOME 下时只写固定方案文件本身，仅当当前方案仍是同一份时才同步（不再无条件 activate 覆写）。"""
+    from hiro.brain import formation_plan as fp
+
+    cid = (plan.get("idol") or {}).get("idol_card_id")
+    if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
+        fp.update_plan(path, plan, mode)
+    else:
+        path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def _survey(mode: str, kinds=("support", "memory")) -> dict:
@@ -157,11 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     plan, changed = fp.apply_consent(plan, mode, consent)
     if changed:
         # N65：玩家点了确认、任务开始了，才把方案改用玩家同意的号（开局检查只在内存里套，玩家点「先不」时方案不变）
-        cid = (plan.get("idol") or {}).get("idol_card_id")
-        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
-            fp.save_plan(hiro_home(), plan, mode)
-        else:
-            path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+        _save_home_or_file(path, plan, mode)
         logger.info(
             "开局前准备：编成方案改用玩家同意覆盖的 %s", "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in consent.items())
         )
@@ -176,10 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         for w in missing:
             rec["picked"][w] = pick_reserved(hiro_home(), mode, w, [], idol=cid)
             plan[w] = dict(plan.get(w) or {}, set=rec["picked"][w])
-        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
-            fp.save_plan(hiro_home(), plan, mode)
-        else:
-            path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+        _save_home_or_file(path, plan, mode)
         logger.info(
             "开局前准备：用初星助手固定编成位 %s（原来的卡会被换掉）",
             "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in rec["picked"].items()),
@@ -213,11 +216,7 @@ def main(argv: list[str] | None = None) -> int:
                 "、".join(LABEL[w] for w in reused),
                 "、".join(f"{LABEL[w]}编成 {v[0]} 号" for w, v in reused.items()),
             )
-        cid = (plan.get("idol") or {}).get("idol_card_id")
-        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
-            fp.save_plan(hiro_home(), plan, mode)  # 按偶像卡 × 模式的那份和当前方案一起更新
-        else:
-            path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+        _save_home_or_file(path, plan, mode)
         logger.info("开局前准备：用 %s", "、".join(f"{LABEL[w]}编成 {n} 号" for w, n in rec["picked"].items()))
     plan = fp.load(path) or plan
     todo = fp.unwritten(plan, mode, what) if plan.get("version") == fp.PLAN_VERSION else []
