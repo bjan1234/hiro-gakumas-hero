@@ -31,3 +31,15 @@ def test_home_without_ongoing_produce_does_nothing(monkeypatch):
     monkeypatch.setattr(finish, "resume_produce", lambda rt: (_ for _ in ()).throw(AssertionError("不该续跑")))
     home = make_handlers(_Core())["home"]
     assert home("rt", _frame("ホーム", "コンテスト"), None) is STAY
+
+
+def test_pitem_customize_page_goes_to_select_pitem():
+    """P 道具定制三选一判成 PITEM_CUSTOMIZE 时（模板没认出、OCR 认出「カスタム後を選択」），交给 on_select_pitem，不再没人管。"""
+    calls = []
+
+    class Core(_Core):
+        def on_select_pitem(self, ctx):
+            calls.append("pitem")
+
+    out = make_handlers(Core())["PITEM_CUSTOMIZE"]("rt", _frame(), None)
+    assert calls == ["pitem"] and out is DONE

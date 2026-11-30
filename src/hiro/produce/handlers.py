@@ -86,6 +86,9 @@ def make_handlers(core) -> dict[str, Callable]:
         "PDRINK_MAX_CONFIRM": page(core.on_pdrink_max_confirm),
         "HIF_ROUND_INTERVAL": page(core.on_hif_round_interval),
         "SELECT_PITEM": page(core.on_select_pitem),
+        # 选拔②③后的 P 道具定制三选一（「カスタム後を選択してください」）：快速判页的标题模板没认出时，OCR 判成 PITEM_CUSTOMIZE，
+        # 同一个处理器（on_select_pitem 看到这行字就按定制选）。11-29 DMM 547x973：原来没有处理器，180 秒停机
+        "PITEM_CUSTOMIZE": page(core.on_select_pitem),
         "SELECT_DRINK": page(core.on_select_drink),
         "SELECT_CARD": page(core.on_select_card),
         "LEGEND_CARD_PICK": page(core.on_legend_card_pick),  # 初 LEGEND 中間後「SELECT 獲得」：几张里选一张
