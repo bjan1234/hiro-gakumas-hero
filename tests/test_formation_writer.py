@@ -713,3 +713,55 @@ def test_fix_memory_skips_cell_when_click_lost(monkeypatch):
     dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
     done = fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
     assert done == [{"slot": 3, "from": "men-1_035", "to": "act-3_039"}] and mem.decided == [(7, 1)]
+
+
+def _two_copies_rig(monkeypatch, ability_at):
+    """位置 (7,1) 是库存记的格子；ability_at(r, c) → 这一格的能力文字（卡都是 act-3_039、强化 / 时机一样）。"""
+    import json
+
+    from hiro.produce import memory_picker
+
+    mem = FakeMemory(["act-2_062", "men-3_012", "act-3_050", "men-1_035"], rows=12)
+    card_of = lambda r, c: "act-3_039"  # noqa: E731  同一张卡的好几份
+    monkeypatch.setattr(
+        memory_picker,
+        "iter_rows",
+        lambda p: ((g, [{"row": g, "col": c, "center": (0, 0)} for c in range(3)]) for g in range(mem.rows)),
+    )
+    monkeypatch.setattr(memory_picker, "picker_open", lambda boxes: True)
+
+    def key(e):
+        r, c = mem.selected
+        return json.dumps([e["card"], 1, "start", 10, 20, 0, 0, [{"text": ability_at(r, c)}]], ensure_ascii=False)
+
+    monkeypatch.setattr(fw, "memory_key", key)
+    want = json.dumps(["act-3_039", 1, "start", 10, 20, 0, 0, [{"text": "初期ダンス上昇+20 初期ビジュアル上昇+20"}]],
+                      ensure_ascii=False)  # fmt: skip
+    plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
+                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": want}]}}  # fmt: skip
+    dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
+    fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
+    return mem
+
+
+def test_fix_memory_tells_copies_apart_by_numbers(monkeypatch):
+    """11-29 审查：同一张卡的另一份只差数字（+10 / +20），相似度 0.95 以上，原来在库存位置上就选了它。数字要一样：选挪到后面那份。"""
+    abil = {(7, 1): "初期ダンス上昇+10 初期ビジュアル上昇+10", (8, 0): "初期ダンス上昇+20 初期ビジュアル上昇+20"}
+    mem = _two_copies_rig(monkeypatch, lambda r, c: abil.get((r, c), f"別の能力{r}{c}"))
+    assert mem.decided == [(8, 0)]
+
+
+def test_fix_memory_digit_ocr_slip_still_matches_first_cell(monkeypatch):
+    """「+20」读成「+2O」：纠回数字后就是同一份，在库存记的那一格直接选，不往后读几十格。"""
+    mem = _two_copies_rig(
+        monkeypatch, lambda r, c: "初期ダンス上昇+2O 初期ビジュアル上昇+20" if (r, c) == (7, 1) else f"別の能力{r}{c}"
+    )
+    assert mem.decided == [(7, 1)]
+
+
+def test_fix_memory_near_copy_used_after_forward_search(monkeypatch):
+    """往后找完都没有数字完全一样的（读错了一位别的数字）：选能力文字最像的那份，不报找不到。"""
+    mem = _two_copies_rig(
+        monkeypatch, lambda r, c: "初期ダンス上昇+26 初期ビジュアル上昇+20" if (r, c) == (7, 1) else f"別の能力{r}{c}"
+    )
+    assert mem.decided == [(7, 1)]

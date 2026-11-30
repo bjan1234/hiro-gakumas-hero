@@ -99,3 +99,42 @@ def test_forget_written_leaves_other_idol_alone(tmp_path):
     assert fp.forget_written(path, "hif", ("support",), idol="i_card-skin-amao-3-018") is False
     assert fp.forget_written(path, "hif", ("support",), idol="i_card-skin-kcna-3-019") is True
     assert "hif" not in json.loads(path.read_text(encoding="utf-8"))["written"]
+
+
+def test_other_set_skips_plan_check(monkeypatch, caplog):
+    """任务指定了别的编成号（不是方案的号）：不按方案核对（原来必定核对不过）。"""
+    _reads([_page(["x1", "x2", "x3", "x4", "x5"])] * 20, monkeypatch)
+    caplog.set_level("INFO")
+    formation_steps.check_support("img", PLAN, 7, shoot=lambda: "img", sleep=lambda s: None)
+    assert "不按方案核对" in caplog.text
+    formation_steps.check_support("img", PLAN, "auto", shoot=lambda: "img", sleep=lambda s: None)
+
+
+def test_number_only_mismatch_keeps_written(monkeypatch, tmp_path):
+    """只是编成号读得和方案不一样（卡都对）：照样停下，但不把方案记成「没写进游戏」（号读歪不该触发重写）。"""
+    import json
+
+    from hiro.brain import formation_plan as fp
+
+    plan = dict(PLAN, version=fp.PLAN_VERSION, family="hif", idol={"idol_card_id": "i_card-amao-3-018"},
+                written={"hif": {"what": ["memory", "support"]}})  # fmt: skip
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    _reads([dict(_page([f"s{i}" for i in range(5)]), number=19)] * 20, monkeypatch)
+    with pytest.raises(FormationMismatch, match="编成号"):
+        formation_steps.check_support("img", plan, 20, shoot=lambda: "img", sleep=lambda s: None)
+    assert fp.unwritten(json.loads(path.read_text(encoding="utf-8")), "hif") == []
+
+
+def test_rental_decide_failure_is_reported(monkeypatch):
+    """租借「決定」点了 3 次列表还开着：返回失败、原因写明（原来当成功，第 2 步「次へ」20 秒超时）。"""
+    from hiro.produce import rental
+
+    monkeypatch.setattr(rental, "device", type("D", (), {"click": staticmethod(lambda *a: None)}))
+    monkeypatch.setattr(rental, "_sleep", lambda s: None)
+    monkeypatch.setattr(rental, "_list_still_open", lambda: True)
+    row = {"card": {"name": "x"}, "center": (1, 1)}
+    assert rental._tap_and_decide(row, {}) is False
+    monkeypatch.setattr(rental, "_list_still_open", lambda: False)
+    assert rental._tap_and_decide(row, {}) is True

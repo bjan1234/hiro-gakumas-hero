@@ -21,6 +21,8 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
     部分认不出：记「核对不完整」，不说通过。"""
     if not plan:
         return
+    if _other_set(plan, "support", set_no):
+        return
     from hiro.produce.formation_check import check_support_step2
 
     try:
@@ -48,7 +50,8 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
         logger.warning("支援卡编成核对：%s", w)
     if problems:
         logger.error("支援卡编成和方案对不上，不开局：%s", "；".join(problems))
-        _forget_written(plan, "support")
+        if _card_problems(problems):
+            _forget_written(plan, "support")
         raise FormationMismatch("支援卡编成和方案对不上：" + "；".join(problems))
     if shoot is not None and (not read or read.get("view") != "step2"):
         # 等了 6 秒还是没认出第 2 步页面：原来只记警告、照样打「核对通过」（11-29 审查），用了哪套编成不知道就别开局
@@ -65,6 +68,30 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
         logger.warning("支援卡编成核对不完整（编成 %s）：%d 格认不出，认出的都对", set_no, unknown)
         return
     logger.info("支援卡编成核对通过（编成 %s）", set_no)
+
+
+def _other_set(plan: dict, what: str, set_no) -> bool:
+    """这一局用的编成号（任务参数 / HIRO_SUPPORT_SET 等指定的）不是方案的号：不按方案核对（11-29 审查：原来必定核对不过）。"""
+    want = (plan.get(what) or {}).get("set")
+    if set_no is None or want is None:
+        return False
+    try:
+        if int(set_no) == int(want):
+            return False
+    except (TypeError, ValueError):  # 「auto」之类不是号：照样不按方案核对
+        pass
+    logger.warning(
+        "%s编成用的是指定的 %s 号，不是方案的 %s 号：不按方案核对",
+        {"support": "支援卡", "memory": "回忆"}[what],
+        set_no,
+        want,
+    )
+    return True
+
+
+def _card_problems(problems: list[str]) -> bool:
+    """不一致里有卡对不上的（不只是编成号读得不一样）：这时才把方案记成「没写进游戏」，号读歪不算。"""
+    return any("编成号" not in p for p in problems)
 
 
 def _forget_written(plan: dict, what: str) -> None:
@@ -188,6 +215,8 @@ def check_memory_set(img, plan: dict | None, set_no=None, *, shoot=None, sleep=N
     （第 3 步不自动写回忆，提示去编成菜单写，见 MEMORY_MENU_HINT）。给了 shoot 就先等四格图标停稳（settled_step3）再核对。"""
     if not plan:
         return
+    if _other_set(plan, "memory", set_no):
+        return
     if shoot is not None:
         try:
             img = settled_step3(shoot, plan, sleep)
@@ -210,6 +239,7 @@ def check_memory_set(img, plan: dict | None, set_no=None, *, shoot=None, sleep=N
         logger.warning("回忆编成核对：%s", w)
     if problems:
         logger.error("回忆编成和方案对不上，不开局：%s。%s", "；".join(problems), MEMORY_MENU_HINT)
-        _forget_written(plan, "memory")
+        if _card_problems(problems):
+            _forget_written(plan, "memory")
         raise FormationMismatch("回忆编成和方案对不上：" + "；".join(problems) + "。" + MEMORY_MENU_HINT)
     logger.info("回忆编成核对通过（メモリー編成 %s）", set_no)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field  # noqa: F401
 
@@ -310,6 +311,16 @@ def _core_exact(got, want) -> bool:
     return got is not None and want is not None and None not in got[:3] and list(got[:3]) == list(want[:3])
 
 
+_DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "〇": "0", "I": "1", "l": "1", "|": "1"})
+
+
+def _numbers(text: str) -> list[str]:
+    """能力文字里的数字（同一张卡的几份回忆，能力文字常常只差几个数字：「+20」「40%」「2.1%」）。
+    先把 OCR 常见的读错纠回来（「+2O」→「+20」），只纠数字旁边的，不动别的字。"""
+    fixed = re.sub(r"(?<=[\d+.])[OoI〇l|]|[OoI〇l|](?=[\d%.])", lambda m: m.group().translate(_DIGIT_FIX), text)
+    return re.findall(r"\d+(?:\.\d+)?", fixed)
+
+
 def _similar(a: str, b: str) -> float:
     from difflib import SequenceMatcher
 
@@ -339,7 +350,11 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     want_core, want_ab = _core(target["key"]), _abilities_text(target["key"])
     tried = 0
     seen: set[int] = set()  # 读过的位置
-    core_at: list[int] = []  # 读到过的卡 / 强化 / 时机三项都读到且一致的位置（兜底用）
+    core_at: list[tuple[int, float]] = []  # 读到过的卡 / 强化 / 时机三项都读到且一致的位置和能力文字相似度（兜底用）
+    near: list[
+        tuple[int, float]
+    ] = []  # 卡 / 强化 / 时机一致、能力文字像，只是数字不完全一样的位置（读错一位数字，或同卡的另一份）
+    at = {"i": -1}  # walk 正在读的位置（strong 记 near 用）
 
     reached = {"max": -1}  # 列表实际走到的最大位置（数行对不上时 iter_rows 提前结束，走不到目标）
 
@@ -368,7 +383,8 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 got = memory_key(picker.read_selected())
                 tried += 1
                 if _core_exact(_core(got), want_core):
-                    core_at.append(i)
+                    core_at.append((i, _similar(_abilities_text(got), want_ab)))
+                at["i"] = i
                 if accept(got):
                     if cell.get("rect") and not cell_selected(picker.shoot(), cell):
                         logger.warning("回忆选择页：位置 %d 读完详情后选中的不是这一格了，不点「決定」", i)
@@ -384,24 +400,47 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
         return False
 
     def strong(key: str) -> bool:
-        return key == target["key"] or (
-            _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR
-        )
+        # 同一张卡的几份回忆，能力文字只差几个数字、相似度都在 0.95 以上：数字也要一个不差（11-29 审查：原来分不开，可能选成另一份）。
+        # 数字不一样的记进 near：往后找完都没有数字一样的，再从 near 里挑最像的（OCR 读错一位数字时不用把后面几十格都读一遍）
+        if key == target["key"]:
+            return True
+        ab = _abilities_text(key)
+        if not (_core_match(_core(key), want_core) and (sim := _similar(ab, want_ab)) >= ABILITY_SIMILAR):
+            return False
+        if _numbers(ab) == _numbers(want_ab):
+            return True
+        near.append((at["i"], sim))
+        return False
+
+    def take_near() -> bool:
+        if not near:
+            return False
+        best = max(near, key=lambda t: t[1])[0]
+        near.clear()
+        seen.discard(best)
+        ok = walk(lambda key: _core_match(_core(key), want_core) and _similar(_abilities_text(key), want_ab) >= ABILITY_SIMILAR,
+                  [best])  # fmt: skip
+        if ok:
+            logger.warning("回忆选择页：没有能力数字完全一样的，选了能力文字最像的一份（位置 %d）", best)
+        return ok
 
     # 每读一格详情约 20 秒（11-20 MuMu 从窗口顶读起一个槽位要 4 分钟以上）：先读最可能的格子
     d = (hint or {}).get("d")
     order = [[pos]] + ([[pos + d]] if d else [])
-    order += [list(range(pos + 1, pos + SHIFT_FWD + 1)), list(range(pos - SHIFT_BACK, pos)),
-              # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）
-              [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)]]  # fmt: skip
-    if any(walk(strong, w) for w in order):
+    order += [list(range(pos + 1, pos + SHIFT_FWD + 1))]
+    if any(walk(strong, w) for w in order) or take_near():
         return
+    for w in (list(range(pos - SHIFT_BACK, pos)),
+              # 最后同一列上下 SEARCH_ROWS 行（扫描漏行时整行偏，11-16 账号 2 偏了十几行）
+              [(row + k) * ncol + col for k in range(-SEARCH_ROWS, SEARCH_ROWS + 1)]):  # fmt: skip
+        if walk(strong, w) or take_near():
+            return
     if core_at:  # 兜底：读到过的第一份卡 / 强化 / 时机一致的（再走过去选它）
-        first = core_at[0]
+        first = max(core_at, key=lambda t: t[1])[0]  # 能力文字最像的那份（原来是读到的第一份）
         seen.discard(first)
         if walk(lambda key: _core_exact(_core(key), want_core), [first]):
             logger.warning(
-                "回忆选择页：位置 %d 附近没有能力文字也对得上的，选了第一份卡 / 强化 / 时机一致的（位置 %d）",
+                "回忆选择页：位置 %d 附近没有能力文字也对得上的，选了卡 / 强化 / 时机一致、能力文字最像的一份（位置 %d）",
                 pos,
                 first,
             )
