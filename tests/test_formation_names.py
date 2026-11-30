@@ -1,5 +1,7 @@
 """编成名和编成登记（用户 11-28）：起名规则、改名流程（假游戏）、登记、读编成位记名字、plan slots。"""
 
+import dataclasses
+
 from hiro.brain import formation_names as fn
 from hiro.produce import formation_menu as fm
 from hiro.produce.formation_writer import Device
@@ -81,6 +83,20 @@ def test_rename_cancels_when_text_reads_wrong(game):
     dev.type_text = lambda text: None
     why = fm.rename(dev, "Hiro HIF Da")
     assert "没保存" in why and g.name == "メモリー編成 9" and g.where == "menu"  # 点了キャンセル
+
+
+def test_rename_ignores_pencil_icon_in_field(game):
+    """11-29 DMM：输入框右端的铅笔图标被 OCR 读成「CI」，打进去的「Mao HIF Vo」读成「MaoHIFVo CI」，判成打错没保存。"""
+    g, dev = game
+    plain = dev.ocr
+
+    def ocr(img):
+        out = plain(img)
+        return out + [("CI", 0.6, (505, 958, 535, 986))] if img["where"] == "dialog" else out
+
+    dev = dataclasses.replace(dev, ocr=ocr)
+    assert fm.rename(dev, "Mao HIF Vo") == "renamed"
+    assert g.name == "Mao HIF Vo"
 
 
 def test_rename_refuses_bad_names_and_untypable_device(game):

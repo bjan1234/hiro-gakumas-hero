@@ -179,6 +179,9 @@ NAME_Y = (95, 160)  # 编成名那一行（720x1280：y≈125）
 NAME_PENCIL = (590, 125)  # 编成名右边的铅笔（支援卡 / 回忆页同一处，11-28 DMM 截图）
 NAME_FIELD = (360, 972)  # 改名框的输入框（读不到「N/14」计数时用）
 FIELD_ABOVE_COUNTER = 47  # 输入框在「N/14」计数上方这么多
+# 输入框里的字从 x≈196 起，14 个字也到不了 x≈470；框右端的铅笔图标在 x≈505–535，OCR 会把它读成「CI」之类
+# （11-29 DMM：打进去的「Mao HIF Vo」读成「MaoHIFVo CI」，判成打错没保存）。左边起点在这之后的框不算打进去的字
+FIELD_TEXT_RIGHT = 495
 NAME_MAX = 14
 
 
@@ -259,7 +262,7 @@ def _rename(dev: Device, name: str, ours: tuple[str, ...] = ()) -> str:
     c = _counter(texts)
     fy = int((c[1][1] + c[1][3]) / 2) - FIELD_ABOVE_COUNTER if c else NAME_FIELD[1]
     typed = " ".join(t for t, b in sorted(texts, key=lambda tb: tb[1][0])
-                     if abs((b[1] + b[3]) / 2 - fy) < 25 and 150 <= (b[0] + b[2]) / 2 <= 560)  # fmt: skip
+                     if abs((b[1] + b[3]) / 2 - fy) < 25 and (b[0] + b[2]) / 2 >= 150 and b[0] < FIELD_TEXT_RIGHT)  # fmt: skip
     count_ok = c is not None and c[0] == f"{len(name)}/14"
     if not (count_ok and same_name(typed, name)):
         dev.snap(img, "rename-typed-wrong")

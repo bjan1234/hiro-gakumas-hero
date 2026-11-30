@@ -57,6 +57,9 @@ def main() -> int:
         return 2
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     from hiro.brain import formation_names as fnames
+    from hiro.brain.formation_plan import home_of
+
+    home = home_of(plan_path)  # 方案可能是 plans/<模式>/<偶像卡>.json（任务固定的那份）：登记写在 HIRO_HOME 根上
 
     name = None if args.name.strip().lower() == "off" else (args.name.strip() or fnames.auto_name(
         (plan.get("idol") or {}).get("idol_card_id"), args.mode, plan.get("main_attr")))  # fmt: skip
@@ -94,14 +97,14 @@ def main() -> int:
         （本来就记着的号不撤，返回 None）。别的偶像方案对这个号的 written 也在这时作废（#227：写了一半停下也不会留着）。"""
         from hiro.brain.formation_plan import claim_slot
 
-        return claim_slot(plan_path.parent, args.mode, (plan.get("idol") or {}).get("idol_card_id"), kind, number)
+        return claim_slot(home, args.mode, (plan.get("idol") or {}).get("idol_card_id"), kind, number)
 
     try:
         out = formation_menu.run(dev, plan, args.mode, what=what, make_picker=make_picker, read_formation=read_support_formation,
                                  read_list=read_support_list, dry_run=args.dry_run,
                                  blank_only=tuple(w.strip() for w in args.blank_only.split(",") if w.strip()),
                                  on_write=on_write, name=name,
-                                 ours=lambda k, n: fnames.program_names(plan_path.parent, args.mode, k, n))  # fmt: skip
+                                 ours=lambda k, n: fnames.program_names(home, args.mode, k, n))  # fmt: skip
     except FormationWriteError as e:
         print(f"停下：{e}（截图在 {calib_dir}）", file=sys.stderr)
         return 3
@@ -114,7 +117,7 @@ def main() -> int:
         if not args.dry_run:  # 编成登记：哪个模式的几号放了谁的什么卡（用户 11-28）
             ok_name = name if out.get(f"{kind}_name") in names else None
             try:  # 登记写不成不影响编成（卡已经写好、核对过）
-                fnames.record_written(plan_path.parent, args.mode, kind, int((plan.get(kind) or {})["set"]), plan,
+                fnames.record_written(home, args.mode, kind, int((plan.get(kind) or {})["set"]), plan,
                                       name=ok_name, game_name=out.get(f"{kind}_game_name"))  # fmt: skip
             except OSError as e:
                 print(f"注意：编成登记没写成（{e}）", flush=True)

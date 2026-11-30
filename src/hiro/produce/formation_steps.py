@@ -48,7 +48,14 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
         logger.warning("支援卡编成核对：%s", w)
     if problems:
         logger.error("支援卡编成和方案对不上，不开局：%s", "；".join(problems))
+        _forget_written(plan, "support")
         raise FormationMismatch("支援卡编成和方案对不上：" + "；".join(problems))
+    if shoot is not None and (not read or read.get("view") != "step2"):
+        # 等了 6 秒还是没认出第 2 步页面：原来只记警告、照样打「核对通过」（11-29 审查），用了哪套编成不知道就别开局
+        logger.error(
+            "等了 %.0f 秒还没认出第 2 步支援卡页面，核对不了，不开局", SUPPORT_SETTLE_READS * SUPPORT_SETTLE_GAP_S
+        )
+        raise FormationMismatch("没认出第 2 步支援卡页面，核对不了支援卡编成，没有开局")
     slots = (read or {}).get("slots") or []
     unknown = sum(1 for s in slots if not s.get("support_card_id"))
     if slots and unknown == len(slots):
@@ -58,6 +65,25 @@ def check_support(img, plan: dict | None, set_no=None, *, shoot=None, sleep=None
         logger.warning("支援卡编成核对不完整（编成 %s）：%d 格认不出，认出的都对", set_no, unknown)
         return
     logger.info("支援卡编成核对通过（编成 %s）", set_no)
+
+
+def _forget_written(plan: dict, what: str) -> None:
+    """核对不过：方案文件（HIRO_FORMATION_PLAN）里这一样的「已写进游戏」去掉，下次开局会先重写编成（11-29 审查：原来一直跳过写编成、
+    每次都停在这一步）。方案文件不是这位偶像的、关了方案时不动。出错只记日志。"""
+    path = os.environ.get("HIRO_FORMATION_PLAN")
+    if not path or path.lower() == "off":
+        return
+    try:
+        from hiro.brain import formation_plan as fp
+
+        fam = fp.plan_family(plan)
+        idol = (plan.get("idol") or {}).get("idol_card_id")
+        if fam and fp.forget_written(path, fam, (what,), idol=idol):
+            logger.warning(
+                "方案里的%s编成改记成「没写进游戏」：下次开局会先重写", {"support": "支援卡", "memory": "回忆"}[what]
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("清方案的已写入记录出错：%s", e)
 
 
 def autofix_on(plan: dict | None) -> bool:
@@ -184,5 +210,6 @@ def check_memory_set(img, plan: dict | None, set_no=None, *, shoot=None, sleep=N
         logger.warning("回忆编成核对：%s", w)
     if problems:
         logger.error("回忆编成和方案对不上，不开局：%s。%s", "；".join(problems), MEMORY_MENU_HINT)
+        _forget_written(plan, "memory")
         raise FormationMismatch("回忆编成和方案对不上：" + "；".join(problems) + "。" + MEMORY_MENU_HINT)
     logger.info("回忆编成核对通过（メモリー編成 %s）", set_no)

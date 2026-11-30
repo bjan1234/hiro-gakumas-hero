@@ -413,6 +413,13 @@ def plan_key_path(root: Path, idol: str, fam: str) -> Path:
     return Path(root) / "plans" / fam / f"{idol.replace('i_card-skin-', 'i_card-')}.json"
 
 
+def home_of(plan_file: str | Path) -> Path:
+    """方案文件所在的 HIRO_HOME：当前方案 <目录>/formation-plan.json → <目录>；按偶像卡存的 <目录>/plans/<模式>/<偶像卡>.json → <目录>。
+    11-29：开局任务改读按偶像卡存的那份（jobs.child_env 固定下来），登记编成位、改名记录要回到 HIRO_HOME 根上。"""
+    p = Path(plan_file).resolve().parent
+    return p.parent.parent if p.parent.name == "plans" else p
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -614,13 +621,59 @@ def mark_written(current: str | Path, fam: str, what) -> None:
               "support_set": (plan.get("support") or {}).get("set"), "memory_set": (plan.get("memory") or {}).get("set")}  # fmt: skip
     plan["written"] = w
     _write_json(current, plan)
-    record_slots(current.parent, fam, {x: (plan.get(x) or {}).get("set") for x in what})
+    root = home_of(current)
+    record_slots(root, fam, {x: (plan.get(x) or {}).get("set") for x in what})
     cid = (plan.get("idol") or {}).get("idol_card_id")
-    release_slots(current.parent, fam, cid, {x: (plan.get(x) or {}).get("set") for x in what})
+    release_slots(root, fam, cid, {x: (plan.get(x) or {}).get("set") for x in what})
     if cid and plan.get("version") == PLAN_VERSION:
-        key = plan_key_path(current.parent, cid, plan_family(plan) or fam)
-        if key.is_file():
+        key = plan_key_path(root, cid, plan_family(plan) or fam)
+        if key.is_file() and key.resolve() != current.resolve():
             _write_json(key, plan)
+        _sync_current(root, plan, current)
+
+
+def forget_written(current: str | Path, fam: str, what, idol: str | None = None) -> bool:
+    """开局核对发现游戏里的编成和方案对不上（玩家改过、写错了号…）：把这几样从 written[模式] 里去掉，下次开局会重写，
+    不会一直跳过写编成、在核对那一步停下（11-29 审查：written 记上就从来不清）。idol 给了且方案不是这位偶像的不动。返回改没改。"""
+    current = Path(current)
+    plan = load(current)
+    if not plan or (idol and (plan.get("idol") or {}).get("idol_card_id") != idol.replace("i_card-skin-", "i_card-")):
+        return False
+    w = dict(plan.get("written") or {})
+    rec = dict(w.get(fam) or {})
+    left = [x for x in rec.get("what") or () if x not in set(what)]
+    if left == list(rec.get("what") or ()):
+        return False
+    if left:
+        w[fam] = dict(rec, what=left)
+    else:
+        w.pop(fam, None)
+    plan["written"] = w
+    _write_json(current, plan)
+    root = home_of(current)
+    cid = (plan.get("idol") or {}).get("idol_card_id")
+    if cid and plan.get("version") == PLAN_VERSION:
+        key = plan_key_path(root, cid, plan_family(plan) or fam)
+        if key.is_file() and key.resolve() != current.resolve():
+            _write_json(key, plan)
+        _sync_current(root, plan, current)
+    return True
+
+
+def _sync_current(root: Path, plan: dict, written_to: Path) -> None:
+    """当前方案（formation-plan.json）就是同一份方案（同一张偶像卡、同一个出方案时刻）时，written 跟着更新：
+    任务读的是按偶像卡存的那份时，界面看的当前方案也要知道已经写进游戏。不是同一份（期间给别的偶像出了方案）就不动。"""
+    cur_path = Path(root) / CURRENT
+    if cur_path.resolve() == Path(written_to).resolve():
+        return
+    cur = load(cur_path)
+    if not cur:
+        return
+    same = (cur.get("idol") or {}).get("idol_card_id") == (plan.get("idol") or {}).get("idol_card_id") and cur.get(
+        "created"
+    ) == plan.get("created")
+    if same:
+        _write_json(cur_path, dict(cur, written=plan.get("written")))
 
 
 def main(argv: list[str] | None = None) -> int:
