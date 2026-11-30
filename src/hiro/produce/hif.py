@@ -1800,8 +1800,10 @@ class HifCore:
             if not _confirm_on_top(device.screenshot()):
                 # 点固定坐标的キャンセル之前再看一眼：「報酬スキップ」框已经不在（判错了页 / 画面变了）就不点，免得点到别的按钮
                 # （#256 CodeRabbit：OCR 认出的「報酬スキップ」也会走到这里）
+                assert self.s is not None
                 self.s.recover("dialog", "「報酬スキップ」确认框已经不在了，没点キャンセル")
                 self.s.record(obs, decision=d, timings_ms={"total": (time.monotonic() - t0) * 1000})
+                self._confirm_unknown = 0  # 这次是判错了页，不算「连续出现」
                 return
             device.click(*REWARD_SKIP_CANCEL)
             # 等确认框关掉再返回：DMM 有时 4 秒后才响应，同一个确认框还开着就返回，主循环再看到它会算成「连续出现」停机
