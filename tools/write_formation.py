@@ -67,7 +67,11 @@ def main() -> int:
         print(f"编成名不行：{why}", file=sys.stderr)
         return 2
 
-    d = open_tool_device()
+    try:
+        d = open_tool_device()
+    except Exception as e:  # noqa: BLE001  设备连不上（游戏没开 / 窗口最小化截出全黑…）：打出原因停下，不带 traceback（11-29）
+        print(f"停下：连不上游戏（{e}）", file=sys.stderr)
+        return 3
     from hiro.imgio import calib_root, imwrite
 
     calib_dir = calib_root() / f"{time.strftime('%Y%m%d-%H%M%S')}-编成菜单"
