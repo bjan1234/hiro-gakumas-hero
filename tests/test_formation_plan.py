@@ -217,7 +217,8 @@ def test_formation_env_applies_plan(tmp_path, monkeypatch):
     ) == formation_env.MEMORY_CARDS
     assert plan["main_attr"] == formation_env.PLAN_MAIN_ATTR
     monkeypatch.setattr(formation_env, "SUPPORT_SET", 4)  # 环境变量写了编成号：以环境变量为准
-    formation_env.apply_formation_plan(None, str(path))
+    # 11-29 复查：游戏里用的不是方案的号，方案的卡（回忆卡、租借打分、考试搜索的编成）都对不上：整份方案不用
+    assert formation_env.apply_formation_plan(None, str(path)) is None and formation_env.ACTIVE_PLAN is None
     assert formation_env.SUPPORT_SET == 4
     monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
     assert formation_env.apply_formation_plan(None, str(path)) is None and formation_env.ACTIVE_PLAN is None

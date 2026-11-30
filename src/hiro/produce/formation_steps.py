@@ -90,8 +90,11 @@ def _other_set(plan: dict, what: str, set_no) -> bool:
 
 
 def _card_problems(problems: list[str]) -> bool:
-    """不一致里有卡对不上的（不只是编成号读得不一样）：这时才把方案记成「没写进游戏」，号读歪不算。"""
-    return any("编成号" not in p for p in problems)
+    """这次核对能说明「游戏里这个号的编成和方案不一样」吗：这时才把方案记成「没写进游戏」。
+    编成号读得不一样时屏幕上是别的号的卡，对不上是应该的；卡都认不出是识别问题。这两种都不算（11-29 审查）。"""
+    if any("编成号" in p for p in problems):
+        return False
+    return any("都认不出" not in p for p in problems)
 
 
 def _forget_written(plan: dict, what: str) -> None:

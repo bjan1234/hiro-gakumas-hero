@@ -63,6 +63,12 @@ def apply_formation_plan(idol: str | None, path: str | None = None) -> dict | No
         logger.warning("开局编成方案是给 %s 的，这局是 %s：不用方案", want, idol)
         return None
     sup, mem = plan.get("support") or {}, plan.get("memory") or {}
+    # 任务 / 环境变量指定了别的编成号（不是方案的号）：游戏里用的不是方案这套卡，方案的回忆卡、支援卡、考试搜索的编成都对不上，
+    # 整份方案都不用（11-29 审查：原来开局核对必定不过；跳过核对后方案的卡又会被当成这一局的）
+    for name, given, want in (("支援卡", SUPPORT_SET, sup.get("set")), ("回忆", MEMORY_SET, mem.get("set"))):
+        if given is not None and want is not None and given != int(want):
+            logger.warning("%s编成用的是指定的 %s 号，不是方案的 %s 号：这一局不用开局编成方案", name, given, want)
+            return None
     if SUPPORT_SET is None and sup.get("set") and sup.get("own"):
         SUPPORT_SET = int(sup["set"])
     if MEMORY_SET is None and mem.get("set") and mem.get("cards"):

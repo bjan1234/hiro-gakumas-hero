@@ -1,5 +1,6 @@
 """编成菜单写入（hiro.produce.formation_menu）：菜单页读取（实机帧在私有 fixtures）、导航（假设备）、写入后回读核对。"""
 
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -601,9 +602,9 @@ def test_ensure_set_stops_on_misread_number(game, monkeypatch):
         return m
 
     monkeypatch.setattr(fm, "read_menu", misread)
-    with pytest.raises(FormationWriteError, match="应该是 17"):
+    with pytest.raises(FormationWriteError, match="读数不可信"):
         fm.Menu(dev).ensure_set(18)
-    assert g.number == 17  # 停在这里，没有当成 18 往下写
+    assert g.number != 18  # 没有停在 17 当成 18 往下写
 
 
 def test_ensure_set_confirms_target_twice(game, monkeypatch):
@@ -637,3 +638,36 @@ def test_settle_reads_blank_needs_more_frames():
     assert blank == [None] * 3
     seq2 = iter([None, ["x"], ["x"]])  # 页面没认出（None）不算
     assert settle_reads(lambda: next(seq2), lambda r: r, tries=5, gap=0, sleep=lambda s: None) == ["x"]
+
+
+def test_ensure_set_one_misread_frame_does_not_stop(game, monkeypatch):
+    """11-29 复查：一帧读歪不能直接停下。游戏在 17，第一帧读成 18，要去 17：按两次一样的读数算，照样到 17、不点箭头。"""
+    g, dev = game
+    g.number = 17
+    frames = iter([18])
+
+    def flaky(img, texts):
+        m = _fake_read_menu(img, texts)
+        n = next(frames, None)
+        return dict(m, number=n) if m is not None and n is not None else m
+
+    monkeypatch.setattr(fm, "read_menu", flaky)
+    assert fm.Menu(dev).ensure_set(17)["number"] == 17 and g.clicks == []
+
+
+def test_ensure_set_double_tap_is_verified_by_bounce(game, monkeypatch):
+    """点一下箭头游戏翻了两号（16 → 18）：不停下，按读数到 18；因为跳过号，往旁边翻一下再翻回来核对，读数对得上就用。"""
+    g, dev = game
+    g.number = 16
+    real_click = g.click
+    first = {"done": False}
+
+    def click(x, y):
+        real_click(x, y)
+        if (x, y) == fm.ARROWS["next"] and not first["done"]:
+            first["done"] = True
+            real_click(x, y)  # 第一下被游戏算了两次
+
+    dev = dataclasses.replace(dev, click=click)
+    assert fm.Menu(dev).ensure_set(18)["number"] == 18
+    assert g.number == 18 and fm.ARROWS["prev"] in g.clicks  # 往回翻了一下核对

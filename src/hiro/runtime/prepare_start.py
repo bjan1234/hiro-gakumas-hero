@@ -40,6 +40,15 @@ def plan_path() -> Path:
     return paths.plan_path(hiro_home())
 
 
+def _home_plan(path: Path) -> bool:
+    """方案文件在 HIRO_HOME 下（当前方案，或任务固定下来的 plans/<模式>/<偶像卡>.json，jobs._pin_plan）：改了编成号要用
+    save_plan 同时更新按偶像卡存的那份和当前方案（11-29 审查：固定方案后只写了按偶像卡存的那份，当前方案的号一直是旧的）。"""
+    from hiro.brain import formation_plan as fp
+    from hiro.cli.home import hiro_home
+
+    return path == plan_path() and fp.home_of(path) == Path(hiro_home()).resolve()
+
+
 def _survey(mode: str, kinds=("support", "memory")) -> dict:
     """进编成菜单读编成位现状（hiro.produce.formation_survey，只读）：只读要挑号的那几样，每样读到第一个空位就停（N33）。"""
     from hiro.produce import formation_menu
@@ -149,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     if changed:
         # N65：玩家点了确认、任务开始了，才把方案改用玩家同意的号（开局检查只在内存里套，玩家点「先不」时方案不变）
         cid = (plan.get("idol") or {}).get("idol_card_id")
-        if cid and plan.get("version") == fp.PLAN_VERSION and path == plan_path() and path.parent == hiro_home():
+        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
             fp.save_plan(hiro_home(), plan, mode)
         else:
             path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -167,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         for w in missing:
             rec["picked"][w] = pick_reserved(hiro_home(), mode, w, [], idol=cid)
             plan[w] = dict(plan.get(w) or {}, set=rec["picked"][w])
-        if cid and plan.get("version") == fp.PLAN_VERSION and path == plan_path() and path.parent == hiro_home():
+        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
             fp.save_plan(hiro_home(), plan, mode)
         else:
             path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -205,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 "、".join(f"{LABEL[w]}编成 {v[0]} 号" for w, v in reused.items()),
             )
         cid = (plan.get("idol") or {}).get("idol_card_id")
-        if cid and plan.get("version") == fp.PLAN_VERSION and path == plan_path() and path.parent == hiro_home():
+        if cid and plan.get("version") == fp.PLAN_VERSION and _home_plan(path):
             fp.save_plan(hiro_home(), plan, mode)  # 按偶像卡 × 模式的那份和当前方案一起更新
         else:
             path.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")

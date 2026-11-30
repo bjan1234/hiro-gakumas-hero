@@ -249,3 +249,20 @@ def test_mark_written_on_per_idol_plan_records_under_home(hiro_home):
     _plan(hiro_home, sets=(19, 19), idol=SAKI, name="咲季")  # 当前方案换成咲季的
     fp.mark_written(key, "hajime", ("support",))
     assert (fp.load(paths.plan_path(hiro_home)) or {})["idol"]["idol_card_id"] == SAKI  # 不动别人的当前方案
+
+
+def test_prepare_start_saves_pinned_plan_through_home(hiro_home, monkeypatch):
+    """复查：任务固定了 plans/<模式>/<偶像卡>.json 后，开局前定的编成号要用 save_plan 同时写进当前方案（原来只写了按偶像卡存的那份）。"""
+    from hiro.brain import formation_plan as fp
+    from hiro.cli import paths
+    from hiro.runtime import prepare_start
+
+    _plan(hiro_home, sets=(18, 18))
+    key = fp.plan_key_path(hiro_home, KOTONE, "hajime")
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(key))
+    assert prepare_start._home_plan(key)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(paths.plan_path(hiro_home)))
+    assert prepare_start._home_plan(paths.plan_path(hiro_home))
+    other = hiro_home.parent / "elsewhere" / "plan.json"
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(other))
+    assert not prepare_start._home_plan(other)

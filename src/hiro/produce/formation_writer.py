@@ -351,9 +351,9 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
     tried = 0
     seen: set[int] = set()  # 读过的位置
     core_at: list[tuple[int, float]] = []  # 读到过的卡 / 强化 / 时机三项都读到且一致的位置和能力文字相似度（兜底用）
-    near: list[
-        tuple[int, float]
-    ] = []  # 卡 / 强化 / 时机一致、能力文字像，只是数字不完全一样的位置（读错一位数字，或同卡的另一份）
+    near: list[tuple[int, float]] = []  # 数字不完全一样的候选（读错一位数字，或同卡的另一份）
+    # 方案出的时候库存里这张卡只有这一份（formation.py 的 vs_same_card）：数字读得不一样也只能是 OCR 读错，当场选，不往后找
+    siblings = str(target.get("vs_same_card") or "库存里只有这一份").startswith("同卡另一份")
     at = {"i": -1}  # walk 正在读的位置（strong 记 near 用）
 
     reached = {"max": -1}  # 列表实际走到的最大位置（数行对不上时 iter_rows 提前结束，走不到目标）
@@ -376,9 +376,12 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                 changed, shot = picker.select_checked(cell)
                 if not changed and cell.get("rect") and not cell_selected(shot, cell):
                     # 点击丢了（DMM 后台点击偶尔丢）：详情栏还是上一格 / 打开时默认选中的那份，读了会当成这一格（11-29 审查）。
-                    # 这一格不算读过，留给后面的轮次再试
-                    logger.info("回忆选择页：点位置 %d 的格子没选中，这一格先跳过", i)
-                    continue
+                    # 马上再点一次（select_checked 不会去点已经选中的格子）；还没选中就跳过，留给后面的轮次再试
+                    picker.sleep(0.5)
+                    changed, shot = picker.select_checked(cell)
+                    if not changed and not cell_selected(shot, cell):
+                        logger.info("回忆选择页：点位置 %d 的格子两次都没选中，这一格先跳过", i)
+                        continue
                 seen.add(i)
                 got = memory_key(picker.read_selected())
                 tried += 1
@@ -386,10 +389,6 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
                     core_at.append((i, _similar(_abilities_text(got), want_ab)))
                 at["i"] = i
                 if accept(got):
-                    if cell.get("rect") and not cell_selected(picker.shoot(), cell):
-                        logger.warning("回忆选择页：位置 %d 读完详情后选中的不是这一格了，不点「決定」", i)
-                        seen.discard(i)
-                        continue
                     picker.click(*decide)
                     picker.sleep(1.5)
                     if hint is not None:
@@ -407,7 +406,7 @@ def pick_memory(picker, target: dict, *, decide=PICKER_DECIDE, hint: dict | None
         ab = _abilities_text(key)
         if not (_core_match(_core(key), want_core) and (sim := _similar(ab, want_ab)) >= ABILITY_SIMILAR):
             return False
-        if _numbers(ab) == _numbers(want_ab):
+        if _numbers(ab) == _numbers(want_ab) or not siblings:
             return True
         near.append((at["i"], sim))
         return False
@@ -512,8 +511,17 @@ CANCEL_TRIES = 3
 
 
 def _cancel(picker) -> bool:
-    """点キャンセル关选择页，没关就再点（最多 CANCEL_TRIES 次；11-29 审查：点丢了选择页还开着，回读读到选择页的图案报「还差」）。"""
-    for _ in range(CANCEL_TRIES):
+    """点キャンセル关选择页，没关就再点（最多 CANCEL_TRIES 次；11-29 审查：点丢了选择页还开着，回读读到选择页的图案报「还差」）。
+    再点之前先截一帧看选择页还开着没有（关的动画慢时，第二下会落在编成页底部的页签上）。"""
+    from hiro.produce.memory_picker import picker_open
+
+    for attempt in range(CANCEL_TRIES):
+        if attempt:
+            if not hasattr(picker, "ocr"):  # 看不了画面（测试替身）：不盲点
+                return False
+            picker.sleep(1.0)
+            if not picker_open(picker.ocr(picker.shoot())):
+                return True
         if picker.cancel():
             return True
     logger.warning("回忆选择页点了 %d 次キャンセル还没关", CANCEL_TRIES)

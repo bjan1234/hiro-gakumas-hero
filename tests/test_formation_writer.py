@@ -715,7 +715,7 @@ def test_fix_memory_skips_cell_when_click_lost(monkeypatch):
     assert done == [{"slot": 3, "from": "men-1_035", "to": "act-3_039"}] and mem.decided == [(7, 1)]
 
 
-def _two_copies_rig(monkeypatch, ability_at):
+def _two_copies_rig(monkeypatch, ability_at, siblings=True):
     """位置 (7,1) 是库存记的格子；ability_at(r, c) → 这一格的能力文字（卡都是 act-3_039、强化 / 时机一样）。"""
     import json
 
@@ -738,7 +738,8 @@ def _two_copies_rig(monkeypatch, ability_at):
     want = json.dumps(["act-3_039", 1, "start", 10, 20, 0, 0, [{"text": "初期ダンス上昇+20 初期ビジュアル上昇+20"}]],
                       ensure_ascii=False)  # fmt: skip
     plan = {"memory": {"chosen": [{"card_id": "p_card-02-act-2_062"}, {"card_id": "p_card-00-men-3_012"}, {"card_id": "p_card-02-act-3_050"},
-                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": want}]}}  # fmt: skip
+                                  {"card_id": "p_card-02-act-3_039", "cell": [7, 1], "key": want,
+                                   "vs_same_card": "同卡另一份 p0-2-1：质量 1.0（无）" if siblings else "库存里只有这一份"}]}}  # fmt: skip
     dev = fw.Device(shoot=mem.shoot, click=mem.click, swipe=lambda *a: None, sleep=lambda s: None)
     fw.fix_memory(dev, plan, read_icons=mem.read_icons, make_picker=lambda: mem.picker(card_of))
     return mem
@@ -765,3 +766,15 @@ def test_fix_memory_near_copy_used_after_forward_search(monkeypatch):
         monkeypatch, lambda r, c: "初期ダンス上昇+26 初期ビジュアル上昇+20" if (r, c) == (7, 1) else f"別の能力{r}{c}"
     )
     assert mem.decided == [(7, 1)]
+
+
+def test_fix_memory_single_copy_accepts_digit_slip_at_once(monkeypatch):
+    """库存里这张卡只有这一份：能力数字读得不一样（+26 / +20）也只能是 OCR 读错，在库存那一格当场选，不往后读 30 格。"""
+    reads = []
+
+    def ability(r, c):
+        reads.append((r, c))
+        return "初期ダンス上昇+26 初期ビジュアル上昇+20" if (r, c) == (7, 1) else f"別の能力{r}{c}"
+
+    mem = _two_copies_rig(monkeypatch, ability, siblings=False)
+    assert mem.decided == [(7, 1)] and reads == [(7, 1)]

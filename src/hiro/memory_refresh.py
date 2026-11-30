@@ -194,8 +194,16 @@ def main() -> int:
         style = None
     out_dir = Path(tempfile.mkdtemp(prefix="memory-refresh-", dir=home))
     return refresh_and_start(style, cmd, store=open_store(), scan=lambda keys, budget: _scan(keys, budget, out_dir),
-                             run=lambda c: subprocess.run(c, check=False).returncode, plan_path=paths.plan_path(home),
+                             run=lambda c: subprocess.run(c, check=False).returncode, plan_path=_plan_file(home),
                              budget_s=a.budget_s)  # fmt: skip
+
+
+def _plan_file(home: Path) -> Path:
+    """这个任务的方案文件：任务固定下来的那份（HIRO_FORMATION_PLAN，jobs._pin_plan），没有时用当前方案（11-29 审查）。"""
+    from hiro.cli import paths
+
+    env = os.environ.get("HIRO_FORMATION_PLAN")
+    return Path(env) if env and env.lower() != "off" else paths.plan_path(home)
 
 
 if __name__ == "__main__":

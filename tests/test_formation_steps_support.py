@@ -138,3 +138,34 @@ def test_rental_decide_failure_is_reported(monkeypatch):
     assert rental._tap_and_decide(row, {}) is False
     monkeypatch.setattr(rental, "_list_still_open", lambda: False)
     assert rental._tap_and_decide(row, {}) is True
+
+
+def test_card_problems_only_for_real_card_differences():
+    """清「已写入」只在卡真的对不上时：编成号读得不一样（屏幕上是别的号的卡）、卡都认不出（识别问题）都不算。"""
+    cp = formation_steps._card_problems
+    assert cp(["编成里有方案外的卡：x"])
+    assert not cp(["编成号 19 不是方案的 20", "编成里有方案外的卡：x"])
+    assert not cp(["四格回忆都认不出（画面还在切换…）"])
+
+
+def test_rental_decide_failed_survives_fallback_and_closes_list(monkeypatch):
+    """复查：退回兜底那一轮「決定」没点上，原因不能被外层盖成「没找到卡」（会叫人去加好友）；列表要关掉。"""
+    from hiro.produce import rental
+
+    clicks = []
+    monkeypatch.setattr(rental, "device", type("D", (), {"click": staticmethod(lambda *a: clicks.append(a))}))
+    monkeypatch.setattr(rental, "_sleep", lambda s: None)
+    monkeypatch.setattr(rental, "_ensure_plan_fit", lambda: None)
+    monkeypatch.setattr(rental, "progress", lambda why: None)
+    monkeypatch.setattr(rental, "_list_still_open", lambda: True)
+    row = {
+        "player": "p",
+        "center": (360, 600),
+        "card": {"support_card_id": "s1", "name": "x", "attr": "Da", "level": 60},
+    }
+    monkeypatch.setattr(rental, "_rows", lambda: {"rows": [row], "controls": {"cancel": (220, 1157)}, "pager": {}})
+    monkeypatch.setattr(rental, "swipe", lambda *a: None, raising=False)
+    monkeypatch.setattr(rental.device, "swipe", staticmethod(lambda *a, **k: None), raising=False)
+    assert rental._pick_once("Da", set(), None, refreshes=0) is None
+    assert rental.last_failure() == {"reason": "decide_failed"}
+    assert clicks[-1] == (220, 1157)  # 关掉了列表

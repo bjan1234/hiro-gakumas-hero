@@ -370,6 +370,7 @@ def _pick_once(
                         c = row["card"]
                         if (c.get("level") or 0) >= TOP_LEVEL:
                             if not _tap_and_decide(row, ctrl):
+                                device.click(*(ctrl.get("cancel") or (220, 1157)))  # 列表还开着：关掉，和别的失败一样
                                 if _record_failure:
                                     _LAST_FAILURE = {"reason": "decide_failed"}
                                 return None
@@ -405,7 +406,7 @@ def _pick_once(
             )
             if picked is not None:
                 return picked
-            if _record_failure and (_LAST_FAILURE or {}).get("reason") == "refind_failed":
+            if _record_failure and (_LAST_FAILURE or {}).get("reason") in ("refind_failed", "decide_failed"):
                 # 兜底选中了卡、回找时没点中：照实报「没点中」，不覆盖成「找不到卡」（那样会去问要不要加好友，CodeRabbit #228）
                 _LAST_FAILURE = dict(_LAST_FAILURE or {}, refreshes=refreshes_done, max_refreshes=max_refreshes)
                 return None
@@ -442,6 +443,7 @@ def _pick_once(
             _LAST_FAILURE = {"reason": "refind_failed", "refreshes": refreshes_done, "max_refreshes": max_refreshes}
         return None
     if not _tap_and_decide(row, ctrl):
+        device.click(*(ctrl.get("cancel") or (220, 1157)))  # 列表还开着：关掉，和别的失败一样
         if _record_failure:
             _LAST_FAILURE = {"reason": "decide_failed"}
         return None

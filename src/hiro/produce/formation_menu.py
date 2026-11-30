@@ -430,47 +430,65 @@ class Menu:
         raise AssertionError("unreachable")
 
     def ensure_set(self, number: int) -> dict:
-        """左右箭头翻到编成号 number（每点一下都核对编号变了，不靠首尾循环）。"""
+        """左右箭头翻到编成号 number（每点一下都核对编号变了，不靠首尾循环）。
+        编号按两次一样的读数算（_stable_number）；点一下编号不是 ±1 时（读歪 / 点了两下）不停下，按新读数接着翻，
+        但这样到的号要「往旁边翻一下再翻回来」核对一次才算（11-29 审查：只凭一帧 OCR，17 读成 18 会写进玩家的 17 号）。"""
         if not 1 <= number <= 20:
             raise ValueError("编成号要在 1–20")
-        _, m = self.wait_menu(why="プロデュース編成页")
+        m = self._stable_number()
+        jumped = False
         for _ in range(SET_MAX_TAPS):
             cur = m["number"]
             if cur == number:
-                # 到了：隔一会儿再读一次，两次都是才算（11-29 审查：只凭一帧 OCR，17 读成 18 就会写进玩家的 17 号）
-                self.dev.sleep(WAIT_GAP)
-                _, again = self.wait_menu(why="プロデュース編成页")
-                if again["number"] == number:
-                    return again
-                logger.warning("编成号两次读数不一样（%s / %s），重新翻", cur, again["number"])
-                m = again
-                continue
+                if not jumped or self._bounce_ok(number):
+                    return m
+                raise FormationWriteError(
+                    f"编成号读数不可信：翻到 {number} 号后往旁边翻一下再翻回来，读数对不上，停下不写"
+                )
             step = 1 if number > cur else -1
             for attempt in range(ARROW_RETRIES + 1):
                 # DMM 后台点击偶尔丢一下（11-21：12→18 都翻了，18 这一下没反应）：编号没变就再点，最多 ARROW_RETRIES 次
                 self.dev.click(*ARROWS["next" if step > 0 else "prev"])
                 try:
-                    _, m = self.wait_menu(lambda x, cur=cur: x["number"] != cur, why=f"编成号从 {cur} 变")
+                    self.wait_menu(lambda x, cur=cur: x["number"] != cur, why=f"编成号从 {cur} 变")
                     break
                 except FormationWriteError:
                     if attempt == ARROW_RETRIES:
                         raise
-                    _, m = self.wait_menu(why="プロデュース編成页")
-                    if m["number"] != cur:
+                    if self._stable_number()["number"] != cur:
                         break
-            m = self._expect_number(m, cur + step)
+            m = self._stable_number()
+            if m["number"] != cur + step:
+                logger.warning(
+                    "点了一下箭头，编成号应该是 %d，读到 %s：按读数接着翻，到了再核对", cur + step, m["number"]
+                )
+                jumped = True
         raise FormationWriteError(f"点了 {SET_MAX_TAPS} 次箭头还没到编成 {number}")
 
-    def _expect_number(self, m: dict, want: int) -> dict:
-        """点一下箭头编号只会变 1：读到的不是 want 就再读几帧（动画中途 / OCR 读歪），还不是就停下，不按读歪的号往下写。"""
+    def _stable_number(self) -> dict:
+        """编成号连续两次读到一样才算（隔 WAIT_GAP）；SET_REREADS 次内读不稳就用最后一次。"""
+        _, m = self.wait_menu(why="プロデュース編成页")
         for _ in range(SET_REREADS):
-            if m["number"] == want:
-                return m
             self.dev.sleep(WAIT_GAP)
-            _, m = self.wait_menu(why="プロデュース編成页")
-        if m["number"] == want:
-            return m
-        raise FormationWriteError(f"点了一下箭头，编成号应该是 {want}，读到的是 {m['number']}（读歪了？），停下不写")
+            _, again = self.wait_menu(why="プロデュース編成页")
+            if again["number"] == m["number"]:
+                return again
+            m = again
+        return m
+
+    def _bounce_ok(self, number: int) -> bool:
+        """往旁边翻一下（读到的应是 number ∓ 1），再翻回来（应是 number）：两次都对才信 number。"""
+        away, back = ("prev", "next") if number > 1 else ("next", "prev")
+        side = number - 1 if away == "prev" else number + 1
+        self.dev.click(*ARROWS[away])
+        with contextlib.suppress(FormationWriteError):
+            self.wait_menu(lambda x: x["number"] != number, why=f"编成号从 {number} 变")
+        if self._stable_number()["number"] != side:
+            return False
+        self.dev.click(*ARROWS[back])
+        with contextlib.suppress(FormationWriteError):
+            self.wait_menu(lambda x: x["number"] != side, why=f"编成号从 {side} 变")
+        return self._stable_number()["number"] == number
 
 
 # ---------------------------------------------------------------- 写入 + 回读
