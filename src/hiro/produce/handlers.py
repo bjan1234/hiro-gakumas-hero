@@ -11,11 +11,15 @@ HifCore 的页面方法都已经不需要 KAA 上下文（ctx 传 None）。活�
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from hiro.runtime.loop import DONE, STAY, Outcome
 
 EXAM_PAGES = ("HIF_EXAM", "EXAM")
+ONGOING = "プロデュース中"  # 首页中间的按钮：有进行中的培育
+
+logger = logging.getLogger(__name__)
 
 
 def make_handlers(core) -> dict[str, Callable]:
@@ -58,8 +62,22 @@ def make_handlers(core) -> dict[str, Callable]:
         core.s.record(obs)
         return out
 
+    def home(rt, frame, hit) -> Outcome:
+        """培育中途回到了首页（11-29：通信エラー 点リトライ 后游戏重新加载，直接回首页，培育还挂着「プロデュース中 3日目」）：
+        首页上读得到「プロデュース中」才续跑（finish.resume_produce：点它、点「再開する」）；读不到（培育已经没了）就不动，照旧停机。"""
+        from hiro.runtime import finish
+        from hiro.vision.textnorm import contains
+
+        if not any(contains(t.text, ONGOING) for t in frame.texts):
+            return STAY
+        gate["exam_done"] = False
+        logger.warning("培育中回到了首页（通信错误重连 / 游戏重新加载）：点「%s」接着打", ONGOING)
+        finish.resume_produce(rt)
+        return DONE
+
     handlers: dict[str, Callable] = {
         "PRODUCE_END": produce_end,
+        "home": home,
         "ALLOWANCE": allowance,
         "CONSULT": page(core.on_consult),
         "SKILL_CARD_ENHANCE": page(core.on_skill_card_enhance),

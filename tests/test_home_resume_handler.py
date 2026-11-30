@@ -1,0 +1,33 @@
+"""培育中途回到首页（11-29：通信エラー 点リトライ 后游戏重新加载回首页，培育还挂着「プロデュース中 3日目」）：
+首页处理器读得到「プロデュース中」就续跑（finish.resume_produce），读不到就不动（照旧停机），不乱点。"""
+
+from types import SimpleNamespace as NS
+
+from hiro.produce.handlers import make_handlers
+from hiro.runtime import finish
+from hiro.runtime.loop import DONE, STAY
+
+
+class _Core:
+    """HifCore 替身：页面方法都有，这里用不到。"""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
+def _frame(*texts):
+    return NS(texts=[NS(text=t) for t in texts])
+
+
+def test_home_with_ongoing_produce_resumes(monkeypatch):
+    calls = []
+    monkeypatch.setattr(finish, "resume_produce", lambda rt: calls.append(rt) or "resumed")
+    home = make_handlers(_Core())["home"]
+    assert home("rt", _frame("ホーム", "プロデュース中", "3日目"), None) is DONE
+    assert calls == ["rt"]
+
+
+def test_home_without_ongoing_produce_does_nothing(monkeypatch):
+    monkeypatch.setattr(finish, "resume_produce", lambda rt: (_ for _ in ()).throw(AssertionError("不该续跑")))
+    home = make_handlers(_Core())["home"]
+    assert home("rt", _frame("ホーム", "コンテスト"), None) is STAY
