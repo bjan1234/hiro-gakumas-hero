@@ -708,3 +708,37 @@ def test_ensure_set_unstable_initial_read_triggers_bounce(game, monkeypatch):
     monkeypatch.setattr(fm, "read_menu", flaky2)
     assert fm.Menu(dev2).ensure_set(18)["number"] == 18
     assert fm.ARROWS["prev"] in g2.clicks and fm.ARROWS["next"] in g2.clicks
+
+
+def test_read_mode_hif_split_or_partial():
+    """N133：「Hatsuboshi IDOL FESTIVAL」被 OCR 拆开读也认得出 H.I.F。"""
+    assert fm.read_mode([("Hatsuboshi", (63, 45, 160, 70)), ("IDOL", (165, 45, 205, 70))]) == "hif"
+    assert fm.read_mode([("IDOL FESTIV", (120, 45, 300, 70))]) == "hif"
+
+
+def test_switch_dialog_retap_when_first_tap_ignored(game, monkeypatch):
+    """N133（12-01 Windows）：点「プロデュース切替」第一下没生效、页面还是菜单：补点一次就出框，不报错。"""
+    g, dev = game
+    real = g.click
+    ignored = {"n": 0}
+
+    def flaky(x, y):
+        if (x, y) == (569, 58) and ignored["n"] == 0:
+            ignored["n"] += 1
+            g.clicks.append((x, y))  # 点了但游戏没反应
+            return
+        real(x, y)
+
+    dev.click = flaky
+    assert fm.Menu(dev).ensure_mode("hif")["mode"] == "hif"
+    assert g.clicks.count((569, 58)) == 2
+
+
+def test_switch_dialog_never_opens_saves_frame_and_stops(game, monkeypatch):
+    g, dev = game
+    snaps = []
+    dev.click = lambda x, y: g.clicks.append((x, y))  # 怎么点都没反应
+    dev.calib = lambda img, tag: snaps.append(tag)
+    with pytest.raises(FormationWriteError, match="切替框"):
+        fm.Menu(dev).ensure_mode("hif")
+    assert g.clicks.count((569, 58)) == fm.RETAP_MAX and snaps == ["switch-dialog-missing"]
