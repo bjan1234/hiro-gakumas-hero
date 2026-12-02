@@ -279,6 +279,7 @@ def test_missing_fills_empty_slots_before_replacing():
     # 本領発揮 25%：比它低的 トレンドリーダー 已经分给了 全身全霊，只拿到它一张时才顶替 トレンドリーダー
     honryou = miss["p_card-03-men-3_060"]
     assert honryou["instead_id"] is None and honryou["alone_instead"] == catalog().card(TREND, 0)["name"]
+    assert honryou["alone_instead_id"] == TREND
 
 
 @needs_master

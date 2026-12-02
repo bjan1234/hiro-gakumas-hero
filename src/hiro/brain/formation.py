@@ -518,7 +518,7 @@ MISSING_UPGRADED = 0.5  # 前排强化率 ≥ 它、你最好的一份没强化�
 def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *, top: int = MISSING_TOP) -> list[dict]:
     """排行榜使用率前 top 张（≥ RANKED_MIN_SHARE）里：库存没读到的，或最好的一份没强化（前排多半强化过）/ 中间试验后才入手的
     → [{card_id, name, share, upgraded, have: None | {count, upgrade, timing}, why, in_plan, fills_empty, instead, instead_id,
-    alone_instead}]，按使用率排。by_card：{卡 id: [这张卡的几份回忆，最好的在前]}（select_memories 里的）；
+    alone_instead, alone_instead_id}]，按使用率排。by_card：{卡 id: [这张卡的几份回忆，最好的在前]}（select_memories 里的）；
     chosen：方案选上的（view 格式，带 weight = 选卡时的权重：使用率档 + 没强化打折 / 中间入手扣分，见 _rate_weight；
     upgrade / timing 是方案选的那一份）。拿到它时放哪（拿到的那份按开局入手、强化过算，权重 RATE_BASE + 使用率 × RATE_SCALE，
     和方案卡的 weight 比；方案卡自己也在缺的回忆里时，按它换成好的一份之后的权重比）：
@@ -590,7 +590,8 @@ def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *
                     "have": have, "why": why, "in_plan": cid in in_plan, "fills_empty": fills,
                     "instead": card_name(low["card_id"], low["name"]) if low else None,
                     "instead_id": low["card_id"] if low else None,
-                    "alone_instead": card_name(alone["card_id"], alone["name"]) if alone else None})  # fmt: skip
+                    "alone_instead": card_name(alone["card_id"], alone["name"]) if alone else None,
+                    "alone_instead_id": alone["card_id"] if alone else None})  # fmt: skip
     # 方案卡（这份不够好）连换成好的一份都会被使用率更高的缺卡顶掉：不用再列「换成更好的一份」，顶替那条已经说了
     return [m for m in out if not (m["in_plan"] and m["card_id"] in taken)]
 
