@@ -322,7 +322,7 @@ def memory_quality(mem: dict, gains: dict | None = None, finals: dict | None = N
 
 
 def _formation_score(
-    mems: list[dict], scored: dict, gains, finals, profile: str | None = None
+    mems: list[dict], scored: dict, gains, finals, profile: str | None = None, *, by_rate: bool = False
 ) -> tuple[float, list[str]]:
     from hiro.state.memory_priority import (
         AB_BONUS,
@@ -335,13 +335,14 @@ def _formation_score(
     )
 
     gains, finals = gains or PARAM_GAINS, finals or PARAM_FINALS
+    qk = QUALITY_RATE_SCALE if by_rate else 1  # 按使用率排时质量相关的分都按 1/4 计（见 _score_memories）
     total, notes, seen = 0.0, [], {}
     for m in mems:
         s = scored[id(m)]
         total += s["weight"] + s["quality"] - s["param_q"]
         for key, v in s["abilities"]:
             if key in seen:
-                total -= v / 2
+                total -= v / 2 * qk
                 notes.append(f"能力重复（{key}），第二条按一半")
             seen[key] = True
     # 属性词条合并封顶：几份回忆加在同一属性上，超过上限的部分没用
@@ -352,7 +353,7 @@ def _formation_score(
                 fixed, pct = (v.get("fixed") or 0, v.get("pct") or 0) if isinstance(v, dict) else (v or 0, 0)
                 raw[attr] = raw.get(attr, 0) + fixed + pct / 100 * gains[attr]
     pts = sum(min(v, max(0, PARAM_CAP - finals.get(a, 0))) for a, v in raw.items())
-    total += min(pts / PARAM_SCALE, 8 * SLOTS)
+    total += min(pts / PARAM_SCALE, 8 * SLOTS) * qk
     ids = {m["card_id"] for m in mems}
     if "p_card-00-men-3_005" in ids and any(
         m["card_id"] == "p_card-02-act-1_037" and m["timing"] == "start" for m in mems
@@ -361,7 +362,8 @@ def _formation_score(
         notes.append(
             f"仕切り直し 与开局入手的 デイドリーミング 同在：开局元気不够打不出时会被换手牌洗掉（-{CONFLICT_PENALTY}）"
         )
-    target = PROFILES[profile]["ab_target"] if profile in PROFILES else None
+    # 按排行榜使用率排时不管流派表的 A / B 栏配比：排行里的卡多半不在表里，配比只会把编成往表里的卡拉
+    target = PROFILES[profile]["ab_target"] if profile in PROFILES and not by_rate else None
     if target and len(mems) == SLOTS:
         # A 栏（一次性压缩 / 过牌）与 B 栏（循环核心）各 1–3 张，推荐配比见流派表 [いおん09][いおん10][いおん12]
         a = sum((card_entry(m["card_id"], profile) or {}).get("slot") == "A" for m in mems)
@@ -392,9 +394,14 @@ def _inventory_position(raw: dict) -> dict:
 
 
 def select_memories(inventory: dict | list, *, gains: dict | None = None, finals: dict | None = None, plan: str = "ProducePlanType_Plan2",
-                    profile: str | None = None, guide: dict[str, float] | None = None) -> dict:  # fmt: skip
+                    profile: str | None = None, guide: dict[str, float] | None = None,
+                    rate: dict[str, dict] | None = None) -> dict:  # fmt: skip
     """库存 → 推荐的 4 格编成、每格理由、第 2 方案与差距、值得刷的回忆。profile：流派（默认 やる気；见 memory_priority.profile_for_idol）。
-    guide：攻略推荐的回忆卡 id → 排行榜占比，按占比加权重（GUIDE_MEMORY_WEIGHT）。"""
+    guide：攻略推荐的回忆卡 id → 排行榜占比，按占比加权重（GUIDE_MEMORY_WEIGHT）。
+    rate：排行榜统计 {卡 id: {share, upgraded?}}（guides.ranking_stats 的 formation.memory）。给了就按使用率排（用户 12-01，同支援卡）：
+    排行里（占比 ≥ RANKED_MIN_SHARE）的卡权重 = RATE_BASE + 使用率 × 100（前排多半带强化过的、这份没强化时打折，见 _rate_weight），
+    排行外的卡按流派表权重 × OFF_RANKING_SCALE 排在后面补位；回忆质量按 QUALITY_RATE_SCALE 计（同一张卡的几份之间照旧按质量挑）；
+    不管流派表的 A / B 栏配比。"""
     from itertools import combinations
 
     from hiro.state.context import catalog
@@ -419,7 +426,8 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         if card_plan not in (None, plan, "ProducePlanType_Common"):
             continue  # 别的プラン的卡带不进来
         mems.append(m)
-    scored = _score_memories(mems, gains, finals, profile, guide)
+    by_rate = bool(rate)
+    scored = _score_memories(mems, gains, finals, profile, guide, rate=rate if by_rate else None)
     # 每张卡留质量最好的 3 份（同一张卡不重复带，候选数控制在组合可穷举的范围）
     by_card: dict = {}
     for m in sorted(mems, key=lambda x: -(scored[id(x)]["weight"] + scored[id(x)]["quality"])):
@@ -432,7 +440,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     for combo in combinations(pool, min(SLOTS, len({m["card_id"] for m in pool}))):
         if len({m["card_id"] for m in combo}) < len(combo):
             continue
-        total, notes = _formation_score(list(combo), scored, gains, finals, profile)
+        total, notes = _formation_score(list(combo), scored, gains, finals, profile, by_rate=by_rate)
         plans.append((total, combo, notes))
     plans.sort(key=lambda p: -p[0])
     if not plans:
@@ -454,9 +462,12 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         alts = [x for x in by_card[m["card_id"]] if x is not m]
         alt = alts[0] if alts else None
         return {"id": m["id"], "card_id": m["card_id"], "name": e.get("name") or m["name"], "upgrade": m["upgrade"],
-                "timing": m["timing"], "weight": s["weight"], "quality": round(s["quality"], 1), "role": e.get("role"), "slot": e.get("slot"),
+                "timing": m["timing"], "weight": s["weight"], "quality": round(s.get("quality_shown", s["quality"]), 1), "role": e.get("role"),
+                "slot": e.get("slot"),
                 "sources": e.get("sources", []), "why": s["why"], "abilities": list(m.get("abilities") or []), **_inventory_position(m["raw"]),
-                "vs_same_card": (f"同卡另一份 {alt['id']}：质量 {scored[id(alt)]['quality']:.1f}（{'；'.join(scored[id(alt)]['why']) or '无'}）"
+                **({"share": s.get("share"), "share_eff": s.get("share_eff")} if by_rate else {}),
+                "vs_same_card": (f"同卡另一份 {alt['id']}：质量 {scored[id(alt)].get('quality_shown', scored[id(alt)]['quality']):.1f}"
+                                 f"（{'；'.join(scored[id(alt)]['why']) or '无'}）"
                                  if alt else "库存里只有这一份")}  # fmt: skip
 
     chosen = [view(m) for m in sorted(best, key=lambda m: -scored[id(m)]["weight"])]
@@ -473,6 +484,8 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         out["same_cards_other_copies"] = round(best_total - same_cards[0], 1)
     out["farm"] = farm_list(by_card, scored, profile)
     out["profile"] = profile or "yaruki"
+    if by_rate:
+        out["method"] = "rate"
     return out
 
 
@@ -482,7 +495,48 @@ RENT_MIN_GAIN = 2.0  # 租借要让编成总分至少高这么多才租（低于
 GUIDE_MEMORY_WEIGHT = 60.0  # 攻略占比 1.0 折多少权重（流派表权重 20–96：占比 85% 的推荐卡约 +51，2026-11-26）
 
 
-def _score_memories(mems: list[dict], gains, finals, profile: str | None = None, guide: dict | None = None) -> dict:
+# 按使用率排（select_memories 的 rate）：
+RATE_SCALE = 100.0  # 使用率 1.0 = 100 分
+RATE_BASE = 50.0  # 排行里的卡都先加这一档：排行外的卡（流派表权重 × OFF_RANKING_SCALE ≤ 4.8，加质量也到不了 50）只补位，不挤掉排行里的
+OFF_RANKING_SCALE = 0.05  # 攻略包只收占比 ≥ 5% 的卡，排行外 = 前 100 里不到 5%；它们之间按流派表权重排
+RANKED_MIN_SHARE = (
+    0.05  # 到这个占比才进 RATE_BASE 那一档：同流派平均（style_average，没用的偶像算 0）会出 0.x% 的占比，算排行外
+)
+QUALITY_RATE_SCALE = (
+    0.25  # 回忆质量（定制 / 时机 / 强化 / 能力 / 词条，约 0–20 分，里面不少是流派表给的加成）按 1/4 计：
+)
+#                            同一张卡的几份之间照旧按质量挑，跨卡只在使用率差几个百分点时起作用
+NOT_UPGRADED_CUT = 0.3  # 前排带的几乎都强化过、这份没强化：使用率 × (1 − 0.3 × 前排强化率)
+MID_TIMING_CUT = 4.0  # 中间试验后才入手：扣 4 分（大于缩到 1/4 后的属性词条差，同卡有开局入手的一份就选那份）
+
+
+def _rate_weight(m: dict, rate: dict[str, dict], table_weight: float) -> tuple[float, float | None, float | None, str]:
+    """按排行榜使用率排时这份回忆的权重 → (权重, 使用率, 折算后的使用率, 理由)。
+    中间试验后才入手的一份扣 MID_TIMING_CUT：选拔①牌组里没有它；流派表只给表里的卡算时机，排行里的卡多半不在表里。"""
+    st = rate.get(m["card_id"])
+    off = table_weight * OFF_RANKING_SCALE
+    mid = MID_TIMING_CUT if m.get("timing") == "mid" else 0.0
+    late = "；中间试验后才入手" if mid else ""
+    if not st:
+        return off - mid, None, None, f"排行榜前 100 里没有（按流派表 {table_weight:g} 补位）{late}"
+    share = float(st["share"])
+    if share < RANKED_MIN_SHARE:
+        return (
+            off + share * RATE_SCALE - mid,
+            share,
+            share,
+            f"排行榜 {share:.1%}（同流派平均，太低：按流派表 {table_weight:g} 补位）{late}",
+        )
+    up = st.get("upgraded")
+    if up and m["upgrade"] == 0:  # 强化与否没读出（None）不打折
+        eff = share * (1 - NOT_UPGRADED_CUT * float(up))
+        return (RATE_BASE + eff * RATE_SCALE - mid, share, round(eff, 4),
+                f"排行榜 {share:.0%}（前排 {float(up):.0%} 带强化过的，这份没强化，按 {eff:.0%} 算）{late}")  # fmt: skip
+    return RATE_BASE + share * RATE_SCALE - mid, share, share, f"排行榜 {share:.0%}{late}"
+
+
+def _score_memories(mems: list[dict], gains, finals, profile: str | None = None, guide: dict | None = None,
+                    rate: dict[str, dict] | None = None) -> dict:  # fmt: skip
     from hiro.state.memory_priority import card_entry, fallback_weight, param_points
 
     scored = {}
@@ -490,11 +544,18 @@ def _score_memories(mems: list[dict], gains, finals, profile: str | None = None,
         q, why, abil = memory_quality(m, gains, finals, profile)
         e = card_entry(m["card_id"], profile)
         w = e["weight"] if e else fallback_weight(m["card_id"], profile)
-        if share := (guide or {}).get(m["card_id"]):
+        param_q = min(param_points(m["params"], gains, finals) / PARAM_SCALE, 8)
+        extra = {}
+        if rate:
+            w, share, eff, reason = _rate_weight(m, rate, w)
+            why = [reason, *why]
+            extra = {"share": share, "share_eff": eff, "quality_shown": q}
+            # 质量相关的分按同一比例缩；能力分本身不缩（farm_list 按原值判「有没有好能力」），去重扣分在 _formation_score 里缩
+            q, param_q = q * QUALITY_RATE_SCALE, param_q * QUALITY_RATE_SCALE
+        elif share := (guide or {}).get(m["card_id"]):
             w += share * GUIDE_MEMORY_WEIGHT
             why = [f"攻略推荐 {share:.0%}", *why]
-        scored[id(m)] = {"weight": w, "quality": q, "why": why, "abilities": abil,
-                         "param_q": min(param_points(m["params"], gains, finals) / PARAM_SCALE, 8)}  # fmt: skip
+        scored[id(m)] = {"weight": w, "quality": q, "why": why, "abilities": abil, "param_q": param_q, **extra}
     return scored
 
 

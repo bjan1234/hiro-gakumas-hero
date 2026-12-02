@@ -4,7 +4,9 @@
 1. 读库存：支援卡 reports/live/support-inventory.json（tools.support_inventory），回忆 reports/live/memory-inventory.json
    （tools.memory_inventory）。
 2. 按偶像卡定方案（プラン）、流派（memory_priority.profile_for_idol）和默认主属性，
-   支援卡走 support_select.choose_main（三属性各组一次，ep02 逆练门槛），回忆走 formation.select_memories（流派表 + A/B 栏）。
+   支援卡有排行榜统计时按推荐率排再保证 SP 卡（support_rank.choose_by_rate），没有时走 support_select.choose_main
+   （三属性各组一次，ep02 逆练门槛）；回忆有排行榜统计时按使用率排（formation.select_memories 的 rate，用户 12-01），
+   没有时按流派表 + A/B 栏。HIRO_PLAN_METHOD=value 两样都退回估值选法。
 3. 写方案：选了哪几张、理由、次优方案差多少，以及要存进的编成号（--support-set / --memory-set，用户在游戏里把方案存进这两个编成位）。
 4. 开局：hiro.formation_env 读到方案就用它的编成号和回忆卡；kaa_patches 在第 2 步核对支援卡、第 3 步核对回忆编成号，对不上就停（不开局）。
 
@@ -76,9 +78,32 @@ def idol_info(idol: str, main_attr: str | None = None, mode: str | None = None) 
             "profile": profile, "profile_caveat": caveat, "default_main": default, "attr_order": order, "growth": growth, "main_why": main_why}  # fmt: skip
 
 
+def _fam_diff(mode: str | None) -> tuple[str | None, str | None]:
+    from hiro.state.modes import MODES
+
+    m = MODES.get(mode or "")
+    return (m.family, m.difficulty) if m is not None else (None, None)
+
+
+def _plan_lookup(mode: str | None, idol_card: str, decision: str):
+    """出方案用的攻略查询：同 idol_know.lookup，但 H.I.F 不看 HIRO_HIF_GUIDES（那个开关管培育里按攻略做决定；
+    编成类条目是排行榜数据，出方案时直接用，同 guides.ranking_stats）。HIRO_PLAN_GUIDES=0 不读攻略包。"""
+    from hiro.brain import guides
+
+    fam, diff = _fam_diff(mode)
+    if fam is None or os.environ.get("HIRO_PLAN_GUIDES", "1") == "0":
+        return []
+    try:
+        return guides.lookup(mode=fam, difficulty=diff, idol_card=idol_card, decision=decision)
+    except Exception:  # noqa: BLE001  攻略包坏了不影响出方案
+        return []
+
+
 def guide_shares(mode: str | None, idol_card: str, decision: str) -> dict[str, float]:
     """攻略推荐 → {卡 id: 排行榜占比}（formation.support / formation.memory）。这张卡没有条目时用同流派的合并条目
-    （guides.style_average）；写死权重的条目（written）按 weight / 100 折成占比。没给模式、HIRO_PLAN_GUIDES=0 返回 {}。"""
+    （guides.style_average）；写死权重的条目（written）按 weight / 100 折成占比。没给模式、HIRO_PLAN_GUIDES=0 返回 {}。
+    只给估值选法（没有排行榜统计或 HIRO_PLAN_METHOD=value）加分用，照旧经 idol_know.lookup（H.I.F 受 HIRO_HIF_GUIDES 管），
+    保持 value 选法的结果不变；按使用率排见 guides.ranking_stats。"""
     import os
 
     if not mode or os.environ.get("HIRO_PLAN_GUIDES", "1") == "0":
@@ -217,12 +242,23 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
     gains, finals = param_bases(order)
     mem: dict = {"set": memory_set}
     if memory_inventory:
-        mem_guide = guide_shares(mode, info["idol_card_id"], "formation.memory")
-        r = select_memories(
-            memory_inventory, gains=gains, finals=finals, plan=info["plan"], profile=info["profile"], guide=mem_guide
-        )
+        # 回忆也按排行榜使用率排（用户 12-01，同支援卡；千奈按借来的强气表选成 4 张メンタル、选拔①没有打分卡），
+        # 没有统计或 HIRO_PLAN_METHOD=value 时照旧按流派表 + 估值（攻略占比加分）
+        from hiro.brain import guides
+
+        fam, diff = _fam_diff(mode)
+        rate, rate_src = guides.ranking_stats(fam, diff, info["idol_card_id"], "formation.memory") if fam else ({}, "")
+        by_rate = bool(rate) and os.environ.get("HIRO_PLAN_METHOD", "rate") != "value"
+        mem_guide = {} if by_rate else guide_shares(mode, info["idol_card_id"], "formation.memory")
+        r = select_memories(memory_inventory, gains=gains, finals=finals, plan=info["plan"], profile=info["profile"],
+                            guide=mem_guide, rate=rate if by_rate else None)  # fmt: skip
         mem.update(chosen=r.get("chosen") or [], total=r.get("total"), runner_up=r.get("runner_up"), notes=r.get("notes") or [],
                    farm=r.get("farm") or [], skipped=r.get("skipped") or [], not_chosen=r.get("not_chosen") or [])  # fmt: skip
+        if by_rate:
+            mem.update(method="rate", share_source=rate_src)
+            out["notes"].append(
+                f"回忆按{rate_src}的使用率排（前排多半带强化过的、你这份没强化时打折），排行里没有的卡按流派表补位"
+            )
         mem["cards"] = [c["card_id"] for c in mem["chosen"]]
         if not mem["chosen"]:
             mem["error"] = "回忆库存里没有能用的回忆"
@@ -241,7 +277,6 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
     攻略只给推荐、卡池要求和依据）。列出：推荐里库存有、方案也选了的；推荐里库存有、方案没选的（写进 notes 提醒人看）；推荐里库存没有的。"""
     from hiro.brain import guides
     from hiro.brain import support_select as ss
-    from hiro.brain.idol_know import lookup
 
     chosen_sup = {o.get("support_card_id") for o in (sup.get("own") or []) if isinstance(o, dict)} - {None}
     owned_sup = {
@@ -254,7 +289,7 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
         ("formation.memory", chosen_mem, None),
     ):
         rows = []
-        for it in guides.merge(lookup(mode, idol_card, decision)):
+        for it in guides.merge(_plan_lookup(mode, idol_card, decision)):
             if it.side != "prefer":
                 continue
             have = None if owned is None else it.id in owned
@@ -263,9 +298,14 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
         out[decision] = rows
         miss = [r["id"] for r in rows if r["owned"] and not r["chosen"]][:5]
         if miss:
-            out["notes"].append(
-                f"{ {'formation.support': '支援卡', 'formation.memory': '回忆'}[decision] }：攻略推荐、库存里有但方案没选的：{'、'.join(miss)}（按估值没选，人看一下）"
+            what = {"formation.support": "支援卡", "formation.memory": "回忆"}[decision]
+            rate = (sup if decision == "formation.support" else mem).get("method") == "rate"
+            how = (
+                {"formation.support": "按推荐率 / SP 数量没选", "formation.memory": "按使用率没选"}[decision]
+                if rate
+                else "按估值没选"
             )
+            out["notes"].append(f"{what}：攻略推荐、库存里有但方案没选的：{'、'.join(miss)}（{how}，人看一下）")
     return out
 
 
@@ -332,7 +372,10 @@ def format_report(plan: dict) -> str:
     if mem.get("error"):
         lines.append(f"没有方案：{mem['error']}")
     else:
-        target = prof["ab_target"]
+        mem_rate = mem.get("method") == "rate"
+        target = None if mem_rate else prof["ab_target"]
+        if mem_rate:
+            lines.append(f"按{mem.get('share_source') or '排行榜'}的使用率排\n")
         if target:
             lines.append(
                 f"社区配比：A 栏（一次性压缩 / 过牌）{target[0]} 张、B 栏（循环核心，要强化 / 定制）{target[1]} 张\n"
@@ -343,9 +386,12 @@ def format_report(plan: dict) -> str:
             lines.append(
                 f"{i}. **{c['name']}{'+' * (c['upgrade'] or 0)}**（回忆 {c['id']}，{col}{c.get('role') or '表外卡'}；{when}入手）"
             )
-            lines.append(
-                f"   - 社区 {'、'.join(c['sources']) or '—'}；优先度 {c['weight']}，回忆质量 {c['quality']}；{'；'.join(c['why']) or '无定制 / 能力信息'}"
-            )
+            if mem_rate:
+                lines.append(f"   - 回忆质量 {c['quality']}；{'；'.join(c['why']) or '无定制 / 能力信息'}")
+            else:
+                lines.append(
+                    f"   - 社区 {'、'.join(c['sources']) or '—'}；优先度 {c['weight']}，回忆质量 {c['quality']}；{'；'.join(c['why']) or '无定制 / 能力信息'}"
+                )
         if mem.get("runner_up"):
             ru = mem["runner_up"]
             lines.append(f"\n次优：{ru['swap']}，总分低 {ru['gap']}")
