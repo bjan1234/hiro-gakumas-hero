@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from hiro.daily import common
 from hiro.loop.skip_settings import is_ok_text
@@ -40,7 +41,18 @@ SKIP_POINT = (12, 12)  # 空白处：点一下跳过动画（同 KAA skip()）
 DURATION = 12
 ATTEMPTS = 4  # 选人最多试 4 轮翻页（同 KAA max_attempts=4）
 TIMEOUT = 30.0
-KOUCHOU_CONFIRM_WORDS = ("他に選択可能な好調", "好調状態のアイドル", "好調状態のアイドルがいます")
+# 只认这个确认框自己的问句（「好調状態のアイドル」单独出现不算：别的画面 / 卡面文字里也有）
+KOUCHOU_CONFIRM_WORDS = ("他に選択可能な好調", "好調状態のアイドルがいます")
+# 点了「決定」后框还在：等这么多秒再补点（DMM 有时 3–4 秒才响应，同 runtime.interrupts），免得框刚关、连点到下面的按钮。
+# 按秒不按拍：每拍要截图 + 整屏 OCR，DMM 上一拍 1 秒多，按拍数等会拖过 drive 的 30 秒超时
+RETAP_SECONDS = 6.0
+_now = time.monotonic  # 测试换成假时钟
+CLEAR_FRAMES = 2  # 见过这个框之后，要连续这么多拍都读不到问句才算框关了（一帧 OCR 读漏不当关）
+# 真实的框（11-30 停机时存的 reports/live/daily/20261130-174711 里 assignment-after 那张）是底部弹出的：标题条「確認」y≈936，
+# 问句 y≈1017、下一行「このまま次へ進んでよろしいですか?」y≈1053，「キャンセル」/「✓決定」按钮 y≈1158
+BUTTON_TOP = 950  # 「決定」只在这以下、问句以下认（真实布局里问句本身就在这以下，取问句的 y）
+MESSAGE_SPAN = 120  # 问句最多拆两三行：只认第一行往下这么多像素内的行（框后面透出来的字不算）
+DIALOG_ANCHORS = ("確認", "よろしいですか")  # 问句逐行认不出时，要有框自己的标题 / 第二句才算这个框
 
 
 def at_assignment(f) -> bool:
@@ -115,28 +127,68 @@ def _has_jewel(texts) -> bool:
     return any(contains(t.text, "ジュエル") for t in texts) or contains(joined, "ジュエル")
 
 
+def _norm_joined(texts) -> str:
+    return "".join(t.text.replace(" ", "").replace("　", "") for t in texts)
+
+
+def _kouchou_message_y(texts) -> int | None:
+    """「他に選択可能な好調状態のアイドルがいます」确认框的问句在哪一行（最下面那行的 y）；不是这个框返回 None。
+    问句可能被 OCR 拆成两行，所以先整体拼起来认，再找含问句片段的行。"""
+    if not texts or not any(contains(_norm_joined(texts), kw) for kw in KOUCHOU_CONFIRM_WORDS):
+        return None
+    lines = [(t.rect.center.y, _norm_joined([t])) for t in texts]
+    heads = [y for y, s in lines if "他に選択" in s or "選択可能" in s] or [y for y, s in lines if "がいます" in s]
+    if not heads:
+        # 整体认出来了、逐行读歪（错字 / 拆成三段）找不到问句行：有框自己的标题 / 第二句才仍当这个框（按钮只在按钮行里认）；
+        # 光是近似匹配上（比如页面上的「…アイドルがいません」）不算
+        return BUTTON_TOP if any(a in s for _, s in lines for a in DIALOG_ANCHORS) else None
+    top = min(heads)
+    frags = ("他に選択", "選択可能", "好調状態", "がいます")
+    return max(y for y, s in lines if top <= y <= top + MESSAGE_SPAN and any(w in s for w in frags))
+
+
 def _is_kouchou_confirm(texts) -> bool:
-    if not texts:
-        return False
-    joined = "".join(t.text.replace(" ", "").replace("　", "") for t in texts)
-    return any(contains(joined, kw) for kw in KOUCHOU_CONFIRM_WORDS)
+    return _kouchou_message_y(texts) is not None
 
 
-def _maybe_confirm_kouchou_dialog(rt, f) -> bool:
-    """点「選択」后若弹出「他に選択可能な好調状態のアイドルがいます」确认框，且不含ジュエル，点「決定」放行。"""
+def _is_dialog_button(texts, m) -> bool:
+    """模板认到的「決定」是不是确认框自己的按钮：同一行 OCR 读到「決定」（不是「決定する」），或同一行有「キャンセル」。
+    CONFIRM 模板也认「決定する」（finish 里就拿它点「決定する」），光凭模板会把页面底部的「決定する」当成框的按钮。"""
+    cy = m.rect.center.y
+    row = [t for t in texts if abs(t.rect.center.y - cy) < 40]
+    return any(is_ok_text(t.text) and abs(t.rect.center.x - m.rect.center.x) < 80 for t in row) or any(
+        "キャンセル" in _norm_joined([t]) for t in row
+    )
+
+
+def _still_at(rt, x: int, y: int) -> bool:
+    """补点前重截一帧（只认模板，不再整屏 OCR）：「決定」按钮还在原处才点，把「看到框 → 点下去」的空档缩到一次截图。"""
+    m = nav.find(common.frame(rt), CONFIRM)
+    return m is not None and abs(m.rect.center.x - x) < 30 and abs(m.rect.center.y - y) < 30
+
+
+def _maybe_confirm_kouchou_dialog(rt, f, warn=logger.warning, *, retap: bool = False) -> bool:
+    """点「選択」后若弹出「他に選択可能な好調状態のアイドルがいます」确认框，且不含ジュエル，点问句下方、按钮行里的「決定」放行。
+    warn：记日志用（_KouchouGate 传去重的，同一句只记一次）；retap：这是补点（框点过还没关），点之前重截一帧核对按钮还在。"""
     texts = f.texts
-    if not _is_kouchou_confirm(texts):
+    msg_y = _kouchou_message_y(texts)
+    if msg_y is None:
         return False
     if _has_jewel(texts):
-        logger.warning("好調提示确认框含「ジュエル」，严守红线不点击「決定」")
+        warn("好調提示确认框含「ジュエル」，严守红线不点击「決定」")
         return False
-    if (m := nav.find(f, CONFIRM)) is not None:
+    floor = max(BUTTON_TOP, msg_y)  # 只认按钮行里、问句下方的「決定」
+    if (m := nav.find(f, CONFIRM)) is not None and m.rect.center.y > floor and _is_dialog_button(texts, m):
+        if retap and not _still_at(rt, *m.rect.center):
+            return False
         logger.warning("出现「他に選択可能な好調状態のアイドルがいます」确认框，点「決定」继续")
         nav.tap_match(rt, m)
         rt.sleep(0.5)
         return True
-    ok = next((t for t in texts if is_ok_text(t.text) and t.rect.center.y > 950), None)
+    ok = next((t for t in texts if is_ok_text(t.text) and t.rect.center.y > floor), None)
     if ok is not None:
+        if retap and not _still_at(rt, *ok.rect.center):
+            return False
         logger.warning(
             "出现「他に選択可能な好調状態のアイドルがいます」确认框，按 OCR 点「決定」%s 继续",
             tuple(ok.rect.center),
@@ -144,8 +196,40 @@ def _maybe_confirm_kouchou_dialog(rt, f) -> bool:
         rt.device.tap(*ok.rect.center)
         rt.sleep(0.5)
         return True
-    logger.warning("出现「他に選択可能な好調状態のアイドルがいます」确认框，但未找到「決定」按钮")
+    warn("出现「他に選択可能な好調状態のアイドルがいます」确认框，但问句下方的按钮行没找到「決定」按钮")
     return False
+
+
+class _KouchouGate:
+    """好調确认框挡着时别的点击先停：框开着就处理框（点了「決定」后等 RETAP_SECONDS 秒才补点），
+    见过框之后要连续 CLEAR_FRAMES 拍读不到问句才放行（一帧 OCR 读漏不能当框关了，去点框后面的按钮）。"""
+
+    def __init__(self, rt):
+        self.rt, self.clear = rt, 0
+        self.now = getattr(rt, "clock", None) or _now  # 运行时的时钟（暂停时不走，同 drive 的计时口径）
+        self.tapped_at: float | None = None  # 上次点框「決定」的时刻
+        self.warned: set[str] = set()  # 挡着点不了（含ジュエル / 找不到按钮）时每拍都会走到：同一句只记一次
+
+    def _warn(self, msg: str) -> None:
+        if msg not in self.warned:
+            self.warned.add(msg)
+            logger.warning(msg)
+
+    def blocking(self, f) -> bool:
+        now = self.now()
+        if _is_kouchou_confirm(f.texts):
+            self.clear = CLEAR_FRAMES
+            # 按上次点的时刻等（淡出时漏读一帧问句不会把等待清零、马上补点）
+            last = self.tapped_at
+            due = last is None or now - last >= RETAP_SECONDS
+            if due and _maybe_confirm_kouchou_dialog(self.rt, f, self._warn, retap=last is not None):
+                self.tapped_at = now
+            return True
+        if self.clear > 0:
+            self.clear -= 1
+            return True
+        self.tapped_at = None  # 连续 CLEAR_FRAMES 拍没见到框：框关了，放行
+        return False
 
 
 def _tap_when(rt, name: str, what: str, timeout: float = TIMEOUT) -> None:
@@ -161,13 +245,14 @@ def _tap_when(rt, name: str, what: str, timeout: float = TIMEOUT) -> None:
 def _tap_hours(rt, duration: int) -> None:
     """选时长：模板认不出时按字点「12時間」（11-27 DMM：缺省选中的 12 小时带橙色角框，模板 30 秒没认出，工作派遣整项失败）。"""
     word = f"{duration}時間"
+    gate = _KouchouGate(rt)
 
     def step(f):
+        if gate.blocking(f):  # 框还开着 / 刚关：先处理框，不点时长（按钮 / 字可能是框后面透出来的）
+            return None
         if (m := nav.find(f, HOURS[duration])) is not None:
             nav.tap_match(rt, m)
             return True
-        if _maybe_confirm_kouchou_dialog(rt, f):
-            return None
         t = next((t for t in f.texts if t.text.replace(" ", "") == word and t.rect.center.y > 700), None)
         if t is not None:
             rt.device.tap(*t.rect.center)
@@ -192,9 +277,19 @@ def assign(rt, kind: str, duration: int = DURATION) -> bool:
     _tap_hours(rt, duration)
     rt.sleep(0.5)
 
+    gate = _KouchouGate(rt)  # 好調确认框也可能在点「決定する」之后才弹（没有真实截图，两处都防）
+
     def finish(f):
         if at_assignment(f):
             return True
+        if gate.blocking(f):
+            return None
+        texts = f.texts
+        if _has_jewel(texts) and any("キャンセル" in _norm_joined([t]) for t in texts):
+            # 红线：含ジュエル的确认框（有キャンセル）不点「決定」类按钮，交给中断层 Popup 取消；
+            # 没有キャンセル的画面（不是确认框）照以前的行为点
+            gate._warn("派出时出现含「ジュエル」的确认框，不点「決定する」/「開始する」")
+            return None
         for name in (CONFIRM, START):  # 決定する → 開始する
             if (m := nav.find(f, name)) is not None:
                 nav.tap_match(rt, m)
