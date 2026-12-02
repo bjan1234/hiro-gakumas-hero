@@ -401,7 +401,7 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
     rate：排行榜统计 {卡 id: {share, upgraded?}}（guides.ranking_stats 的 formation.memory）。给了就按使用率排（用户 12-01，同支援卡）：
     排行里（占比 ≥ RANKED_MIN_SHARE）的卡权重 = RATE_BASE + 使用率 × 100（前排多半带强化过的、这份没强化时打折，见 _rate_weight），
     排行外的卡按流派表权重 × OFF_RANKING_SCALE 排在后面补位；回忆质量按 QUALITY_RATE_SCALE 计（同一张卡的几份之间照旧按质量挑）；
-    不管流派表的 A / B 栏配比。"""
+    不管流派表的 A / B 栏配比。按使用率排时不给「值得刷」（farm 为空），改给 missing（缺的回忆，见 missing_memories）。"""
     from itertools import combinations
 
     from hiro.state.context import catalog
@@ -427,6 +427,10 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
             continue  # 别的プラン的卡带不进来
         mems.append(m)
     by_rate = bool(rate)
+    # 扫描可疑 / 卡名读不出的记录：可能就是「缺的回忆」里那张（可疑记录多半读成了上一格的卡，不能按卡名算），缺的回忆里提醒重扫
+    unsure = sum(1 for raw in rows if raw.get("suspect")) + sum(1 for x in skipped if "卡名读不出" in x)
+    # 扫描没读完（预算到了 / 对不齐停了）或有漏行：「库存没有」同样不可信
+    incomplete = isinstance(inventory, dict) and (inventory.get("complete") is False or bool(inventory.get("gaps")))
     scored = _score_memories(mems, gains, finals, profile, guide, rate=rate if by_rate else None)
     # 每张卡留质量最好的 3 份（同一张卡不重复带，候选数控制在组合可穷举的范围）
     by_card: dict = {}
@@ -444,13 +448,18 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
         plans.append((total, combo, notes))
     plans.sort(key=lambda p: -p[0])
     if not plans:
-        return {
+        empty = {
             "chosen": [],
             "notes": ["库存为空或没有可用的回忆"],
             "skipped": skipped,
-            "farm": farm_list({}, scored, profile),
+            "farm": [] if by_rate else farm_list({}, scored, profile),
             "profile": profile or "yaruki",
         }
+        if by_rate:
+            empty.update(
+                method="rate", missing=missing_memories(rate, {}, []), unsure=unsure, scan_incomplete=incomplete
+            )
+        return empty
     best_total, best, best_notes = plans[0]
     best_ids = {m["card_id"] for m in best}
     runner = next((p for p in plans[1:] if {m["card_id"] for m in p[1]} != best_ids), None)
@@ -482,11 +491,108 @@ def select_memories(inventory: dict | list, *, gains: dict | None = None, finals
                             "swap": f"把 {'、'.join(view(m)['name'] for m in diff_out)} 换成 {'、'.join(view(m)['name'] for m in diff_in)}"}  # fmt: skip
     if same_cards:
         out["same_cards_other_copies"] = round(best_total - same_cards[0], 1)
-    out["farm"] = farm_list(by_card, scored, profile)
     out["profile"] = profile or "yaruki"
     if by_rate:
-        out["method"] = "rate"
+        # 按使用率排时「值得刷」不按流派表列（会叫人去刷 巻き返し 这类排行里没有的卡），改列缺的回忆（同支援卡的「缺的卡」）
+        out.update(
+            method="rate", farm=[], missing=missing_memories(rate, by_card, chosen), unsure=unsure,
+            scan_incomplete=incomplete,
+        )  # fmt: skip
+    else:
+        out["farm"] = farm_list(by_card, scored, profile)
     return out
+
+
+def owned_memory_cards(inventory: dict | list | None) -> set[str]:
+    """回忆库存里有哪些卡（扫描标了可疑、卡名读不出的不算）。"""
+    rows = (
+        (inventory.get("memories") or inventory.get("entries") or []) if isinstance(inventory, dict) else inventory
+    ) or []
+    return {m["card_id"] for m in (normalize_memory(r) for r in rows if not r.get("suspect")) if m["card_id"]}
+
+
+MISSING_TOP = 8  # 缺的回忆最多看使用率前几张
+MISSING_UPGRADED = 0.5  # 前排强化率 ≥ 它、你最好的一份没强化：算「有但不够好」
+
+
+def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *, top: int = MISSING_TOP) -> list[dict]:
+    """排行榜使用率前 top 张（≥ RANKED_MIN_SHARE）里：库存没读到的，或最好的一份没强化（前排多半强化过）/ 中间试验后才入手的
+    → [{card_id, name, share, upgraded, have: None | {count, upgrade, timing}, why, in_plan, fills_empty, instead, instead_id,
+    alone_instead}]，按使用率排。by_card：{卡 id: [这张卡的几份回忆，最好的在前]}（select_memories 里的）；
+    chosen：方案选上的（view 格式，带 weight = 选卡时的权重：使用率档 + 没强化打折 / 中间入手扣分，见 _rate_weight；
+    upgrade / timing 是方案选的那一份）。拿到它时放哪（拿到的那份按开局入手、强化过算，权重 RATE_BASE + 使用率 × RATE_SCALE，
+    和方案卡的 weight 比；方案卡自己也在缺的回忆里时，按它换成好的一份之后的权重比）：
+    - in_plan：这张卡已经在方案里（只是这份不够好），换成更好的一份；被别的缺卡分去顶替时不列（顶替那条已经说了）；
+    - fills_empty：方案没凑满 SLOTS 张，先放进空位；
+    - instead：空位用完，从使用率高的缺卡往下，各分一张方案里权重比它低、还没分出去的最低的（几张都拿到时各换下谁）；
+    - alone_instead：分不到（比它高的缺卡把低的方案卡分完了）时，只拿到它一张会换下谁
+      （方案里权重比它低的最低那张；没有 = 拿到也排不进）。"""
+    from hiro.state.context import catalog
+
+    def card_name(cid, fallback):
+        try:
+            return catalog().card(cid, 0)["name"]
+        except Exception:  # noqa: BLE001
+            return fallback
+
+    in_plan = {c["card_id"]: c for c in chosen}
+    ranked = sorted(
+        ((cid, st) for cid, st in rate.items() if st["share"] >= RANKED_MIN_SHARE), key=lambda kv: -kv[1]["share"]
+    )
+    rows = []
+    for cid, st in ranked[:top]:
+        share, up = st["share"], st.get("upgraded")
+        copies = by_card.get(cid) or []
+        need_up = up is not None and up >= MISSING_UPGRADED
+
+        def lacks(m, need_up=need_up, up=up):
+            out = []
+            if need_up and m["upgrade"] == 0:
+                out.append(f"你的没强化（前排 {up:.0%} 带强化过的）")
+            if m["timing"] == "mid":
+                out.append("你的是中间试验后才入手（开局牌组里没有）")
+            return out
+
+        if any(not lacks(m) for m in copies):
+            continue  # 库存里有够好的一份（方案按质量选了别的那份也不算缺，不叫人去刷）
+        # 已在方案里的看方案选的那份（组合打分可能没选权重第一的那份），不在的看库存里最好的那份
+        best = in_plan.get(cid) or (copies[0] if copies else None)
+        why = lacks(best) if best else ["库存没有这张卡的回忆"]
+        rows.append((cid, share, up, copies, best, why))
+
+    def ideal(share):  # 拿到强化过、开局入手的一份时的选卡权重
+        return RATE_BASE + share * RATE_SCALE
+
+    # 方案卡本身也缺（这份不够好）时，按换成好的一份之后的权重去比：不能因为它现在打了折，就让使用率更低的卡把它顶掉
+    upgrade_to = {cid: ideal(share) for cid, share, *_ in rows if cid in in_plan}
+
+    def weight(c):
+        return upgrade_to.get(c["card_id"], c.get("weight") or 0)
+
+    spare = sorted(chosen, key=weight)  # 还没被分去「顶替」的方案卡，权重低的在前
+    empty = max(0, SLOTS - len(chosen))
+    taken: set[str] = set()  # 已经分去被顶替的方案卡
+    out = []
+    for cid, share, up, copies, best, why in rows:
+        low, fills, alone = None, False, None
+        if cid not in in_plan:
+            w = ideal(share)
+            if empty:
+                empty, fills = empty - 1, True
+            elif spare and weight(spare[0]) < w:
+                low = spare.pop(0)
+                taken.add(low["card_id"])
+            else:
+                lower = [c for c in chosen if weight(c) < w]
+                alone = min(lower, key=weight) if lower else None
+        have = {"count": len(copies), "upgrade": best["upgrade"], "timing": best["timing"]} if best else None
+        out.append({"card_id": cid, "name": card_name(cid, best["name"] if best else cid), "share": share, "upgraded": up,
+                    "have": have, "why": why, "in_plan": cid in in_plan, "fills_empty": fills,
+                    "instead": card_name(low["card_id"], low["name"]) if low else None,
+                    "instead_id": low["card_id"] if low else None,
+                    "alone_instead": card_name(alone["card_id"], alone["name"]) if alone else None})  # fmt: skip
+    # 方案卡（这份不够好）连换成好的一份都会被使用率更高的缺卡顶掉：不用再列「换成更好的一份」，顶替那条已经说了
+    return [m for m in out if not (m["in_plan"] and m["card_id"] in taken)]
 
 
 RENT_MIN_GAIN = 2.0  # 租借要让编成总分至少高这么多才租（低于这个就是噪声级的差别，不值得用掉一次租借）
@@ -550,7 +656,7 @@ def _score_memories(mems: list[dict], gains, finals, profile: str | None = None,
             w, share, eff, reason = _rate_weight(m, rate, w)
             why = [reason, *why]
             extra = {"share": share, "share_eff": eff, "quality_shown": q}
-            # 质量相关的分按同一比例缩；能力分本身不缩（farm_list 按原值判「有没有好能力」），去重扣分在 _formation_score 里缩
+            # 质量相关的分按同一比例缩；能力分本身不缩（abilities 给 _formation_score，去重扣分在那里缩）
             q, param_q = q * QUALITY_RATE_SCALE, param_q * QUALITY_RATE_SCALE
         elif share := (guide or {}).get(m["card_id"]):
             w += share * GUIDE_MEMORY_WEIGHT

@@ -5,7 +5,7 @@
 
 from hiro.brain import formation_plan as fp
 from hiro.brain import guides
-from hiro.brain.formation import select_memories
+from hiro.brain.formation import missing_memories, select_memories
 from hiro.state.context import catalog
 
 import pytest
@@ -89,7 +89,7 @@ def test_hif_plan_ranks_memories_by_usage_rate_without_hif_guides_switch(pack):
 
 @needs_master
 def test_guide_check_rate_wording(pack):
-    """按使用率选时，「库存里有但没选」的提醒不再说「按估值没选」（这一步回忆的库存对照还没做，只看支援卡那条的措辞）。"""
+    """按使用率选时，「库存里有但没选」的提醒不再说「按估值没选」（这里只看支援卡那条的措辞；回忆那条见 test_guide_check_memory_*）。"""
     sup = {"own": [], "method": "rate"}
     inv = {"cards": [{"support_card_id": "s_card-3-0069"}]}
     entry = guides.Entry({"id": f"stat.hif.{CHINA}.formation.support", "kind": "stat", "scope": {"mode": "hif", "idol_card": CHINA},
@@ -173,16 +173,16 @@ def test_tiny_style_average_share_does_not_outrank_off_ranking_cards():
 
 
 @needs_master
-def test_rate_mode_keeps_ability_values_for_farm_list():
-    """按使用率排时能力分只在组合打分里缩；值得刷的回忆照旧按原值判「有没有好能力」。"""
+def test_value_mode_farm_list_judges_ability_at_full_value():
+    """按估值选时「值得刷的回忆」按能力原值判（按使用率选时不给 farm，见 test_rate_mode_replaces_profile_farm_list_with_missing）。"""
     ability = (
         "試験ごとに、以降2回まで、巻き返し使用後、スキルカード使用数追加+1"  # 强气表：巻き返し 再动 8 × 1.5 = 12 分
     )
     inv = {"memories": [_m(1, MAKIKAESHI, abilities=[ability])]}
-    for r in (select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki"),
-              select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)):  # fmt: skip
-        wants = [w for f in r["farm"] if f["card_id"] == MAKIKAESHI for w in f["want"]]
-        assert not any(w.startswith("HIF 能力") for w in wants)
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki")
+    wants = [w for f in r["farm"] if f["card_id"] == MAKIKAESHI for w in f["want"]]
+    assert not any(w.startswith("HIF 能力") for w in wants)
+    assert select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)["farm"] == []
 
 
 @needs_master
@@ -228,3 +228,211 @@ def test_start_copy_beats_mid_copy_with_better_params():
     inv = {"memories": [_m(1, TREND, timing="mid", param_texts=da), _m(2, TREND, timing="start")]}
     r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
     assert r["chosen"][0]["id"] == 2
+
+
+# ---------------------------------------------------------------- 第二步：缺的回忆（同支援卡的「缺的卡」）
+
+
+@needs_master
+def test_missing_lists_high_share_cards_not_owned_with_replacement():
+    """千奈：前 100 带得最多的 羽ばたけ！95% / 全身全霊 83% / 本領発揮 25% 库存里没有，列成「缺的回忆」，
+    写明拿到它时换下哪张（各分一张、不重复：羽ばたけ！换 トレンドリーダー 7%，全身全霊 换 アイドルになります 14%，
+    本領発揮 25% 比剩下的 仕切り直し 65% 低、不换）；有、而且开局入手 + 强化过的 積み重ね / 仕切り直し 不列。"""
+    r = select_memories(INV, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    miss = {m["card_id"]: m for m in r["missing"]}
+    assert list(miss)[:3] == [HABATAKE, ZENSHIN, "p_card-03-men-3_060"]  # 按使用率从高到低
+    assert TSUMIKASANE not in miss and SHIKIRI not in miss
+    habatake = miss[HABATAKE]
+    assert habatake["share"] == 0.95 and habatake["have"] is None and habatake["name"] == "羽ばたけ！"
+    assert habatake["instead_id"] == TREND  # 方案里使用率最低的 7%
+    assert miss[ZENSHIN]["instead_id"] == IDOL_NI  # 不再也写 トレンドリーダー
+    assert miss["p_card-03-men-3_060"]["instead_id"] is None
+
+
+@needs_master
+def test_missing_says_rescan_when_scan_has_suspect_records(pack):
+    """可疑记录多半读成了上一格的卡（same_as_prev / detail_not_refreshed），不能按它的卡名算有没有：
+    数可疑 + 卡名读不出的条数（不按卡名归），报告「缺的回忆」开头提醒一次重扫（别叫人去刷一张其实有的卡）；
+    库存全是可疑记录、一个方案都出不来（回忆一栏写「没有方案」）时报告里也照样列缺的回忆。"""
+    inv = {"memories": [_m(1, SHIKIRI, suspect="same_as_prev"), _m(2, None, suspect="card_unread"),
+                        {"id": 3, "card_name": "読めない"}]}  # fmt: skip
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    assert r["chosen"] == [] and r["method"] == "rate" and r["farm"] == [] and r["unsure"] == 3
+    miss = {m["card_id"]: m for m in r["missing"]}
+    assert miss[HABATAKE]["why"] == ["库存没有这张卡的回忆"] and SHIKIRI in miss
+    plan = fp.build(CHINA, support_inventory=None, memory_inventory=inv, mode="produce-007")
+    text = fp.format_report(plan)
+    assert "没有方案" in text and "缺的回忆" in text and "羽ばたけ！" in text
+    assert text.count("「库存没有」的卡可能其实有") == 1 and "有 3 条扫描可疑" in text
+    clean = select_memories({"memories": [_m(3, TREND)]}, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    assert clean["unsure"] == 0
+
+
+@needs_master
+def test_missing_fills_empty_slots_before_replacing():
+    """方案没凑满 4 张：缺的卡先放进空位（不说顶替谁），空位用完才分顶替的卡。"""
+    inv = {"memories": [_m(5, TSUMIKASANE), _m(3, SHIKIRI), _m(6, TREND)]}  # 3 张，空 1 格
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    miss = {m["card_id"]: m for m in r["missing"]}
+    assert miss[HABATAKE]["fills_empty"] is True and miss[HABATAKE]["instead_id"] is None
+    assert miss[ZENSHIN]["fills_empty"] is False and miss[ZENSHIN]["instead_id"] == TREND
+    # 本領発揮 25%：比它低的 トレンドリーダー 已经分给了 全身全霊，只拿到它一张时才顶替 トレンドリーダー
+    honryou = miss["p_card-03-men-3_060"]
+    assert honryou["instead_id"] is None and honryou["alone_instead"] == catalog().card(TREND, 0)["name"]
+
+
+@needs_master
+def test_missing_compares_against_weight_of_plan_cards():
+    """顶替按选卡权重比，不按原始使用率：
+    - 方案里的 トレンドリーダー 是中间入手（7% 扣分后权重更低）、アイドルになります 强化过：照样按权重从低往高分；
+    - 方案里的 仕切り直し 没强化（65% 打折后 95.5），但它自己也列在缺的回忆里（该换一份强化过的，换了是 115）：
+      使用率 60%（110）的缺卡不能把它顶掉，不然就成了叫人去刷使用率更低的卡、不提 仕切り直し 该换一份。"""
+    honryou = "p_card-03-men-3_060"
+    rate = {**RATE, honryou: {"share": 0.60, "upgraded": 1.0}}
+    inv = {"memories": [_m(5, TSUMIKASANE), _m(3, SHIKIRI, upgrade=0), _m(4, IDOL_NI), _m(6, TREND, timing="mid")]}
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=rate)
+    miss = {m["card_id"]: m for m in r["missing"]}
+    assert miss[HABATAKE]["instead_id"] == TREND and miss[ZENSHIN]["instead_id"] == IDOL_NI
+    assert miss[SHIKIRI]["in_plan"] is True and any("没强化" in w for w in miss[SHIKIRI]["why"])
+    assert miss[honryou]["instead_id"] is None and miss[honryou]["alone_instead"] == catalog().card(TREND, 0)["name"]
+    assert TREND not in miss  # 中间入手的 トレンドリーダー 被 羽ばたけ！ 顶掉了：不再列「换成更好的一份」
+
+
+@needs_master
+def test_missing_in_plan_uses_the_copy_the_plan_chose():
+    """已在方案里的卡按方案选的那一份说差在哪（不是库存里权重第一的那份）；
+    库存里另有够好的一份（强化过、开局入手）时不列（方案按质量选了别的那份，不叫人去刷）。"""
+    from hiro.brain.formation import missing_memories
+
+    chosen = [{"card_id": TSUMIKASANE, "name": "積み重ね", "upgrade": 0, "timing": "start", "weight": 110.9}]
+    mid_up = {"card_id": TSUMIKASANE, "name": "積み重ね", "upgrade": 1, "timing": "mid"}
+    tsumi = next(
+        m for m in missing_memories(RATE, {TSUMIKASANE: [mid_up, chosen[0]]}, chosen) if m["card_id"] == TSUMIKASANE
+    )
+    assert tsumi["have"] == {"count": 2, "upgrade": 0, "timing": "start"} and tsumi["why"] == [
+        "你的没强化（前排 100% 带强化过的）"
+    ]
+    good = {"card_id": TSUMIKASANE, "name": "積み重ね", "upgrade": 1, "timing": "start"}
+    assert TSUMIKASANE not in {m["card_id"] for m in missing_memories(RATE, {TSUMIKASANE: [good, chosen[0]]}, chosen)}
+
+
+@needs_master
+def test_missing_warns_when_scan_is_incomplete(pack):
+    """库存扫描没读完（预算到了 / 对不齐停了）或有漏行：「库存没有」不可信，报告开头提醒重扫；没有「库存没有」的卡时不提醒。"""
+    inv = {**INV, "complete": False}
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    assert r["scan_incomplete"] is True and r["unsure"] == 0
+    text = fp.format_report(fp.build(CHINA, support_inventory=None, memory_inventory=inv, mode="produce-007"))
+    assert "扫描没读完 / 有漏行" in text and text.count("「库存没有」的卡可能其实有") == 1
+    gaps = {**INV, "gaps": [3]}  # 有漏行、又有「库存没有」的卡
+    text = fp.format_report(fp.build(CHINA, support_inventory=None, memory_inventory=gaps, mode="produce-007"))
+    assert "扫描没读完 / 有漏行" in text
+    full = {"memories": [*INV["memories"], *(_m(10 + i, c) for i, c in enumerate(RATE))], "gaps": [3]}
+    text = fp.format_report(fp.build(CHINA, support_inventory=None, memory_inventory=full, mode="produce-007"))
+    assert "重扫" not in text  # 排行前排都有、全是强化过开局入手：没有缺的
+
+
+@needs_master
+def test_missing_lists_chosen_bad_copy_without_replacement():
+    """手上只有中间试验后才入手、没强化的 羽ばたけ！：使用率高照样选上，但列进缺的回忆（差在哪），不说顶替谁。"""
+    inv = {
+        "memories": [
+            _m(5, TSUMIKASANE),
+            _m(3, SHIKIRI),
+            _m(4, IDOL_NI),
+            _m(6, TREND),
+            _m(9, HABATAKE, timing="mid", upgrade=0),
+        ]
+    }
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    assert HABATAKE in {c["card_id"] for c in r["chosen"]}
+    hab = next(m for m in r["missing"] if m["card_id"] == HABATAKE)
+    assert hab["have"]["timing"] == "mid" and len(hab["why"]) == 2
+    assert hab["instead_id"] is None and hab["fills_empty"] is False
+
+
+def test_missing_respects_top_and_unknown_upgraded():
+    """只看使用率前 top 张；没有强化率（同流派平均只有 share）时不判「没强化」。纯函数，不用主数据。"""
+    rate = {f"c{i}": {"share": 0.9 - i * 0.1} for i in range(5)}
+    by_card = {"c0": [{"name": "c0", "upgrade": 0, "timing": "start"}]}
+    out = missing_memories(rate, by_card, [], top=3)
+    assert [m["card_id"] for m in out] == ["c1", "c2"]  # c0 有、强化率未知不算缺；c3、c4 在前 3 以外
+
+
+@needs_master
+def test_missing_flags_owned_copy_that_is_not_upgraded_or_mid():
+    """有这张卡，但最好的一份没强化（前排几乎都强化过）或中间试验后才入手：也列，写明差在哪。"""
+    inv = {"memories": [_m(5, TSUMIKASANE, upgrade=0, timing="mid"), _m(3, SHIKIRI)]}
+    r = select_memories(inv, plan=PLAN3, profile="anomaly_tsuyoki", rate=RATE)
+    tsumi = next(m for m in r["missing"] if m["card_id"] == TSUMIKASANE)
+    assert tsumi["have"] == {"count": 1, "upgrade": 0, "timing": "mid"}
+    assert any("强化" in w for w in tsumi["why"]) and any("中间试验" in w for w in tsumi["why"])
+    assert tsumi["instead_id"] is None  # 已经在方案里（只是这份不够好）：没有谁在顶替它
+    assert SHIKIRI not in {m["card_id"] for m in r["missing"]}
+
+
+@needs_master
+def test_rate_mode_replaces_profile_farm_list_with_missing(pack):
+    """按使用率排时「值得刷的回忆」不再按流派表列（会叫人去刷 巻き返し 这类用不上的）：只给缺的回忆。"""
+    plan = fp.build(CHINA, support_inventory=None, memory_inventory=INV, mode="produce-007")
+    mem = plan["memory"]
+    assert mem["farm"] == [] and mem["missing"][0]["card_id"] == HABATAKE
+    text = fp.format_report(plan)
+    assert "缺的回忆" in text and "羽ばたけ！" in text and "值得刷的回忆" not in text
+
+
+@needs_master
+def test_guide_check_memory_knows_inventory(pack):
+    """攻略对照的回忆一栏看库存：有没有这张卡的回忆（以前恒为 None，「库存里有但没选」的提醒出不来）。"""
+    plan = fp.build(CHINA, support_inventory=None, memory_inventory=INV, mode="produce-007")
+    rows = {r["id"]: r for r in plan["guide_check"]["formation.memory"]}
+    assert rows[TSUMIKASANE]["owned"] is True and rows[HABATAKE]["owned"] is False
+
+
+@needs_master
+def test_guide_check_memory_note_skips_lower_share_unchosen(pack):
+    """按使用率排时，有、没选、使用率又比方案里的都低的卡不提醒「库存里有但方案没选」（意料之中，否则每次都带这条）。"""
+    honryou = "p_card-03-men-3_060"  # 本領発揮 25%
+    inv = {"memories": [_m(5, TSUMIKASANE), _m(3, SHIKIRI), _m(7, honryou), _m(4, IDOL_NI), _m(6, TREND)]}
+    plan = fp.build(CHINA, support_inventory=None, memory_inventory=inv, mode="produce-007")
+    assert TREND not in plan["memory"]["cards"]  # 7%，比方案里最低的 14% 还低
+    assert not [n for n in plan["guide_check"]["notes"] if n.startswith("回忆")]
+
+
+def test_report_missing_lines():
+    """报告里缺的回忆的去处：放进空位 / 顶替谁 / 已在方案里 / 只拿到它时顶替谁 / 拿到也排不进。"""
+    plan = {"idol": {"name": "x", "idol_card_id": "i", "plan": "ProducePlanType_Plan3"}, "profile": "anomaly_tsuyoki",
+            "main_attr": "Vo", "support": {"error": "无", "own": []},
+            "memory": {"method": "rate", "share_source": "排行榜", "chosen": [], "missing": [
+                {"name": "A", "share": 0.95, "why": ["库存没有这张卡的回忆"], "fills_empty": True, "instead": None},
+                {"name": "B", "share": 0.83, "why": ["库存没有这张卡的回忆"], "fills_empty": False, "instead": "T"},
+                {"name": "C", "share": 0.65, "why": ["你的没强化（前排 100% 带强化过的）"], "in_plan": True},
+                {"name": "D", "share": 0.25, "why": ["库存没有这张卡的回忆"], "alone_instead": "T"},
+                {"name": "E", "share": 0.06, "why": ["库存没有这张卡的回忆"]}]}}  # fmt: skip
+    text = fp.format_report(plan)
+    assert "- A：使用率 95%，库存没有这张卡的回忆；拿到就放进空位" in text
+    assert "- B：使用率 83%，库存没有这张卡的回忆；现在顶替它的：T" in text
+    assert "- C：使用率 65%，你的没强化（前排 100% 带强化过的）（这张卡已在方案里，换成更好的一份）" in text
+    assert "- D：使用率 25%，库存没有这张卡的回忆；只拿到它时顶替：T（上面几张也拿到的话排不进）" in text
+    assert "- E：使用率 6%，库存没有这张卡的回忆；比方案里的卡使用率都低，拿到也排不进" in text
+    assert "重扫" not in text  # 没有可疑记录时不提醒
+
+
+def test_guide_check_share_may_be_numeric_string(monkeypatch):
+    """攻略包里 share 写成数字字符串（guides._ranking_stats 照收）：回忆对照比较使用率时不崩。"""
+    it = guides.Item("memory.x", "prefer", {"stat": {"share": "0.9"}}, guides.Entry({"id": "e"}))
+    monkeypatch.setattr(fp, "_plan_lookup", lambda mode, idol, decision: [it] if decision == "formation.memory" else [])
+    monkeypatch.setattr(guides, "merge", lambda items: items)
+    monkeypatch.setattr("hiro.brain.formation.owned_memory_cards", lambda inv: {"memory.x"})
+    mem = {
+        "method": "rate",
+        "cards": ["c1"],
+        "chosen": [{"card_id": "c1", "share": 0.5}],
+    }  # 方案卡是数，攻略包里是字符串
+    out = fp.guide_check("produce-007", CHINA, {"own": []}, mem, None, {"memories": [{}]})
+    assert any("memory.x" in n for n in out["notes"])
+    it.fields["stat"]["share"] = "abc"  # 读不出数：按 0，比方案里最低的低，不提醒
+    assert not fp.guide_check("produce-007", CHINA, {"own": []}, mem, None, {"memories": [{}]})["notes"]
+    mem["method"] = "value"  # 按估值选：回忆这栏现在也看库存，有、没选的都提醒（以前恒为不知道、不提醒）
+    notes = fp.guide_check("produce-007", CHINA, {"own": []}, mem, None, {"memories": [{}]})["notes"]
+    assert len(notes) == 1 and "按估值没选" in notes[0]

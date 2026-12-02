@@ -253,7 +253,9 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
         r = select_memories(memory_inventory, gains=gains, finals=finals, plan=info["plan"], profile=info["profile"],
                             guide=mem_guide, rate=rate if by_rate else None)  # fmt: skip
         mem.update(chosen=r.get("chosen") or [], total=r.get("total"), runner_up=r.get("runner_up"), notes=r.get("notes") or [],
-                   farm=r.get("farm") or [], skipped=r.get("skipped") or [], not_chosen=r.get("not_chosen") or [])  # fmt: skip
+                   farm=r.get("farm") or [], skipped=r.get("skipped") or [], not_chosen=r.get("not_chosen") or [],
+                   missing=r.get("missing") or [], unsure=r.get("unsure") or 0,
+                   scan_incomplete=bool(r.get("scan_incomplete")))  # fmt: skip
         if by_rate:
             mem.update(method="rate", share_source=rate_src)
             out["notes"].append(
@@ -272,21 +274,31 @@ def build(idol: str, *, support_inventory: dict | None, memory_inventory: dict |
     return out
 
 
+def _share(v) -> float:
+    """攻略包里的 share 可能是数字字符串（guides._ranking_stats 照收）：转成数，转不了按 0。"""
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_inventory, memory_inventory) -> dict:
     """偶像卡攻略的 formation.support / formation.memory 推荐 和 这份方案对照（设计文档 4.9-3：具体选哪张由数字小广按库存和估值算，
     攻略只给推荐、卡池要求和依据）。列出：推荐里库存有、方案也选了的；推荐里库存有、方案没选的（写进 notes 提醒人看）；推荐里库存没有的。"""
     from hiro.brain import guides
     from hiro.brain import support_select as ss
+    from hiro.brain.formation import owned_memory_cards
 
     chosen_sup = {o.get("support_card_id") for o in (sup.get("own") or []) if isinstance(o, dict)} - {None}
     owned_sup = {
         c.get("support_card_id") for c in ss.normalize_inventory(support_inventory or {}).get("cards") or []
     } - {None}
     chosen_mem = set(mem.get("cards") or [])
+    owned_mem = owned_memory_cards(memory_inventory) if memory_inventory else None  # 没给库存：不知道有没有（None）
     out = {"notes": []}
     for decision, chosen, owned in (
         ("formation.support", chosen_sup, owned_sup),
-        ("formation.memory", chosen_mem, None),
+        ("formation.memory", chosen_mem, owned_mem),
     ):
         rows = []
         for it in guides.merge(_plan_lookup(mode, idol_card, decision)):
@@ -296,7 +308,13 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
             rows.append({"id": it.id, "chosen": it.id in chosen, "owned": have, "role": it.fields.get("role"), "entry": it.entry.id,
                          "share": (it.fields.get("stat") or {}).get("share")})  # fmt: skip
         out[decision] = rows
-        miss = [r["id"] for r in rows if r["owned"] and not r["chosen"]][:5]
+        miss = [r for r in rows if r["owned"] and not r["chosen"]]
+        if decision == "formation.memory" and mem.get("method") == "rate":
+            # 按使用率排时有、没选的多半只是使用率比方案里的都低（意料之中，不提醒）；
+            # 使用率更高却没选的（这份没强化 / 中间试验后才入手）才提醒（「缺的回忆」里写了差在哪）
+            low = min((_share(c.get("share")) for c in mem.get("chosen") or []), default=0.0)
+            miss = [r for r in miss if r["share"] is None or _share(r["share"]) > low]  # 不知道使用率的照旧提醒
+        miss = [r["id"] for r in miss][:5]
         if miss:
             what = {"formation.support": "支援卡", "formation.memory": "回忆"}[decision]
             rate = (sup if decision == "formation.support" else mem).get("method") == "rate"
@@ -307,6 +325,19 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
             )
             out["notes"].append(f"{what}：攻略推荐、库存里有但方案没选的：{'、'.join(miss)}（{how}，人看一下）")
     return out
+
+
+def _missing_dest(m: dict) -> str:
+    """缺的回忆拿到后放哪（formation.missing_memories 的 in_plan / fills_empty / instead / alone_instead）。"""
+    if m.get("in_plan"):
+        return "（这张卡已在方案里，换成更好的一份）"
+    if m.get("fills_empty"):
+        return "；拿到就放进空位"
+    if m.get("instead"):
+        return f"；现在顶替它的：{m['instead']}"
+    if m.get("alone_instead"):
+        return f"；只拿到它时顶替：{m['alone_instead']}（上面几张也拿到的话排不进）"
+    return "；比方案里的卡使用率都低，拿到也排不进"
 
 
 def format_report(plan: dict) -> str:
@@ -403,6 +434,20 @@ def format_report(plan: dict) -> str:
                 "值得刷的回忆：",
                 *[f"- {f['name']}（现有 {f['owned']} 份）：{'；'.join(f['want'])}" for f in mem["farm"][:6]],
             ]
+    if mem.get("missing"):  # 一张能用的回忆都没有（上面写「没有方案」）时也列：这时最需要知道缺什么、要不要重扫
+        lines += ["", "### 缺的回忆（使用率高，你没有或你的那份不够好）", ""]
+        if any(m.get("have") is None for m in mem["missing"]):  # 有「库存没有」的卡时，库存读得不全要提醒
+            doubt = (["回忆库存扫描没读完 / 有漏行（重扫回忆库存）"] if mem.get("scan_incomplete") else []) + (
+                [
+                    f"有 {mem['unsure']} 条扫描可疑 / 卡名读不出的记录（可疑的重扫可能读对；卡名读不出的要人在游戏里看一眼）"
+                ]
+                if mem.get("unsure")
+                else []
+            )
+            if doubt:
+                lines.append(f"下面「库存没有」的卡可能其实有：{'；'.join(doubt)}。\n")
+        for m in mem["missing"]:
+            lines.append(f"- {m['name']}：使用率 {m['share']:.0%}，{'；'.join(m['why'])}{_missing_dest(m)}")
     if plan.get("notes"):
         lines += ["", "## 说明", "", *[f"- {n}" for n in plan["notes"]]]
     lines += ["", "## 开局前", "",
