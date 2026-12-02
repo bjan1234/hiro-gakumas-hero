@@ -167,6 +167,14 @@ def _still_at(rt, x: int, y: int) -> bool:
     return m is not None and abs(m.rect.center.x - x) < 30 and abs(m.rect.center.y - y) < 30
 
 
+def _ocr_still_at(rt, x: int, y: int) -> bool:
+    """OCR 路径的补点核对：新截一帧，OCR 重新读到问句、没有ジュエル、原位置附近仍有「決定」才算框还在。"""
+    texts = common.frame(rt).texts
+    if _kouchou_message_y(texts) is None or _has_jewel(texts):
+        return False
+    return any(is_ok_text(t.text) and abs(t.rect.center.x - x) < 30 and abs(t.rect.center.y - y) < 30 for t in texts)
+
+
 def _maybe_confirm_kouchou_dialog(rt, f, warn=logger.warning, *, retap: bool = False) -> bool:
     """点「選択」后若弹出「他に選択可能な好調状態のアイドルがいます」确认框，且不含ジュエル，点问句下方、按钮行里的「決定」放行。
     warn：记日志用（_KouchouGate 传去重的，同一句只记一次）；retap：这是补点（框点过还没关），点之前重截一帧核对按钮还在。"""
@@ -187,7 +195,7 @@ def _maybe_confirm_kouchou_dialog(rt, f, warn=logger.warning, *, retap: bool = F
         return True
     ok = next((t for t in texts if is_ok_text(t.text) and t.rect.center.y > floor), None)
     if ok is not None:
-        if retap and not _still_at(rt, *ok.rect.center):
+        if retap and not _ocr_still_at(rt, *ok.rect.center):
             return False
         logger.warning(
             "出现「他に選択可能な好調状態のアイドルがいます」确认框，按 OCR 点「決定」%s 继续",

@@ -287,14 +287,19 @@ def test_kouchou_message_ignores_matching_text_far_below_the_question(monkeypatc
 
 
 def test_kouchou_confirm_needs_button_in_button_row(monkeypatch):
-    """模板认到的「決定」在问句下面、但不在按钮行（框后面透出来的按钮）：不点。"""
+    """模板认到的「決定」在按钮行位置、但同行 OCR 没有「決定」也没有「キャンセル」（页面底部的「決定する」之类）：不点；
+    同坐标同行有「キャンセル」才是框自己的按钮，点。"""
     taps = []
-    mid = Match(Box(460, 760, 560, 810), 0.9)
-    monkeypatch.setattr(assignment.nav, "find", lambda f, name: mid if name == assignment.CONFIRM else None)
-    f = _frame(("他に選択可能な好調状態のアイドルがいます。", 360, 600))
+    row = Match(Box(460, 1130, 560, 1180), 0.9)  # 中心 y 约 1155：在问句下方、按钮行里
+    monkeypatch.setattr(assignment.nav, "find", lambda f, name: row if name == assignment.CONFIRM else None)
     rt = NS(device=NS(tap=lambda x, y: taps.append((x, y))), sleep=lambda s: None)
+    f = _frame(("他に選択可能な好調状態のアイドルがいます。", 360, 600))
     assert assignment._maybe_confirm_kouchou_dialog(rt, f) is False
     assert taps == []
+
+    f = _frame(("他に選択可能な好調状態のアイドルがいます。", 360, 600), ("キャンセル", 210, 1155))
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f) is True
+    assert taps == [tuple(row.rect.center)]
 
 
 def test_tap_hours_one_missed_ocr_frame_does_not_tap_behind_dialog(monkeypatch):
@@ -543,3 +548,54 @@ def test_pass_stops_after_first_empty_screen_once_claimed(monkeypatch):
     monkeypatch.setattr(mr.common, "scroll_by", scroll)
     rt = NS(sleep=lambda s: None)
     assert mr.claim_pass(rt) == 2 and state["scrolls"] == 2
+
+
+def _retap_rt(taps):
+    return NS(device=NS(tap=lambda x, y: taps.append((x, y))), sleep=lambda s: None)
+
+
+def test_kouchou_ocr_retap_rechecks_fresh_frame_with_ocr(monkeypatch):
+    """模板认不出、靠 OCR 点「決定」的框：补点前新截一帧，用 OCR 核对框还在、按钮在原处才补点（旧实现只认模板，永远补点不上）。"""
+    taps = []
+    question = ("他に選択可能な好調状態のアイドルがいます。", 360, 600)
+    monkeypatch.setattr(assignment.nav, "find", lambda f, name: None)
+    f = _frame(question, ("決定", 510, 1155))
+    rt = _retap_rt(taps)
+
+    monkeypatch.setattr(assignment.common, "frame", lambda rt: _frame(question, ("決定", 510, 1160)))
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is True
+    assert taps == [(510, 1155)]
+
+    # 新截图里框已消失：不点
+    taps.clear()
+    monkeypatch.setattr(assignment.common, "frame", lambda rt: _frame(("12時間", 584, 930)))
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is False
+    # 新截图里问句还在、但原位置没有「決定」：不点
+    monkeypatch.setattr(assignment.common, "frame", lambda rt: _frame(question, ("決定", 510, 700)))
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is False
+    # 新截图里出现ジュエル：不点
+    monkeypatch.setattr(
+        assignment.common,
+        "frame",
+        lambda rt: _frame(question, ("ジュエルを50個消費しますか？", 360, 640), ("決定", 510, 1155)),
+    )
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is False
+    assert taps == []
+
+
+def test_kouchou_template_retap_does_not_tap_when_dialog_gone(monkeypatch):
+    """模板命中的补点路径：新截图里框已消失（模板认不到）不点；还在原处才点。"""
+    taps = []
+    row = Match(Box(460, 1130, 560, 1180), 0.9)
+    f = _frame(("他に選択可能な好調状態のアイドルがいます。", 360, 600), ("決定", 510, 1155))
+    gone, here = _frame(("12時間", 584, 930)), _frame(("決定", 510, 1155))
+    monkeypatch.setattr(
+        assignment.nav, "find", lambda fr, name: row if fr is not gone and name == assignment.CONFIRM else None
+    )
+    rt = _retap_rt(taps)
+    monkeypatch.setattr(assignment.common, "frame", lambda rt: gone)
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is False
+    assert taps == []
+    monkeypatch.setattr(assignment.common, "frame", lambda rt: here)
+    assert assignment._maybe_confirm_kouchou_dialog(rt, f, retap=True) is True
+    assert taps == [tuple(row.rect.center)]
