@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from functools import cache, lru_cache  # noqa: F401
@@ -413,7 +414,7 @@ def _ranking_stats(mode: str, difficulty: str | None, idol_card: str, decision: 
         share = stat.get("share")
         if isinstance(share, str):  # 旧 support_rank 用 float(share)，数字字符串照收
             try:
-                stat = {**stat, "share": float(share)}
+                stat = {**stat, "share": float(share)}  # "inf" / "nan" 会读成 float，下面 _num 挡掉
             except ValueError:
                 continue
         if it.side == "prefer" and _num(stat.get("share")) and stat["share"] > 0:
@@ -422,7 +423,7 @@ def _ranking_stats(mode: str, difficulty: str | None, idol_card: str, decision: 
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def fetch(base: str = BASE_URL, modes=("hajime", "nia", "hif"), timeout: float = 30.0) -> dict:

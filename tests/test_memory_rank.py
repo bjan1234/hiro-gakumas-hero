@@ -437,3 +437,82 @@ def test_guide_check_share_may_be_numeric_string(monkeypatch):
     mem["method"] = "value"  # 按估值选：回忆这栏现在也看库存，有、没选的都提醒（以前恒为不知道、不提醒）
     notes = fp.guide_check("produce-007", CHINA, {"own": []}, mem, None, {"memories": [{}]})["notes"]
     assert len(notes) == 1 and "按估值没选" in notes[0]
+
+
+class _FakeCatalog:
+    """没有主数据也能跑：回忆卡 / 支援卡名查表。"""
+
+    def card(self, cid, upgrade=0):
+        return {"name": {TSUMIKASANE: "積み重ね"}[cid]}
+
+    def one(self, table, key, variant=None):
+        return {"name": {"s_card-3-0069": "テスト支援卡"}[key]}
+
+
+def test_guide_check_notes_show_card_names_not_ids(monkeypatch):
+    """「库存里有但方案没选」的提醒写卡名，不把 p_card-… / s_card-… 露给玩家（取不到名字才退回 id）。"""
+    items = {
+        "formation.memory": [guides.Item(TSUMIKASANE, "prefer", {"stat": {"share": 0.87}}, guides.Entry({"id": "e"}))],
+        "formation.support": [
+            guides.Item("s_card-3-0069", "prefer", {"stat": {"share": 0.9}}, guides.Entry({"id": "e"}))
+        ],
+    }
+    monkeypatch.setattr(fp, "_plan_lookup", lambda mode, idol, decision: items[decision])
+    monkeypatch.setattr(guides, "merge", lambda its: its)
+    monkeypatch.setattr("hiro.brain.formation.owned_memory_cards", lambda inv: {TSUMIKASANE})
+    monkeypatch.setattr(
+        "hiro.brain.support_select.normalize_inventory", lambda inv: {"cards": [{"support_card_id": "s_card-3-0069"}]}
+    )
+    monkeypatch.setattr("hiro.state.context.catalog", lambda: _FakeCatalog())
+    mem = {"method": "rate", "cards": [], "chosen": [{"card_id": "c1", "share": 0.5}]}
+    out = fp.guide_check("produce-007", CHINA, {"own": []}, mem, {"cards": [{}]}, {"memories": [{}]})
+    assert len(out["notes"]) == 2
+    assert not any("p_card-" in n or "s_card-" in n for n in out["notes"])
+    assert any("積み重ね" in n for n in out["notes"]) and any("テスト支援卡" in n for n in out["notes"])
+    monkeypatch.setattr("hiro.state.context.catalog", lambda: (_ for _ in ()).throw(RuntimeError("no master")))
+    out = fp.guide_check("produce-007", CHINA, {"own": []}, mem, {"cards": [{}]}, {"memories": [{}]})
+    assert any(TSUMIKASANE in n for n in out["notes"])  # 取不到名字：退回 id，不抛
+
+
+def test_guide_check_skips_entry_with_non_dict_stat(monkeypatch):
+    """攻略包条目坏了（stat 是列表）：guide_check 不抛，该条 share 当不知道。"""
+    bad = guides.Item(TSUMIKASANE, "prefer", {"stat": [0.87]}, guides.Entry({"id": "e"}))
+    monkeypatch.setattr(
+        fp, "_plan_lookup", lambda mode, idol, decision: [bad] if decision == "formation.memory" else []
+    )
+    monkeypatch.setattr(guides, "merge", lambda its: its)
+    monkeypatch.setattr("hiro.brain.formation.owned_memory_cards", lambda inv: {TSUMIKASANE})
+    mem = {"method": "rate", "cards": [], "chosen": []}
+    out = fp.guide_check("produce-007", CHINA, {"own": []}, mem, None, {"memories": [{}]})
+    assert out["formation.memory"][0]["share"] is None
+
+
+@needs_master
+def test_build_survives_bad_stat_entry(monkeypatch):
+    """经过 build：回忆排行条目的 stat 是列表时，出方案不抛（退回估值选法）。"""
+    monkeypatch.delenv("HIRO_PLAN_GUIDES", raising=False)
+    monkeypatch.delenv("HIRO_HIF_GUIDES", raising=False)
+    monkeypatch.setattr(guides, "enabled", lambda: True)
+    bad = guides.Entry({"id": f"stat.hif.{CHINA}.formation.memory", "kind": "stat", "scope": {"mode": "hif", "idol_card": CHINA},
+                        "decision": "formation.memory", "evidence": [{"kind": "ranking", "n": 100}],
+                        "content": {"prefer": [{"id": TSUMIKASANE, "stat": [0.87]}], "avoid": []}})  # fmt: skip
+    monkeypatch.setattr(guides, "entries", lambda mode: (bad,) if mode == "hif" else ())
+    plan = fp.build(CHINA, support_inventory=None, memory_inventory=INV, mode="produce-007")
+    assert plan["memory"].get("method") != "rate"
+
+
+def test_ranking_stats_drops_inf_and_nan(monkeypatch):
+    """share 是 inf / nan（或数字字符串 'inf'）：不收，别的字段里的 inf / nan 也不收（round(inf) 之类下游会炸）。"""
+    monkeypatch.delenv("HIRO_PLAN_GUIDES", raising=False)
+    monkeypatch.setattr(guides, "enabled", lambda: True)
+    monkeypatch.setattr(guides, "idol_traits", lambda idol: (None, None))
+    inf, nan = float("inf"), float("nan")
+    e = guides.Entry({"id": "stat.hif.s", "kind": "stat", "scope": {"mode": "hif", "idol_card": CHINA}, "decision": "formation.memory",
+                      "evidence": [{"kind": "ranking", "n": 100}],
+                      "content": {"prefer": [{"id": TSUMIKASANE, "stat": {"share": 0.87, "upgraded": inf}},
+                                             {"id": TREND, "stat": {"share": inf}},
+                                             {"id": HABATAKE, "stat": {"share": nan}},
+                                             {"id": ZENSHIN, "stat": {"share": "inf"}}]}})  # fmt: skip
+    monkeypatch.setattr(guides, "entries", lambda mode: (e,))
+    stats, _ = guides.ranking_stats("hif", None, CHINA, "formation.memory")
+    assert stats == {TSUMIKASANE: {"share": 0.87}}

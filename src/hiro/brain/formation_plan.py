@@ -115,7 +115,8 @@ def guide_shares(mode: str | None, idol_card: str, decision: str) -> dict[str, f
     for it in guides.merge(lookup(mode, idol_card, decision)):
         if it.side != "prefer":
             continue
-        share = (it.fields.get("stat") or {}).get("share")
+        st = it.fields.get("stat")
+        share = st.get("share") if isinstance(st, dict) else None  # 条目坏了（stat 不是 dict）：当没有
         if share is None and it.fields.get("weight") is not None:
             share = float(it.fields["weight"]) / 100
         if share:
@@ -282,6 +283,18 @@ def _share(v) -> float:
         return 0.0
 
 
+def _card_name(cid: str, decision: str) -> str:
+    """提醒里写卡名，不把 p_card-… / s_card-… 露给玩家；主数据里查不到时退回 id。"""
+    from hiro.state.context import catalog
+
+    try:
+        if decision == "formation.support":
+            return catalog().one("SupportCard", cid)["name"]
+        return catalog().card(cid, 0)["name"]
+    except Exception:  # noqa: BLE001
+        return cid
+
+
 def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_inventory, memory_inventory) -> dict:
     """偶像卡攻略的 formation.support / formation.memory 推荐 和 这份方案对照（设计文档 4.9-3：具体选哪张由数字小广按库存和估值算，
     攻略只给推荐、卡池要求和依据）。列出：推荐里库存有、方案也选了的；推荐里库存有、方案没选的（写进 notes 提醒人看）；推荐里库存没有的。"""
@@ -305,8 +318,10 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
             if it.side != "prefer":
                 continue
             have = None if owned is None else it.id in owned
+            st = it.fields.get("stat")
+            share = st.get("share") if isinstance(st, dict) else None  # 条目坏了（stat 不是 dict）：当不知道使用率
             rows.append({"id": it.id, "chosen": it.id in chosen, "owned": have, "role": it.fields.get("role"), "entry": it.entry.id,
-                         "share": (it.fields.get("stat") or {}).get("share")})  # fmt: skip
+                         "share": share})  # fmt: skip
         out[decision] = rows
         miss = [r for r in rows if r["owned"] and not r["chosen"]]
         if decision == "formation.memory" and mem.get("method") == "rate":
@@ -314,7 +329,7 @@ def guide_check(mode: str, idol_card: str, sup: dict, mem: dict, support_invento
             # 使用率更高却没选的（这份没强化 / 中间试验后才入手）才提醒（「缺的回忆」里写了差在哪）
             low = min((_share(c.get("share")) for c in mem.get("chosen") or []), default=0.0)
             miss = [r for r in miss if r["share"] is None or _share(r["share"]) > low]  # 不知道使用率的照旧提醒
-        miss = [r["id"] for r in miss][:5]
+        miss = [_card_name(r["id"], decision) for r in miss][:5]
         if miss:
             what = {"formation.support": "支援卡", "formation.memory": "回忆"}[decision]
             rate = (sup if decision == "formation.support" else mem).get("method") == "rate"
