@@ -516,3 +516,24 @@ def test_ranking_stats_drops_inf_and_nan(monkeypatch):
     monkeypatch.setattr(guides, "entries", lambda mode: (e,))
     stats, _ = guides.ranking_stats("hif", None, CHINA, "formation.memory")
     assert stats == {TSUMIKASANE: {"share": 0.87}}
+
+
+def test_missing_alone_can_fill_initial_empty_slot():
+    """方案只有 3 张（空 1 格）：第一张缺卡占了空位；第二张缺卡「只拿到它一张」时也能放进那格，不能写成排不进（CodeRabbit #306）。纯函数。"""
+    chosen = [
+        {"card_id": f"p{i}", "name": f"p{i}", "weight": 1000.0, "upgrade": 1, "timing": "start"} for i in range(3)
+    ]
+    rate = {"a": {"share": 0.95}, "b": {"share": 0.25}}
+    out = {m["card_id"]: m for m in missing_memories(rate, {}, chosen)}
+    assert out["a"]["fills_empty"] is True
+    assert (
+        out["b"]["fills_empty"] is False and out["b"]["alone_fills_empty"] is True and out["b"]["alone_instead"] is None
+    )
+
+
+def test_missing_alone_fills_empty_false_when_plan_is_full():
+    chosen = [
+        {"card_id": f"p{i}", "name": f"p{i}", "weight": 1000.0, "upgrade": 1, "timing": "start"} for i in range(4)
+    ]
+    out = missing_memories({"a": {"share": 0.95}}, {}, chosen)
+    assert out[0]["alone_fills_empty"] is False

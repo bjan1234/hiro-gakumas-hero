@@ -350,6 +350,8 @@ def _missing_dest(m: dict) -> str:
         return "；拿到就放进空位"
     if m.get("instead"):
         return f"；现在顶替它的：{m['instead']}"
+    if m.get("alone_fills_empty"):
+        return "；只拿到它时放进空位（上面几张也拿到的话排不进）"
     if m.get("alone_instead"):
         return f"；只拿到它时顶替：{m['alone_instead']}（上面几张也拿到的话排不进）"
     return "；比方案里的卡使用率都低，拿到也排不进"

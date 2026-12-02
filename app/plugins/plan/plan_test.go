@@ -534,3 +534,14 @@ func TestSummaryTextUnreadable(t *testing.T) {
 		t.Errorf("没方案：%q", got)
 	}
 }
+
+// CodeRabbit #306：空位被更高的缺卡占了时，单独拿到这张也能放进空位，不写「排不进」
+func TestMemDestAloneFillsEmpty(t *testing.T) {
+	zh := func(id, ja string) string { return ja }
+	if got := memDest(memMiss{AloneFills: true}, zh); got != "只拿到它时放进空位（上面几张也拿到的话排不进）" {
+		t.Errorf("AloneFills：%q", got)
+	}
+	if got := memDest(memMiss{}, zh); got != "比方案里的卡使用率都低，拿到也排不进" {
+		t.Errorf("都不是：%q", got)
+	}
+}

@@ -105,6 +105,7 @@ type memMiss struct {
 	FillsEmpty     bool   `json:"fills_empty"`
 	Instead        string `json:"instead"`
 	InsteadID      string `json:"instead_id"`
+	AloneFills     bool   `json:"alone_fills_empty"` // 空位被更高的缺卡占了，只拿到它一张时放进空位
 	AloneInstead   string `json:"alone_instead"`
 	AloneInsteadID string `json:"alone_instead_id"`
 }
@@ -118,6 +119,8 @@ func memDest(m memMiss, zh func(id, ja string) string) string {
 		return "拿到就放进空位"
 	case m.Instead != "":
 		return "现在顶替它的：" + zh(m.InsteadID, m.Instead)
+	case m.AloneFills:
+		return "只拿到它时放进空位（上面几张也拿到的话排不进）"
 	case m.AloneInstead != "":
 		return "只拿到它时顶替：" + zh(m.AloneInsteadID, m.AloneInstead) + "（上面几张也拿到的话排不进）"
 	}

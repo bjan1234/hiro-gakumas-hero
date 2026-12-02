@@ -550,6 +550,7 @@ def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *
     - in_plan：这张卡已经在方案里（只是这份不够好），换成更好的一份；被别的缺卡分去顶替时不列（顶替那条已经说了）；
     - fills_empty：方案没凑满 SLOTS 张，先放进空位；
     - instead：空位用完，从使用率高的缺卡往下，各分一张方案里权重比它低、还没分出去的最低的（几张都拿到时各换下谁）；
+    - alone_fills_empty：方案原本有空位、但被比它高的缺卡占了：只拿到它一张时放进空位；
     - alone_instead：分不到（比它高的缺卡把低的方案卡分完了）时，只拿到它一张会换下谁
       （方案里权重比它低的最低那张；没有 = 拿到也排不进）。"""
     from hiro.state.context import catalog
@@ -595,11 +596,11 @@ def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *
         return upgrade_to.get(c["card_id"], c.get("weight") or 0)
 
     spare = sorted(chosen, key=weight)  # 还没被分去「顶替」的方案卡，权重低的在前
-    empty = max(0, SLOTS - len(chosen))
+    empty = initial_empty = max(0, SLOTS - len(chosen))
     taken: set[str] = set()  # 已经分去被顶替的方案卡
     out = []
     for cid, share, up, copies, best, why in rows:
-        low, fills, alone = None, False, None
+        low, fills, alone, alone_fills = None, False, None, False
         if cid not in in_plan:
             w = ideal(share)
             if empty:
@@ -607,12 +608,14 @@ def missing_memories(rate: dict[str, dict], by_card: dict, chosen: list[dict], *
             elif spare and weight(spare[0]) < w:
                 low = spare.pop(0)
                 taken.add(low["card_id"])
+            elif initial_empty:
+                alone_fills = True  # 空位被更高的缺卡占了，但只拿到它一张时那格还空着（CodeRabbit #306）
             else:
                 lower = [c for c in chosen if weight(c) < w]
                 alone = min(lower, key=weight) if lower else None
         have = {"count": len(copies), "upgrade": best["upgrade"], "timing": best["timing"]} if best else None
         out.append({"card_id": cid, "name": card_name(cid, best["name"] if best else cid), "share": share, "upgraded": up,
-                    "have": have, "why": why, "in_plan": cid in in_plan, "fills_empty": fills,
+                    "have": have, "why": why, "in_plan": cid in in_plan, "fills_empty": fills, "alone_fills_empty": alone_fills,
                     "instead": card_name(low["card_id"], low["name"]) if low else None,
                     "instead_id": low["card_id"] if low else None,
                     "alone_instead": card_name(alone["card_id"], alone["name"]) if alone else None,
