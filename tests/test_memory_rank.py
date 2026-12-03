@@ -276,10 +276,10 @@ def test_missing_fills_empty_slots_before_replacing():
     miss = {m["card_id"]: m for m in r["missing"]}
     assert miss[HABATAKE]["fills_empty"] is True and miss[HABATAKE]["instead_id"] is None
     assert miss[ZENSHIN]["fills_empty"] is False and miss[ZENSHIN]["instead_id"] == TREND
-    # 本領発揮 25%：比它低的 トレンドリーダー 已经分给了 全身全霊，只拿到它一张时才顶替 トレンドリーダー
+    # 本領発揮 25%：空位已分给 羽ばたけ！、比它低的 トレンドリーダー 已经分给了 全身全霊；只拿到它一张时方案的空位还在，放进空位
     honryou = miss["p_card-03-men-3_060"]
-    assert honryou["instead_id"] is None and honryou["alone_instead"] == catalog().card(TREND, 0)["name"]
-    assert honryou["alone_instead_id"] == TREND
+    assert honryou["instead_id"] is None and honryou["fills_empty"] is False
+    assert honryou["alone_fills_empty"] is True and honryou["alone_instead_id"] is None
 
 
 @needs_master
