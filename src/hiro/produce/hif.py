@@ -191,6 +191,13 @@ def _acquire_overlay(img) -> dict | None:
     return read_acquire_popup(normalize(img), art=False)
 
 
+def interval_hp_goal(deciders, max_hp: int) -> int:
+    """轮间回体力一次按够的格数、离开前的体力检查用的目标。用户 2026-11-01：不用回满（広 有回血、エウレカ 在 HP ≤ 50% 才触发）→ 兜底刚过半血；
+    决策（模拟、规则兜底、货架未识别）定了更高的目标（ProduceDeciders.interval_target_hp）时用它，两边同一口径
+    （第十二局：决策 24、收尾 17；12-02 千奈本战：决策 40、执行 21 → 同一动作 3 次「重复无效动作」停机）。"""
+    return max(max_hp // 2 + 1, min(max_hp, getattr(deciders, "interval_target_hp", None) or 0))
+
+
 def handoff_screen(img, outcome: bool = False) -> str:
     """再挑戦交给人时看画面（retry_handoff.wait 的 look）：exam（考试中）/ passed、failed（带再挑戦的结算页，outcome=True 时读玩家行
     突破 / 敗退）/ result（结算页但没读或没读出突破 / 敗退，或本战排名页）/ other。过线的结算页也有「再挑戦」按钮，只看按钮会把过线
@@ -2594,11 +2601,7 @@ class HifCore:
             if not result.ok:
                 self.s.recover("tap_no_effect", f"轮间 {result.action} 未成功：{result.error}")
 
-        # 离开前的体力目标：用户 2026-11-01，不用回满；広 有回血、エウレカ 在 HP ≤ 50% 才触发 → 兜底刚过半血。
-        # 之后由决策按模拟给目标（profile.interval_hp_target）；没有就用刚过半血
-        base = getattr(self.profile, "interval_hp_target", None) or (lambda m: m // 2 + 1)
-        # 决策按模拟定了更高的目标（ProduceDeciders.interval_target_hp）时用它，前后口径一致（第十二局：决策 24、收尾 17）
-        target = lambda m: max(base(m), min(m, getattr(self.deciders, "interval_target_hp", None) or 0))  # noqa: E731
+        target = lambda m: interval_hp_goal(self.deciders, m)  # noqa: E731
         from hiro.produce.interval import screen_status
 
         def status():  # 画面读不到时用观测状态补（q10 轮间收尾：OCR 把「21/33」读成「21/3ろ」，目标检查没生效）
