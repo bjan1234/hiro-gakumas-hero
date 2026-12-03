@@ -33,7 +33,7 @@ const SetMax = 20
 const pickHint = "选编成号"
 
 func (s *state) panel(c *ui.Context, h plugin.Host) {
-	if s.plan == nil && s.err == "" && !s.noPlan {
+	if s.plan == nil && s.err == "" && !s.noPlan && !s.loading { // 每帧都走到这里：读取进行中别再要求重读
 		s.load(h)
 	}
 	s.ensureSlots(h)
@@ -308,8 +308,8 @@ func (s *state) writeBlock(c *ui.Context, h plugin.Host, p *Summary, pn planName
 		chosen := s.supSet != "" && s.memSet != ""
 		nameOK := CheckName(s.name) == ""
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
-			live := h.LiveJob() != "" // 任务在跑（写入 / 开局准备）：方案可能正被用着，不改它的编成号
-			ok := chosen && nameOK && !s.writing && !live
+			live := h.LiveJob() != ""                                // 任务在跑（写入 / 开局准备）：方案可能正被用着，不改它的编成号
+			ok := chosen && nameOK && !s.writing && !live && !s.busy // 后台正在生成方案时不写：方案马上要换
 			if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入"+modeName+"的编成位").Disabled(!ok).Clicked() && ok {
 				s.startWrite(h, sc, modeName, false)
 			}
@@ -345,7 +345,7 @@ func (s *state) writeBlock(c *ui.Context, h plugin.Host, p *Summary, pn planName
 		if s.writeErr != "" {
 			ui.Text(c, s.writeErr).FontSize(kit.FNote).TextColor(kit.BadInk).Wrap()
 		}
-		kit.Note(c, "写入后同时修改游戏内编成名（仅限英文、数字、空格，最多 14 字；填 off 不改名）。")
+		kit.Note(c, fmt.Sprintf("编成名只能用英文字母、数字、空格、句点（.）、下划线（_）、连字符（-），最多 %d 字。写入后会在支持的平台尝试同时改游戏内的编成名，Mac 暂时跳过改名；填 off 不改名。", NameMax))
 	})
 }
 
@@ -477,15 +477,18 @@ func (s *state) overwriteNote(sc string, p *Summary) string {
 		r := s.regRow(sc, k.kind, n)
 		f := s.slotFilled(sc, k.kind, n)
 		switch {
+		case r != nil && r.State == "renamed": // 游戏里改过名的号先走改名提示：卡 ID / 偶像名对得上也一样，名字不是程序写的了
+			own := "是程序写的、游戏里改过名的编成"
+			if t := slotTitle(r); t != "" {
+				own += "「" + t + "」"
+			}
+			parts = append(parts, head+own+"，写入会换掉")
 		case r != nil && r.IdolCardID != "" && r.IdolCardID == p.Idol.ID:
 			parts = append(parts, head+"是这张偶像卡之前写的，写入会更新")
 		case r != nil && r.IdolName != "":
 			parts = append(parts, head+"现在是 "+r.IdolName+" 的编成，写入会换掉")
-		case r != nil && (r.State == "user" || r.State == "renamed"):
+		case r != nil && r.State == "user":
 			own := "现在是你自己的编成"
-			if r.State == "renamed" {
-				own = "是程序写的、游戏里改过名的编成"
-			}
 			if t := slotTitle(r); t != "" {
 				own += "「" + t + "」"
 			}
@@ -520,11 +523,15 @@ func (s *state) startWrite(h plugin.Host, sc, modeName string, dry bool) {
 	cmd := []string{"plan", "set-slots", "--mode", sc, "--support-set", s.supSet, "--memory-set", s.memSet}
 	h.Go(func() func() {
 		var np Summary
-		err := h.Call(context.Background(), cmd).Decode(&np)
+		r := h.Call(context.Background(), cmd)
+		err := r.Decode(&np)
 		return func() {
 			s.writing = false
 			if err != nil {
 				s.writeErr = "没改成方案的编成号：" + err.Error()
+				if r.Error != nil && r.Error.Hint != "" { // 同生成失败：CLI 的 hint 一起给人看
+					s.writeErr += "（" + r.Error.Hint + "）"
+				}
 				return
 			}
 			s.plan = &np
@@ -702,7 +709,7 @@ func (s *state) planTab(c *ui.Context, h plugin.Host, p *Summary, pn planNames) 
 		}
 	}
 	if p.Support.Method == "rate" && p.Support.ShareSource != "" {
-		how = append(how, "推荐率来自"+p.Support.ShareSource+"：按推荐率排、取前 5 张，SP 卡不够时把排名靠后的换成 SP 卡。")
+		how = append(how, "推荐率来自"+p.Support.ShareSource+"：先按每张卡不用重复卡能升到的等级折算（等级没到满级的打折），再按折算后的推荐率从高到低排、取前 5 张；SP 卡不够数时，把排名靠后的卡换成 SP 卡。")
 	}
 	if p.Memory.Method == "rate" && p.Memory.ShareSource != "" {
 		how = append(how, "使用率来自"+p.Memory.ShareSource+"：按使用率排，没强化（前排多半强化过）/ 中间试验后才入手的往后放。")
@@ -773,10 +780,8 @@ func (s *state) supportList(c *ui.Context, h plugin.Host, p *Summary, pn planNam
 			}
 			ui.Column(c).Gap(kit.S0).Grow(1).Shrink(1).Children(func() {
 				ui.Row(c).Gap(kit.S2).AlignItems(ui.Center).Children(func() {
-					if rt.Attr != "" {
-						ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(rt.Attr)).Shrink(0)
-					}
 					ui.Text(c, name).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
+					kit.AttrTag(c, rt.Attr) // 属性为空时 AttrTag 什么都不画
 					pill(c, "租借", kit.Surface2, kit.Ink2)
 					if rt.Estimated {
 						pill(c, "估算", kit.Surface2, kit.Ink2)
@@ -854,7 +859,7 @@ func (s *state) memoryList(c *ui.Context, h plugin.Host, p *Summary, pn planName
 	}
 	if len(lack) > 0 {
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S2, kit.S2, 0, kit.S2).Children(func() {
-			ui.Text(c, "排行里更常用的 "+strings.Join(lack, "、")+" 你还没有。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Grow(1).Shrink(1)
+			ui.Text(c, "排行里更常用的 "+strings.Join(lack, "、")+" 库存里没扫到。").FontSize(kit.FNote).TextColor(kit.Ink2).Wrap().Grow(1).Shrink(1)
 			if kit.Ghost(c, "看缺的卡").Key("mem-go-missing").Clicked() {
 				s.tab = tabMissing
 			}

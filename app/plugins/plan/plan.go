@@ -169,6 +169,7 @@ var scenarios = [][2]string{{"hif", "H.I.F"}, {"hajime", "初"}, {"nia", "N.I.A"
 type state struct {
 	plan     *Summary
 	loading  bool
+	reload   bool // 读取进行中又有人要重读（任务结束）：这次读完再读一次，最终显示最新状态
 	err      string
 	noPlan   bool   // 还没生成过方案（CLI 的 no_plan）：画空状态，不当出错（11-30 改后 critique P1）
 	cardSeen string // 没方案时对话里出过的方案卡（Created）：每张只触发一次重读，读回来还是 no_plan 也不会每帧重读
@@ -250,27 +251,30 @@ func New() *plugin.Plugin {
 				})
 			},
 		},
-		Panel: func(c *ui.Context, h plugin.Host, _ string) { s.panel(c, h) },
-		OnJobEnd: func(h plugin.Host, _ string, v *plugin.JobView) {
-			if v == nil || v.Job == nil {
-				return
-			}
-			if (s.plan != nil || s.noPlan) && v.Job.Kind != "scan-idols" { // 没方案时开局预检可能自动出了一份
-				// 写编成会记「已写进游戏」，开局准备可能改挑空位：重读方案（号没变时下拉框里玩家选的号保留）
-				s.load(h)
-			}
-			switch v.Job.Kind {
-			case "scan-formations", "write-formation":
-				s.slotsLoaded = false // 编成位变了：空位重读
-				s.reg, s.regErr, s.regLoading = map[string]*regSlots{}, map[string]string{}, map[string]bool{}
-				s.regGen++
-			case "scan-idols":
-				s.pick.Reload()
-			}
-		},
+		Panel:        func(c *ui.Context, h plugin.Host, _ string) { s.panel(c, h) },
+		OnJobEnd:     func(h plugin.Host, _ string, v *plugin.JobView) { s.onJobEnd(h, v) },
 		ContextTitle: "编成方案",
 		Context:      func(ctx context.Context, h plugin.Host) string { return summaryText(ctx, h) },
 	}
+}
+
+// onJobEnd 是任务结束时的善后（原 OnJobEnd）。
+func (s *state) onJobEnd(h plugin.Host, v *plugin.JobView) {
+	if v == nil || v.Job == nil {
+		return
+	}
+	if (s.plan != nil || s.noPlan) && v.Job.Kind != "scan-idols" { // 没方案时开局预检可能自动出了一份
+		// 写编成会记「已写进游戏」，开局准备可能改挑空位：重读方案（号没变时下拉框里玩家选的号保留）
+		s.load(h)
+	}
+	if v.Job.Kind == "scan-idols" {
+		s.pick.Reload()
+		return
+	}
+	// 其他任务（写编成、扫编成位、开局准备等）都可能动编成位：空位和编成登记下次画的时候重读
+	s.slotsLoaded = false
+	s.reg, s.regErr, s.regLoading = map[string]*regSlots{}, map[string]string{}, map[string]bool{}
+	s.regGen++
 }
 
 // spTag 是 SP 卡的小标签：「Da SP」，全属性 SP 写「全属性 SP」；不是 SP 卡返回 ""。
@@ -385,6 +389,7 @@ func compactTiles(c *ui.Context, h plugin.Host, p *Summary, names map[string]*co
 
 func (s *state) load(h plugin.Host) {
 	if s.loading {
+		s.reload = true
 		return
 	}
 	s.loading = true
@@ -394,6 +399,10 @@ func (s *state) load(h plugin.Host) {
 		err := r.Decode(&p)
 		return func() {
 			s.loading = false
+			if s.reload { // 读的途中又要重读：这份可能是任务结束前的，应用完再读一次
+				s.reload = false
+				defer s.load(h)
+			}
 			if !r.OK && r.Error != nil && r.Error.Code == "no_plan" {
 				s.err, s.plan, s.noPlan = "", nil, true
 				return
