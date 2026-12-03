@@ -318,7 +318,7 @@ func view(c *ui.Context, h plugin.Host, p *Summary) {
 	if p.Support.Set == nil || p.Memory.Set == nil {
 		ui.Row(c).Gap(kit.S3).Padding(kit.S3, kit.S3).Radius(kit.R8).Background(kit.BadT).Children(func() {
 			ui.Text(c, "未指定编成位").FontSize(kit.FNote).FontWeight(600).TextColor(kit.BadInk).Shrink(0)
-			ui.Text(c, "尚未指定游戏内编成位，暂无法直接开局。请先在「编成方案」页指定空位后重出方案。").
+			ui.Text(c, "未指定编成位时不能直接开局。在「编成方案」页选好支援卡、回忆各写进几号编成，再点写入游戏。").
 				FontSize(kit.FNote).TextColor(kit.Ink).Wrap().Shrink(1)
 		})
 	}

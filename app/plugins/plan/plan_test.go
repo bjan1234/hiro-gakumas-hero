@@ -145,10 +145,87 @@ func TestCardWarnsWhenSetMissingAndShowsNotes(t *testing.T) {
 		ui.Column(c).Fill().Children(func() { v(c, h, plugin.Card{"type": "formation", "plan": card}) })
 	}, 760, 800)
 	all := strings.Join(tt.Texts(), "\n")
-	for _, s := range []string{"未指定编成位", "建议手动挑"} {
+	for _, s := range []string{"未指定编成位", "建议手动挑", "未指定编成位时不能直接开局", "在「编成方案」页选好支援卡、回忆各写进几号编成，再点写入游戏"} {
 		if !strings.Contains(all, s) {
 			t.Errorf("方案卡没有 %q：%q", s, tt.Texts())
 		}
+	}
+	if strings.Contains(all, "重出方案") {
+		t.Errorf("编成号现在在写入时选，不用重出方案：%q", tt.Texts())
+	}
+}
+
+// 12-03 review：生成失败的错误带 hint（比如没扫描库存时告诉玩家去哪扫描），和别处的错误一致。
+func TestGenerateErrorShowsHint(t *testing.T) {
+	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	h.Resp["plan formation"] = hiroapi.Result{OK: false, Error: &hiroapi.CliError{Code: "no_inventory", Message: "没有库存数据", Hint: "先扫描一次支援卡库存"}}
+	s := newState()
+	tt := ui.NewTester(panelOf(s, h), 900, 2000)
+	tt.Frame()
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "重新生成…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "重新生成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !hasSub(tt, "没有库存数据（先扫描一次支援卡库存）") {
+		t.Errorf("生成失败要带上 hint：%q", tt.Texts())
+	}
+}
+
+// 12-03 review：缺的支援卡行除了色点还要写属性文字（色点对色弱不友好）。
+func TestMissingSupportShowsAttrText(t *testing.T) {
+	noSP := strings.Replace(rateJSON, `"sp_attrs":["Da"],"have":null`, `"sp_attrs":[],"have":null`, 1) // 去掉「舞蹈 SP」标签，属性文字只能来自属性标记
+	h := plugintest.New(map[string]string{"plan show": noSP, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	s := newState()
+	tt := ui.NewTester(panelOf(s, h), 900, 2000)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("缺的卡 · 1"); err != nil {
+		t.Fatalf("%v %q", err, tt.Texts())
+	}
+	tt.Frame()
+	found := false
+	for _, x := range tt.Texts() {
+		found = found || x == "舞蹈"
+	}
+	if !found {
+		t.Errorf("缺的支援卡（Da）要写属性文字：%q", tt.Texts())
+	}
+}
+
+// 12-03 review：有任务在跑（写入 / 开局准备）时不能点「写入游戏」，免得方案被换后把选的号写到新方案上。
+func TestWriteDisabledWhileJobLive(t *testing.T) {
+	h := plugintest.New(map[string]string{"plan show": planJSON, "catalog lookup": `{"items":{}}`, "catalog sprite": `{"path":""}`, "info formations": `{"items":[]}`})
+	h.Live = "job-1"
+	s := newState()
+	tt := ui.NewTester(panelOf(s, h), 900, 2000)
+	tt.Frame()
+	tt.Frame()
+	s.supPick = s.slotLabel("hajime", "support", 5) // 选了和方案不同的号：点写入要先 set-slots
+	tt.Frame()
+	_ = plugintest.ClickButton(tt, "写入游戏")
+	tt.Frame()
+	tt.Frame()
+	if len(h.RunArgs_) != 0 || len(calls(h, "plan set-slots")) != 0 {
+		t.Fatalf("任务在跑不能写：%v %q", h.RunArgs_, calls(h, "plan set-slots"))
+	}
+	if !hasSub(tt, "有任务在跑") {
+		t.Errorf("要说明为什么点不了：%q", tt.Texts())
+	}
+	h.Live = ""
+	tt.Frame()
+	if err := plugintest.ClickButton(tt, "写入游戏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if len(calls(h, "plan set-slots")) != 1 {
+		t.Errorf("任务结束后能写：%q", calls(h, "plan set-slots"))
 	}
 }
 

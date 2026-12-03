@@ -281,6 +281,9 @@ func (s *state) generate(h plugin.Host, idol, sc string, has bool) {
 			s.busy = false
 			if !r.OK && r.Error != nil {
 				s.genErr = r.Error.Message
+				if r.Error.Hint != "" {
+					s.genErr += "（" + r.Error.Hint + "）"
+				}
 				return
 			}
 			s.genOpen, s.tab = false, tabPlan
@@ -305,7 +308,8 @@ func (s *state) writeBlock(c *ui.Context, h plugin.Host, p *Summary, pn planName
 		chosen := s.supSet != "" && s.memSet != ""
 		nameOK := CheckName(s.name) == ""
 		ui.Row(c).Gap(kit.S3).AlignItems(ui.Center).Wrap().Children(func() {
-			ok := chosen && nameOK && !s.writing
+			live := h.LiveJob() != "" // 任务在跑（写入 / 开局准备）：方案可能正被用着，不改它的编成号
+			ok := chosen && nameOK && !s.writing && !live
 			if kit.Primary(c, "写入游戏").Tooltip("将当前方案写入"+modeName+"的编成位").Disabled(!ok).Clicked() && ok {
 				s.startWrite(h, sc, modeName, false)
 			}
@@ -321,6 +325,9 @@ func (s *state) writeBlock(c *ui.Context, h plugin.Host, p *Summary, pn planName
 			}
 			if s.writing {
 				kit.Loading(c, "正在改方案的编成号…")
+			}
+			if live {
+				ui.Text(c, "有任务在跑，等它结束再写入。").FontSize(kit.FNote).TextColor(kit.WarnInk)
 			}
 		})
 		if why := CheckName(s.name); why != "" {
@@ -867,7 +874,7 @@ func (s *state) missingTab(c *ui.Context, h plugin.Host, p *Summary, pn planName
 			for i, m := range p.Support.Missing {
 				ui.Row(c).Key(fmt.Sprintf("miss-%d", i)).Gap(kit.S3).AlignItems(ui.Center).Wrap().Padding(kit.S1, kit.S2).Children(func() {
 					kit.Thumb(c, common.Shared.Sprite(h, "support-"+m.ID), 28, 28, 6)
-					ui.Box(c).Size(7, 7).Radius(4).Background(kit.AttrColor(m.Attr)).Shrink(0)
+					kit.AttrTag(c, m.Attr)
 					ui.Text(c, pn.zh(m.ID, m.Name)).FontSize(kit.FSmall).FontWeight(600).TextColor(kit.Ink).MaxLines(1).Ellipsis("…").Shrink(1)
 					ui.Text(c, fmt.Sprintf("推荐率 %.0f%%", m.Share*100)).FontSize(kit.FTag).TextColor(kit.Ink2)
 					if t := spTag(m.SPAttrs); t != "" {
