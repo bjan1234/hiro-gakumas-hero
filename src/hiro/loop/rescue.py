@@ -7,7 +7,7 @@
 2. LLM 只能选：点第 k 个 OCR 框 / 点空白（BLANK_TAP）/ 点底部中间的 ✕ 关闭圆钮（tap_close，位置程序定的 CLOSE_TAP）/ 等待 N 秒 / 停机报警，
    并写一句理由和它认为这是什么页面。tap_close（12-02 千奈 H.I.F：日程表只有 ✕ 图标、OCR 读不到字，LLM 只能 stop，181 秒停机）
    LLM 只选动作、不给坐标；CLOSE_TAP 外扩 CLOSE_CLEAR 碰到任何文字框（那是按钮，该走 tap_box）、CLOSE_ZONE 里有危险词框、
-   或点之前新截图上那一小块不是浅色圆钮面，都不点；
+   或点之前新截图上那一小块不是浅色圆钮面（新截图的文字框也再过一遍这些检查），都不点；
    「停机报警」= 报警（WARNING + trace）并放手：同一画面不再问，仍由原来的 30 秒报告 / 180 秒停机兜底。
    不直接停局：离线评测里一半的卡住画面是认不出的选择页（选卡 / 饮料满），以前等 30–70 秒会自己恢复，LLM 在这类页上都会说停；
 3. 代码层安全规则（check）：画面任何一处含 SCREEN_DANGER（購入 / ジュエル / 破棄 / リタイア / 開始する / 課金 / 有償）就一律不点
@@ -332,6 +332,11 @@ class Rescuer:
         elif action["action"] == "tap_close":
             if not close_face(now_img, action["xy"]):
                 rec["skipped"] = f"复核时 {action['xy']} 不是浅色圆钮面，不点"
+                return False
+            # LLM 看的是旧帧（文字大半相同也算同一画面）：按新帧的文字框再过一遍 check（危险词 / ✕ 处的文字按钮 / 选择页 / 考试）
+            _, why = check({"action": "tap_close"}, self.ocr(now_img))
+            if why:
+                rec["skipped"] = f"复核时新画面不能点 ✕：{why}"
                 return False
             self.click(*action["xy"])
             self.sleep(1.0)

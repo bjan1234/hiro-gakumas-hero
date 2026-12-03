@@ -344,3 +344,25 @@ def test_tap_close_verifies_button_face():
     r, _ = _rescuer(f, [{"action": "tap_close"}])
     rec = r.tick(f.img, {})
     assert f.clicks == [] and "复核" in rec["skipped"]
+
+
+@NEED_IMAGE
+@pytest.mark.parametrize("extra", [
+    [("タイトルへ", 1.0, (380, 1240, 470, 1265))],  # ✕ 附近冒出危险词
+    [("閉じる", 1.0, (300, 1175, 420, 1215))],  # 那里成了文字按钮
+    [("購入", 1.0, (300, 700, 420, 740))],  # 画面上有危险词
+])  # fmt: skip
+def test_tap_close_rechecks_fresh_frame(extra):
+    """PR #381 审查：LLM 看的是旧帧，点之前新帧上文字大半相同、但 ✕ 附近 / 画面上多了不该点的东西：按新帧重查，不点。"""
+    f = _Fake(SCHEDULE)
+    f.img = _close_img()
+    calls = [0]
+
+    def ocr(img):
+        calls[0] += 1
+        return SCHEDULE if calls[0] == 1 else SCHEDULE + extra
+
+    f.ocr = ocr
+    r, _ = _rescuer(f, [{"action": "tap_close"}])
+    rec = r.tick(f.img, {})
+    assert f.clicks == [] and "复核" in rec["skipped"]

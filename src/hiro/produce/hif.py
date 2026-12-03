@@ -2726,7 +2726,7 @@ class HifCore:
     def _retry_if_failed(self, label: str, *, timeout: float = 10.0) -> bool:
         """结算页玩家「敗退」时点「再挑戦」：免费 / 再挑戦券都用；确认框里出现ジュエル就取消（用户 2026-11-01 授权）。
         返回是否已发起再挑戦。"""
-        from hiro.vision.hif import is_hif_result, read_hif_result
+        from hiro.vision.hif import is_hif_exam, is_hif_result, read_hif_result
 
         deadline = time.monotonic() + timeout
         img = device.screenshot()
@@ -2764,15 +2764,40 @@ class HifCore:
             # 交回程序：按钮 / 次数用新画面的（「あと N回」可能少了一次）。还在不在结算页看「再挑戦」按钮（OCR，同 handoff_screen），
             # 不看标题模板（DMM 小窗口 0.61 贴着阈值，一帧抖掉就会放弃再挑戦点次へ = 选拔没过结束培育）
             self._handoff_ran = False
+            left = in_exam = False  # 有没有一帧能正面确认已经离开结算页 / 已经进了考试
             for i in range(3):  # 一帧没认出（过渡帧 / 系统通知盖着）不算，隔 1 秒再看
                 if i:
                     sleep(1.0)
-                texts = screen_texts(device.screenshot())
+                shot = device.screenshot()
+                texts = screen_texts(shot)
                 btn = next((t for t in texts if button_text(t.text, "再挑戦") and t.rect.center.y > 900), None)
                 if btn is not None:
                     break
+                # 离页要正面证据：进了考试（你点了再挑戦），或整屏读到了字（≥3 框，过渡 / 黑帧不算）却没有结算名单的「突破 / 敗退」。
+                # 不看标题模板（DMM 小窗口 0.61 贴阈值，一帧抖掉就会当成离页）
+                in_exam = in_exam or is_hif_exam(shot)
+                left = (
+                    left
+                    or in_exam
+                    or (len(texts) >= 3 and not any(w in t.text for t in texts for w in self.RESULT_WORDS))
+                )
+            if btn is None and not left:
+                # 读不到按钮、又不能确认离开了结算页（通知盖着 / OCR 漏读）：返回 False 收尾会点次へ = 选拔没过结束培育，不可逆
+                self._stop(
+                    "HIF_EXAM_RESULT",
+                    f"{label}：交回程序时连看 3 帧都读不到「再挑戦」按钮，又不能确认已经离开结算页：不点再挑戦也不点次へ，停下交给人。"
+                    "请在游戏里自己点「再挑戦」或「次へ」、离开结算页后再续跑",
+                )
+                return False
+            if btn is None and in_exam:
+                # 交回那一刻你刚点了再挑戦、考试已经重开：同 _handoff_retry 的「交回时还在考试里」，主循环重新进考试接着打
+                logger.info("%s 交回程序时已经在考试里（你点了再挑戦），接着打这一场", label)
+                self.exam_restarted = True
+                self.exam_count -= 1
+                type(self).exams_done = self.exam_count
+                return True
             if btn is None:
-                logger.info("%s 交回程序时「再挑戦」按钮已经不在了（连看 3 帧，画面变了），不再挑戦", label)
+                logger.info("%s 交回程序时已经离开结算页（没有「再挑戦」按钮和结算名单），不再挑戦", label)
                 return False
             if self._handoff_tried and not self._still_failed_after_play(label):
                 return False
@@ -2889,6 +2914,7 @@ class HifCore:
     exam_restarted = False  # 刚点了再挑戦、同一场考试要重新进入（见 HiroController._rearm_exam）
     _retry_comm_error = False  # 上一次点再挑戦遇到通信エラー（不算决定不再挑戦）
     _retry_declined: tuple | None = None  # 已决定不再挑戦的本战结算页（label, 总分, 本轮分）：同一页不再点开确认框
+    RESULT_WORDS = ("突破", "敗退")  # 结算名单每行 / 突破线横幅上的字：整屏没有这些 = 不在结算页
     RETRY_JEWEL = ("ジュエル",)
     RETRY_CONFIRM_WAIT = 15.0
     RETRY_CONFIRM_TAPS = 3

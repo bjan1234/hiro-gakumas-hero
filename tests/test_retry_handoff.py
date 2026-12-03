@@ -3,6 +3,8 @@
 from hiro.loop import pause_flag
 from hiro.runtime import retry_handoff as rh
 
+import pytest
+
 
 class Rig:
     def __init__(self, tmp_path, screens, timeout="60"):
@@ -216,7 +218,21 @@ def test_manual_continue_off_result_page(tmp_path):
     assert r.run() == "user"
 
 
-def _retry_core(monkeypatch, *, tried, after, result_page=lambda n: True, button_after=lambda n: True, outcome=None):
+RESULT_TEXTS = ("1位", "突破", "敗退", "48,603Pt")  # 结算名单（按钮被通知盖住时还读得到）
+OTHER_TEXTS = ("レッスン", "おでかけ", "相談")  # 离开结算页后的画面
+
+
+def _retry_core(
+    monkeypatch,
+    *,
+    tried,
+    after,
+    result_page=lambda n: True,
+    button_after=lambda n: True,
+    outcome=None,
+    page_texts=RESULT_TEXTS,
+    in_exam=False,
+):
     """_retry_if_failed：交接前读到敗退；交接交回程序（auto）之后：你打过没有（tried）、结算结果每拍读到的 passed（after）。"""
     from types import SimpleNamespace as NS
 
@@ -246,7 +262,7 @@ def _retry_core(monkeypatch, *, tried, after, result_page=lambda n: True, button
         if st["handed"]:
             st["texts"] = st.get("texts", 0) + 1
         if st["handed"] and not button_after(st["texts"]):
-            return []
+            return [NS(text=t, rect=NS(center=NS(y=600))) for t in page_texts]
         return [NS(text="再挑戦" + ("（新）" if st["handed"] else ""), rect=NS(center=NS(y=1100)))]
 
     core._handoff_retry = handoff
@@ -256,6 +272,7 @@ def _retry_core(monkeypatch, *, tried, after, result_page=lambda n: True, button
     monkeypatch.setattr(hif, "sleep", lambda s: None)
     monkeypatch.setattr(vh, "is_hif_result", is_result)
     monkeypatch.setattr(vh, "read_hif_result", read)
+    monkeypatch.setattr(vh, "is_hif_exam", lambda img: in_exam)
     monkeypatch.setattr(hif, "screen_texts", texts)
     monkeypatch.setattr(hif, "button_text", lambda t, w: w in t)
     return core, clicks
@@ -296,8 +313,43 @@ def test_unreadable_after_play_and_while_waiting_stops(monkeypatch):
 
 
 def test_program_does_not_retry_when_button_gone(monkeypatch):
-    core, clicks = _retry_core(monkeypatch, tried=False, after=lambda n: False, button_after=lambda n: False)
+    """交回时已经离开结算页（你点了次へ，画面上没有结算名单）：不再挑戦，照常收尾。"""
+    core, clicks = _retry_core(
+        monkeypatch, tried=False, after=lambda n: False, button_after=lambda n: False, page_texts=OTHER_TEXTS
+    )
     assert core._retry_if_failed("qualify-2") is False and clicks == []
+
+
+def test_no_button_when_you_already_restarted_the_exam(monkeypatch):
+    """交回那一刻你刚点了再挑戦、已经在考试里：不停机、不再点，按考试重开交给主循环接着打（不能当离页，否则这场没人打、空闲停机）。"""
+    import hiro.produce.hif as hif
+
+    monkeypatch.setattr(hif.HifCore, "exams_done", 2)
+    core, clicks = _retry_core(
+        monkeypatch, tried=False, after=lambda n: False, button_after=lambda n: False, page_texts=(), in_exam=True
+    )
+    core.exam_count = 2
+    assert core._retry_if_failed("qualify-2") is True and clicks == []
+    assert core.exam_restarted and core.exam_count == 1 and hif.HifCore.exams_done == 1
+
+
+@pytest.mark.parametrize(
+    "page_texts",
+    [RESULT_TEXTS, ()],  # 名单还读得到（通知盖住按钮）；整屏读不出字（过渡 / 黑帧）
+)
+def test_button_unreadable_without_proof_of_leaving_stops(monkeypatch, page_texts):
+    """PR #381 审查：连看 3 帧都没读到「再挑戦」、又不能正面确认离开了结算页（标题模板 3 帧都抖掉也一样）：
+    不能当成不再挑戦去点次へ（选拔没过 = 结束培育），停机交给人。"""
+    core, clicks = _retry_core(
+        monkeypatch,
+        tried=False,
+        after=lambda n: False,
+        button_after=lambda n: False,
+        result_page=lambda n: False,
+        page_texts=page_texts,
+    )
+    core._retry_if_failed("qualify-2")
+    assert clicks == ["停机"]
 
 
 def test_button_missed_on_one_frame_still_retries(monkeypatch):
