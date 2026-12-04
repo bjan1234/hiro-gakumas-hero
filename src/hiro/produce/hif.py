@@ -50,6 +50,7 @@ def _missing_key_fields(obs) -> list[str]:
 
 
 TAP_RETRIES = 2
+STOP_TAIL_WAIT = "已存帧，停下等你决定"  # 程序有意停下等人（不再挑戦）时的停机结尾；_stop 据此换日志说法
 EXAM_END_LOOP_TIMEOUT = 90.0  # 考试结束后点「次へ」/ 结果页的总时长上限
 
 
@@ -2005,9 +2006,7 @@ class HifCore:
             self.s.observe(scene=page, fields=False, save_frame=True)
         self.s.recover("unhandled", f"{page}：{why}")
         self.s.record(obs, decision=decision)
-        if tail.startswith(
-            "已存帧，停下等你决定"
-        ):  # 程序有意停下等人（不再挑戦）：不是缺逻辑；recover / 异常类别照旧，不改出错分类
+        if tail == STOP_TAIL_WAIT:  # 程序有意停下等人（不再挑戦）：不是缺逻辑；recover / 异常类别照旧，不改出错分类
             logger.error("停机等你决定：%s：%s。已存帧，停止运行", page, why)
         else:
             logger.error("未接管的页面 / 钩子：%s：%s。已存帧，停止运行", page, why)
@@ -3289,7 +3288,7 @@ class HifCore:
         if kind is None:
             # 取消了再挑戦（要花ジュエル / 到上限）后，收尾循环不要每轮又点开确认框再取消（Windows 第七局空转 187s 停机，一直没点「次へ」）
             if not self._retry_comm_error:
-                self._decline_retry(page_key, "再挑戦没用上（要花ジュエル / 到上限 / 确认框读不出花费，见前面的说明）")
+                self._decline_retry(page_key, "再挑戦没用上（要花ジュエル / 次数到上限，见前面的说明）")
             return False
         logger.info("本战敗退（第 %s 名，总分 %s），使用再挑戦（%s）", f.get("rank"), f.get("score"), kind)
         self.s.note(f"本战敗退（第 {f.get('rank')} 名，总分 {f.get('score')}），使用再挑戦（{kind}）")
@@ -3414,7 +3413,7 @@ class HifCore:
             elif btn := tpl("InProduce.TextRechallengeEndProduce").find(before):
                 if why := self._end_produce_blocked(label, before):
                     # 程序有意不再挑戦时是在等人决定，不是缺逻辑
-                    tail = "已存帧，停下等你决定" if self._declined_why(label) else "已存帧，停止运行，需要补逻辑"
+                    tail = STOP_TAIL_WAIT if self._declined_why(label) else "已存帧，停止运行，需要补逻辑"
                     self._stop("HIF_EXAM_RESULT", why, tail=tail)
                 device.click(*btn.center)
                 self.rec.log("exam_failed", exam=label)
