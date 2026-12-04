@@ -235,7 +235,8 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
     g = GEOMETRY[geometry] if geometry else _geometry(marks)
     cell, out = g["cell"], []
     row_ys: list[int] = []
-    for mx, my in marks:
+
+    def on_grid(mx: int, my: int) -> tuple[int, int, int] | None:
         x, y = mx + g["dx"], my + g["dy"]
         col = round((x - g["x0"]) / g["pitch"])
         if (
@@ -244,11 +245,20 @@ def read_card_grid(img: MatLike, region: tuple[int, int, int, int], geometry: st
             or not 0 <= col <= 3
             or abs(x - g["x0"] - col * g["pitch"]) > COL_TOL
         ):
-            continue  # 卡格不整格在视口内（滚动到一半的行）或不在网格列上（误检）
-        if row_ys:
-            k = round((y - row_ys[0]) / g["row_pitch"])
-            if abs(y - row_ys[0] - k * g["row_pitch"]) > COL_TOL:
-                continue  # 不在网格行上
+            return None  # 卡格不整格在视口内（滚动到一半的行）或不在网格列上（误检）
+        return x, y, col
+
+    def in_phase(y: int, y0: int) -> bool:
+        k = round((y - y0) / g["row_pitch"])
+        return abs(y - y0 - k * g["row_pitch"]) <= COL_TOL
+
+    cand = [p for p in (on_grid(mx, my) for mx, my in marks) if p is not None]
+    # 行网格的锚点取最多格子认同的那个 y（同一行距相位），不取第一个：效果图标的误检恰好落在列上时会把真正的行全挤掉
+    # （12-03 千奈本战 DMM：滑到底那屏 (277,583) 的误检定了行，三行真卡都差 33 像素被丢，牌组三次都没读全）
+    anchor = max((y for _, y, _ in cand), key=lambda y0: (sum(in_phase(y, y0) for _, y, _ in cand), -y0), default=0)
+    for x, y, col in cand:
+        if not in_phase(y, anchor):
+            continue  # 不在网格行上
         if not row_ys or abs(row_ys[-1] - y) > ROW_TOL:
             row_ys.append(y)
         crop = img[y : y + cell, x : x + cell]
