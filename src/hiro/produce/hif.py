@@ -2005,7 +2005,12 @@ class HifCore:
             self.s.observe(scene=page, fields=False, save_frame=True)
         self.s.recover("unhandled", f"{page}：{why}")
         self.s.record(obs, decision=decision)
-        logger.error("未接管的页面 / 钩子：%s：%s。已存帧，停止运行", page, why)
+        if tail.startswith(
+            "已存帧，停下等你决定"
+        ):  # 程序有意停下等人（不再挑戦）：不是缺逻辑；recover / 异常类别照旧，不改出错分类
+            logger.error("停机等你决定：%s：%s。已存帧，停止运行", page, why)
+        else:
+            logger.error("未接管的页面 / 钩子：%s：%s。已存帧，停止运行", page, why)
         raise exc(f"{page}：{why}。{tail}")
 
     def _note_fallback(self, page: str, d: Decision) -> None:
@@ -3278,7 +3283,8 @@ class HifCore:
         kind = self._click_retry(label, btn, texts)
         if kind is not None and not self._retry_took_effect(label):
             if not self._retry_interrupted:  # 日切换打断（N221）不算决定不再挑戦：回来后同一页还要再判断
-                self._decline_retry(page_key, "点了再挑戦但没生效")
+                # 点了没生效（点击丢了）是没做成、不是决定不打：停机说明照旧说「没有点上」、要补逻辑
+                self._decline_retry(page_key, "点了再挑戦但没生效", decided=False)
             return False
         if kind is None:
             # 取消了再挑戦（要花ジュエル / 到上限）后，收尾循环不要每轮又点开确认框再取消（Windows 第七局空转 187s 停机，一直没点「次へ」）
@@ -3291,14 +3297,15 @@ class HifCore:
         self.exam_restarted = True  # 主循环据此重新进入 on_exam_entered（HiroController._rearm_exam）
         return True
 
-    def _decline_retry(self, page_key: tuple, why: str) -> None:
-        """记下这张本战结算页不再挑戦、以及原因（_end_produce_blocked 停机时照实说）。"""
-        self._retry_declined, self._retry_declined_why = page_key, why
+    def _decline_retry(self, page_key: tuple, why: str, *, decided: bool = True) -> None:
+        """记下这张本战结算页不再挑戦（收尾循环不再点开确认框），以及原因（_end_produce_blocked 停机时照实说）。
+        decided=False：没做成（点了没生效），不是程序有意不打——不记原因，停机说明照旧「没有点上」。"""
+        self._retry_declined, self._retry_declined_why = page_key, (why if decided else "")
 
     def _declined_why(self, label: str) -> str:
         """本场考试最近一次认出的结算页上程序决定不再挑戦的原因（之后「再挑戦確認」框那一帧不改它）；那张页上没做这个决定就返回空。"""
         page = self._last_final_page
-        if page is None or page[0] != label or page != self._retry_declined:
+        if page is None or page[0] != label or page != self._retry_declined:  # 没做成的（decided=False）原因是空
             return ""
         return self._retry_declined_why
 

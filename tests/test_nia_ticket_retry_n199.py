@@ -288,3 +288,29 @@ def test_end_produce_blocked_after_handoff_says_handed(monkeypatch):
     assert c._finals_retry(None, "r2") is False
     why = c._end_produce_blocked("r2", None)
     assert why and "交给你处理过" in why and "没有点上" not in why
+
+
+def test_end_produce_blocked_retry_tap_not_taken_is_not_a_decision(monkeypatch):
+    """点了再挑戦但没生效（DMM 后台点击丢了）是没做成，不是程序决定不打：停机说明照旧说「没有点上」，结尾要补逻辑，不说「等你决定」。"""
+    from types import SimpleNamespace as NS
+
+    import hiro.produce.hif as hif
+
+    c, texts = _core("あと1回")
+    c.s = NS(note=lambda m: None)
+    c._handoff_retry = lambda label: False
+    c._retry_gap_max = lambda: 0.3
+    c._gap_to_first = lambda f: (10_000, 0.1)
+    texts = [*texts, NS(text="再挑戦", rect=NS(center=NS(x=360, y=1100)))]
+    clicked = []
+    c._click_retry = lambda label, btn, texts, **kw: clicked.append(label) or "free"
+    c._retry_took_effect = lambda label: False
+    final = {"kind": "final", "rank": 2, "outcome": "敗退", "score": 990_000, "round_score": 90_000}
+    monkeypatch.setattr("hiro.vision.pages.classify_page", lambda img: ("HIF_FINALS_RANKING", final))
+    monkeypatch.setattr("hiro.vision.ocr.screen_texts", lambda img: texts)
+    monkeypatch.setattr(hif, "screen_texts", lambda img: texts)
+    assert c._finals_retry(None, "r2") is False
+    assert clicked == ["r2"]
+    assert c._declined_why("r2") == ""
+    why = c._end_produce_blocked("r2", None)
+    assert why and "没有点上" in why and "没生效" not in why
