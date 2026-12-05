@@ -297,7 +297,7 @@ class CodexCLI:
         for _ in range(self.RETRIES):
             if not (r.error or "").startswith("exit "):
                 break
-            logger.warning("Codex 调用失败（%s），再试一次", r.error.splitlines()[-1][-160:] if r.error else "")
+            logger.warning("Codex 调用失败（%s），再试一次", (r.error or "").split(":", 1)[0][:12])
             again = self._run_once(prompt, image_jpeg)
             again.seconds += r.seconds
             r = again

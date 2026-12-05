@@ -210,7 +210,7 @@ def test_codex_adapter_passes_utf8_prompt_and_reads_reply(monkeypatch, tmp_path)
     assert "-i" in seen["cmd"] and r.data == {"action": "play", "card": 1}
 
 
-def test_codex_cli_retries_once_after_failed_run(monkeypatch):
+def test_codex_cli_retries_once_after_failed_run(monkeypatch, caplog):
     """12-04 千奈本战第一次调用：Codex 刷新模型列表超时，退回 ChatGPT 账号用不了的默认模型（exit 1），这一步只好按模板兜底。
     进程失败 / 没有回复时自动再试一次；再失败照旧返回错误；超时不重试（已经等了 timeout）。"""
     import subprocess as sp
@@ -228,8 +228,12 @@ def test_codex_cli_retries_once_after_failed_run(monkeypatch):
         return sp.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(llm.subprocess, "run", fake_run)
-    r = llm.CodexCLI(binary="codex.exe").ask_json("s", "u")
+    with caplog.at_level("WARNING", logger=llm.logger.name):
+        r = llm.CodexCLI(binary="codex.exe").ask_json("s", "u")
     assert len(calls) == 2 and r.error is None and r.data == {"ok": 1}
+    # 重试日志只记退出码，不带 stderr 尾巴（可能含路径 / 账号信息）
+    msgs = [m.getMessage() for m in caplog.records if "再试一次" in m.getMessage()]
+    assert msgs and "exit 1" in msgs[0] and "model is not supported" not in msgs[0] and "refresh" not in msgs[0]
 
     calls.clear()
     monkeypatch.setattr(

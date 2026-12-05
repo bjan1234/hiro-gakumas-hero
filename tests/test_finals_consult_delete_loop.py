@@ -4,6 +4,8 @@
 from hiro.contracts import Event, GameState
 from hiro.loop.events import _apply_deck
 
+import pytest
+
 KCNA = "i_card-kcna-3-019"
 TSUMI = "p_card-03-act-1_042"  # 積み重ね（千奈回忆带来的定制卡）
 
@@ -47,17 +49,29 @@ def _pd(monkeypatch):
     return ProduceDeciders(profile_for(KCNA), None)
 
 
+def _consult_after_deck_review(monkeypatch, customized):
+    s = GameState(produce=_finals([]))
+    review = {"deck": [{"card_id": TSUMI, "upgrade": 1, "customized": customized}]}
+    _apply_deck(s, Event(seq=1, kind="DECK_REVIEW", origin="observed", args=review))
+    pf = {"shelf": [], "services": {"delete": {"price": 125, "available": True}}}
+    return _pd(monkeypatch).decide("CONSULT", GameState(produce=s.produce, page_fields=pf))
+
+
 def test_customized_card_from_deck_review_is_not_deleted(monkeypatch):
-    """一览页读到的定制经 DECK_REVIEW 记进账后，相談不再选这张删（同删卡框的判断）。"""
+    """一览页读到的定制经 DECK_REVIEW 记进账后，相談不再选这张删（同删卡框的判断）。不依赖主数据库。"""
     from hiro.brain.deciders import action_key
 
-    pf = {"shelf": [], "services": {"delete": {"price": 125, "available": True}}}
-    for customized, deletes in ((False, True), (True, False)):
-        s = GameState(produce=_finals([]))
-        review = {"deck": [{"card_id": TSUMI, "upgrade": 1, "customized": customized}]}
-        _apply_deck(s, Event(seq=1, kind="DECK_REVIEW", origin="observed", args=review))
-        d = _pd(monkeypatch).decide("CONSULT", GameState(produce=s.produce, page_fields=pf))
-        assert action_key(d.action).startswith("buy:delete") is deletes, (customized, d.reason)
+    d = _consult_after_deck_review(monkeypatch, True)
+    assert not action_key(d.action).startswith("buy:delete"), d.reason
+
+
+@pytest.mark.master
+def test_plain_card_from_deck_review_is_still_deleted(monkeypatch):
+    """对照：没定制的同一张卡照常选删（要查主数据库里的卡信息，没有主数据库的 CI 跳过）。"""
+    from hiro.brain.deciders import action_key
+
+    d = _consult_after_deck_review(monkeypatch, False)
+    assert action_key(d.action).startswith("buy:delete"), d.reason
 
 
 def test_finals_consult_keeps_deleting_after_success(monkeypatch):
