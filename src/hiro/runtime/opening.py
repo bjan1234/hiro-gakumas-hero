@@ -596,16 +596,17 @@ def _set_checkbox(rt, name: str, want: bool | None) -> bool:
 
 
 def boost_kw(boost: str | None) -> dict:
-    """--boost on / off →「獲得量上昇アイテム」两项（ノート数 / 支援強化Pt，玩家叫「双倍券」）的勾法；不给 = 不动画面上的勾。
-    12-04 千奈本战：原来两项写死「不勾」，玩家事先勾上的也被点掉。"""
+    """--boost on / off →「獲得量上昇アイテム」两项（ノート数 / 支援強化Pt，玩家叫「双倍券」）的勾法；
+    不给 = 空（走 prepare / step4 的缺省：两项都不勾，取消画面上事先勾着的，缺省不消耗券，12-06 用户定）。
+    12-04 千奈本战：原来两项写死「不勾」，玩家想用券也勾不上，所以加了这个选项。"""
     if boost is None:
         return {}
     on = boost == "on"
     return {"note_boost": on, "pt_boost": on}
 
 
-def step4(rt, *, note_boost: bool | None = None, pt_boost: bool | None = None) -> None:
-    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）；None = 不动。"""
+def step4(rt, *, note_boost: bool = False, pt_boost: bool = False) -> None:
+    """第 4 步（本战是「2.開始確認」）：按设置勾 / 不勾两个加成（同 KAA step4）；缺省都不勾。"""
     rt.drive(
         lambda f: True if nav.find(f, "Produce.TextStepIndicator4Or2") is not None else None, STEP_TIMEOUT, "等第 4 步"
     )
@@ -665,10 +666,10 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                 # 选拔后保留的本战（「H.I.F本戦へ」页）：加成勾的模板只在「2.開始確認」页验证过，这种页还没有实机帧，
                 # 不去点（误中别的东西会点开回忆列表），记一行
                 logger.warning(
-                    "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，画面上的勾保持原样"
+                    "本战开局（H.I.F本戦へ 页）：这种开始页还没核对过加成勾的位置，--boost 不生效，只记这条警告，画面上的勾保持原样"
                 )
             return _press_finals_start(rt)
-    step4(rt, note_boost=note_boost, pt_boost=pt_boost)
+    step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
     return False
 
 

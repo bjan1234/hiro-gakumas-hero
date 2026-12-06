@@ -462,7 +462,7 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := examSearchRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
-	if row, ok := boostRow(r.Flags); ok {
+	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
 	return e, true
@@ -585,7 +585,7 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		ui.Segmented(c, &s.diff, names...)
 	}
 	if produce && !s.resume {
-		s.search.drawBoost(c, h)
+		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
 	}
 	if m.id == "daily" {
 		s.dailyChecklist(c, h)

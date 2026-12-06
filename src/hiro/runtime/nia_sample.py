@@ -761,7 +761,7 @@ def main(argv=None) -> int:
         "--boost",
         choices=("on", "off"),
         default=None,
-        help="开局用不用双倍券（獲得量上昇アイテム）；不给 = 不动画面上的勾",
+        help="开局用不用双倍券（獲得量上昇アイテム）；不给 = off（缺省不用券）",
     )
     ap.add_argument("--support-set", type=int, default=None)
     ap.add_argument("--memory-set", type=int, default=None)

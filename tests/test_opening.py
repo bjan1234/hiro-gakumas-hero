@@ -380,11 +380,11 @@ def test_step4_sets_boost_checkboxes(monkeypatch):
     assert rt.raw_device.taps == [(100, 800)]  # 只把勾着的 NoteBoost 取消，PtBoost 本来就没勾
 
 
-def test_step4_leaves_boost_alone_when_not_set(monkeypatch):
-    """12-04 千奈本战：玩家事先勾上的两个「使う」被开局写死的「不勾」点掉了。没指定（--boost 不给）就不动。"""
+def test_step4_without_boost_flag_unchecks_both(monkeypatch):
+    """12-06 用户：不给 --boost = 缺省不用券（等价 --boost off），把画面上事先勾着的两个「使う」取消。"""
     rt = _boost_rig(monkeypatch, {"Produce.Step4.CheckboxNoteBoost": True, "Produce.Step4.CheckboxPtBoost": True})
     opening.step4(rt, **opening.boost_kw(None))
-    assert rt.raw_device.taps == []
+    assert rt.raw_device.taps == [(100, 800), (100, 900)]
 
 
 def test_step4_boost_on_checks_both(monkeypatch):
@@ -399,7 +399,7 @@ def test_step4_boost_on_only_taps_unchecked(monkeypatch):
     assert rt.raw_device.taps == [(100, 800)]  # 只勾没勾的 NoteBoost
 
 
-def test_prepare_finals_start_page_leaves_boost(monkeypatch):
+def test_prepare_finals_start_page_leaves_boost(monkeypatch, caplog):
     """选拔后保留的本战（「H.I.F本戦へ」页）不走第 4 步，加成勾的位置在这种页上没核对过：不点，记一行。"""
     called = []
     monkeypatch.setattr(opening, "check_main_memory", lambda rt, expect: None)
@@ -409,6 +409,10 @@ def test_prepare_finals_start_page_leaves_boost(monkeypatch):
     rt, _ = rig(monkeypatch, [frame({})])
     assert opening.prepare(rt, "main", idol="x", **opening.boost_kw("on")) is True
     assert called == []
+    assert "--boost 不生效" in caplog.text  # 只记 warning，不停机
+    caplog.clear()
+    assert opening.prepare(rt, "main", idol="x") is True  # 没给 --boost：不用提示
+    assert "--boost 不生效" not in caplog.text
 
 
 def test_step4_waits_for_late_toggle_without_retapping(monkeypatch):
@@ -450,7 +454,7 @@ def test_step4_dialog_covering_checkbox_is_not_success(monkeypatch):
 
 
 def test_boost_kw():
-    assert opening.boost_kw(None) == {}
+    assert opening.boost_kw(None) == {}  # 不给 = 走 step4 / prepare 的缺省（不勾）
     assert opening.boost_kw("on") == {"note_boost": True, "pt_boost": True}
     assert opening.boost_kw("off") == {"note_boost": False, "pt_boost": False}
 
@@ -480,7 +484,7 @@ def test_prepare_main_skips_formation_steps(monkeypatch):
     s1 = frame({"Produce.TextStepIndicator1": (1, 1), "Produce.Step1.ButtonNext": (500, 1160)})
     rt, _ = rig(monkeypatch, [s1], on_tap=lambda taps: [frame({"Produce.TextStepIndicator4Or2": (1, 1)})])
     opening.prepare(rt, "main", idol="i_card-skin-hski-3-007", expect_memory=("1", "2", "3"))
-    assert called == [("memory", ("1", "2", "3")), ("step4", {"note_boost": None, "pt_boost": None})]
+    assert called == [("memory", ("1", "2", "3")), ("step4", {"note_boost": False, "pt_boost": False})]
 
 
 def _memory_unset_rig(monkeypatch, chosen):

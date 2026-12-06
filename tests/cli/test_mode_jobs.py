@@ -18,7 +18,7 @@ def test_hif_passes_main_attr_and_sets_formations_via_env(hiro_home):
 
 
 def test_boost_passed_to_produce_jobs(hiro_home):
-    """开局页「双倍券」选项：--boost on / off 传给 H.I.F / 初 / N.I.A；没选不传（不动画面上的勾）。"""
+    """开局页「双倍券」选项：--boost on / off 传给 H.I.F / 初 / N.I.A；没选不传（命令行缺省 = 不用，开局时取消画面上的勾）。"""
     for kind in ("hif", "hajime", "nia"):
         a = argv(kind, {"command": "new", "idol": "i_card-skin-shro-3-007", "boost": "on"})
         assert a[a.index("--boost") + 1] == "on", kind

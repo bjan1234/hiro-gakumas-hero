@@ -831,7 +831,7 @@ def _first_reason(out: str) -> str:
         Arg(
             "--boost",
             "hif / hajime / nia：开局用不用双倍券（開始確認页「獲得量上昇アイテム」两项：ノート数 / 支援強化Pt）；"
-            "on 都勾、off 都不勾，不给就不动画面上的勾",
+            "on 都勾、off 都不勾，不给 = off（缺省不用券，取消画面上的勾）",
             choices=("on", "off"),
         ),
         Arg(
