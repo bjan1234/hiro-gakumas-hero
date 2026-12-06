@@ -1625,7 +1625,8 @@ def run_exam(
         for _ in Loop(interval=0.1):
             now = active_clock()
             if now - beat_t >= EXAM_GAP_S:
-                progress_t += now - beat_t  # 卡住的那段不算进没进展的时间
+                # 卡住的那段不算进没进展的时间；补偿后不推到 now 之后（CodeRabbit #420）
+                progress_t = min(progress_t + now - beat_t, now)
             beat_t = now
             if (idle := now - progress_t) >= EXAM_STALL_S:
                 logger.error(
