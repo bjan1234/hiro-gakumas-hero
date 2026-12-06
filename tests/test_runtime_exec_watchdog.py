@@ -189,3 +189,35 @@ def test_stall_interrupts_wait_until_inside_handler():
     rt.interrupts = ()
     assert rt.step() is STAY
     assert clock.now < 1000 and rt._handbacks == {"exec_stall": 1}
+
+
+def test_freeze_between_checkpoints_not_counted():
+    """处理器跑到一半，进程 / 系统被卡住 20 分钟（N225），或一次很长的调用：两个检查点之间隔了很久，那段不算没进展，不打断。"""
+    counter = {"n": 0}
+
+    def handler(rt, frame, hit):
+        while counter["n"] < 400:
+            counter["n"] += 1
+            if counter["n"] == 200:
+                rt.sleep(1200.0)  # 卡住
+            rt.checkpoint()
+            rt.sleep(1.0)
+        return DONE
+
+    rt, _ = make(handler)
+    assert rt.step() is DONE and counter["n"] == 400  # 卡住前后各 200s 没进展，都不到 300s
+
+
+def test_long_call_every_round_still_interrupted():
+    """每一轮都有一次长调用（Codex 一直超时，约 130s），局面一直不变：不当成系统卡住跳过，照样打断。"""
+    counter = {"n": 0}
+
+    def handler(rt, frame, hit):
+        while counter["n"] < 50:
+            counter["n"] += 1
+            rt.sleep(130.0)
+            rt.checkpoint()
+        return DONE
+
+    rt, clock = make(handler)
+    assert rt.step() is STAY and counter["n"] < 50 and clock.now < 600

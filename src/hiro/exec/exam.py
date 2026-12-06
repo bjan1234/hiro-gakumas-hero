@@ -49,6 +49,7 @@ CHANGE_POLL = 0.2  # 等变化时的轮询间隔（每轮一张截图 + 一次 H
 DIALOG_SETTLE = 2.0  # 处理弹窗后等画面稳定的上限
 STABLE_WAIT_S = 6.0  # 画面一直不稳定时最多等这么久，之后用单帧出决策（第十八局 12 次等满 10s，见 _stable_frame）
 EXAM_STALL_LIMIT = 5  # 本局第几次考试没有进展就停机（每次交回主循环重新判页、能接着打就接着打）
+EXAM_GAP_S = 300.0  # 考试循环两拍之间隔这么久 = 进程 / 系统被卡住（N225；同 runtime.loop.EXEC_GAP_S，比单次 LLM / 慢截图长）：不算没进展
 EXAM_STALL_REPEAT = 2  # 同一场考试连续几次没有进展（交回重进之后一个动作也没生效、残りターン 也没变）就直接停机
 EXAM_STALL_S = 180.0  # 考试里这么久没有进展（没有一个动作生效、残りターン 也没变）就退出 run_exam，交回主循环（主循环有自己的看门狗）。
 # 偶像之路不合格名次页认不出「结束」时 run_exam 空转 5 分钟没日志（Mac 稳定性测试 11-14）；不看画面变不变：名次页背景是动的
@@ -1618,9 +1619,14 @@ def run_exam(
     result_info: dict = {}
     last_state = None
     progress_t, progress_remaining = time.monotonic(), None
+    beat_t = progress_t  # 上一拍开头的时刻
     try:
         for _ in Loop(interval=0.1):
-            if (idle := time.monotonic() - progress_t) >= EXAM_STALL_S:
+            now = time.monotonic()
+            if now - beat_t >= EXAM_GAP_S:
+                progress_t += now - beat_t  # 卡住的那段不算进没进展的时间
+            beat_t = now
+            if (idle := now - progress_t) >= EXAM_STALL_S:
                 logger.error(
                     "[%s] 考试 %.0fs 没有进展（没有动作生效、残りターン 没变），退出考试循环交回主循环", exam, idle
                 )

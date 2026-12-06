@@ -63,6 +63,9 @@ SHOT_STALL_S = 300.0  # 拍内截图 + 中断层这一段这么久才算被卡�
 # 等人（pause_flag.hold）、录屏暂停不计时（active_clock）；drive 里的横屏 LIVE 算进展
 EXEC_STALL_S = 300.0
 EXEC_STALL_LIMIT = 3  # 本局第几次打断就停机（一直卡住）
+# 两个检查点之间隔这么久 = 进程 / 系统被卡住（N225，12-04 卡了 20 分钟），那段不算没进展。比单次长调用（Codex 最长约 240s、
+# DMM 慢截图约 140s）都长：每轮都含一次长调用的循环照样会被看门狗管到
+EXEC_GAP_S = 300.0
 LOADING_DL_CHECK_S = 60.0  # 在 LOADING 页待了这么久才开始读下载百分比（N145，#293 review）
 LOADING_DL_RECHECK_S = 20.0  # 之后隔这么久才再读（百分比不动 / 读不到时别每帧整帧 OCR，CodeRabbit #293）
 DL_REREAD = 2  # 要交 LLM 的那一拍读不到下载百分比时，重截几帧再读（N159）
@@ -167,7 +170,7 @@ class Runtime:
 
     def __post_init__(self) -> None:
         self.screen = Screen(self.raw_device, self.clock)
-        # 执行层看门狗：处理器在跑时的（页面, 上次有进展的时刻, 那时会话的 guard.progress_t）；不在处理器里时 None
+        # 执行层看门狗：处理器在跑时的 [页面, 上次有进展的时刻, 那时会话的 guard.progress_t, 上次过检查点的时刻]；不在处理器里时 None
         self._exec: list | None = None
         self._handbacks: dict[str, int] = {}  # 本局各类 HandBack 的累计次数
         self.device = GuardedDevice(self.raw_device, self.screen, self.dialog_words)
@@ -210,7 +213,9 @@ class Runtime:
         if ex is None or not self.exec_stall_s:
             return
         now, mark = self.clock(), self._progress_mark()
-        if mark != ex[2]:
+        last, ex[3] = ex[3], now
+        if mark != ex[2] or now - last >= EXEC_GAP_S:
+            # 有进展；或者两个检查点之间隔了 EXEC_GAP_S 以上（进程 / 系统被卡住，N225）：那段时间处理器没在空转，从现在重新计时
             ex[1], ex[2] = now, mark
             return
         if now - ex[1] >= self.exec_stall_s:
@@ -445,7 +450,9 @@ class Runtime:
                                  page_source=hit.source)  # fmt: skip
         handler = self.handlers.get(hit.name)
         if handler is not None:
-            self._exec = [hit.name, self.clock(), self._progress_mark()]
+            t = self.clock()
+            # 页面、上次有进展的时刻、那时的进展标记、上次过检查点的时刻
+            self._exec = [hit.name, t, self._progress_mark(), t]
             try:
                 out = handler(self, f, hit)
             finally:

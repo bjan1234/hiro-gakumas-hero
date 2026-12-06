@@ -451,3 +451,21 @@ def test_same_name_new_exam_does_not_inherit_stall(unusable, monkeypatch):
     for _ in range(2):
         with pytest.raises(HandBack):
             _run(unusable.session)
+
+
+def test_exam_freeze_not_counted_as_stall(unusable, monkeypatch):
+    """考试循环两拍之间隔了很久（进程 / 系统被卡住，N225）：那段不算没进展，不立刻交回；之后真的没进展照常交回。"""
+    monkeypatch.setattr(ex, "page_name", lambda img: "HIF_EXAM", raising=False)
+    monkeypatch.setattr(ex, "EXAM_STALL_S", 30.0)
+    clock, counter = unusable.clock, unusable.counter
+
+    def loop(interval=0.3):
+        while counter["n"] < 400:
+            counter["n"] += 1
+            clock.t += 0.1 + (600.0 if counter["n"] == 50 else 0.0)  # 第 50 拍前卡住 10 分钟
+            yield None
+
+    monkeypatch.setattr(ex, "Loop", loop)
+    with pytest.raises(HandBack):
+        _run(unusable.session)
+    assert counter["n"] > 300  # 卡住后又过了 30s 才交回（不算卡住的话第 50 拍就交回）
