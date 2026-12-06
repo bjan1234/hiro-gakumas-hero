@@ -372,6 +372,40 @@ def test_tower_reenter_same_layer_after_handback_not_counted(monkeypatch, tmp_pa
     assert p.exam_no == 2
 
 
+def test_tower_reenter_same_layer_after_handback_keeps_first_after_seq(monkeypatch, tmp_path):
+    """交回后重进同一层：抽牌记录从第一次开考的 after_seq 起算（不是重进时的 trace.seq，否则中途手牌被当开局手牌）；换了层用新的。"""
+    import hiro.devices.active as act
+    from hiro.runtime import tower_play as tp
+    from hiro.runtime.tower import TowerRun
+
+    monkeypatch.setenv("HIRO_TOWER_CACHE", str(tmp_path / "cache"))
+    trace = NS(seq=5, dir=str(tmp_path))
+    core = NS(s=NS(state=NS(exam_session=NS(label=None)), trace=trace),
+              rec=NS(log=lambda *a, **k: None), brain=None, advisor=None)  # fmt: skip
+    p = tp.TowerPlay(core, TowerRun("t"), idol_name="月村手毬", layers=1, loadout_path=tmp_path / "lo.json")
+    monkeypatch.setattr(p, "ensure_loadout", lambda *a: None)
+    recorded = []
+    monkeypatch.setattr(p, "record_draws", lambda path, label, after_seq: recorded.append(after_seq))
+    monkeypatch.setattr(act, "device", NS(screenshot=lambda: None))
+    plan = iter([HandBack("交回"), None, None])
+
+    def run_exam(*a, **k):
+        if (e := next(plan)) is not None:
+            raise e
+
+    monkeypatch.setattr(ex, "run_exam", run_exam)
+    p.layer = 3
+    with pytest.raises(HandBack):
+        p.on_exam(None, None, None)
+    trace.seq = 9  # 重进时 trace 已经走了几步
+    p.on_exam(None, None, None)  # 重进同一层
+    assert recorded == [5]
+    p.layer = 4
+    trace.seq = 12
+    p.on_exam(None, None, None)
+    assert recorded == [5, 12]
+
+
 def test_tower_handback_then_result_page_counts_next_exam(monkeypatch, tmp_path):
     """交回后没有直接重进考试，而是到了结果页、再挑戦同一层：之后那一场是新的一场，照常计场次（不被当成上一场的结果页重复）。"""
     import hiro.devices.active as act

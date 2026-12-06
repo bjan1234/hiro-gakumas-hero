@@ -252,6 +252,8 @@ class TowerPlay:
         self._nav_reset()
         self.exam_no = 0  # 本段打过几场考试：结果页按场次只记一次
         self._handed_back_layer = None  # 考试中途交回主循环（HandBack）时所在的层：回来重进同一层时不重复计场次
+        # 同上：那一场开考时的 trace 序号，重进同一层沿用（抽牌记录要从开局手牌起算）
+        self._handed_back_after_seq: int | None = None
         self._counted: tuple | None = (
             None  # (场次, 结论, 时刻)：这一场的结果已经记过（g9 11-17：再挑戦确认框淡出时结果页又被认出、又记一次）
         )
@@ -562,14 +564,19 @@ class TowerPlay:
         from hiro.exec.exam import run_exam
 
         core = self.core
+        resumed_seq = None
         if self._handed_back_layer is None or self._handed_back_layer != self.layer:
             self.exam_no += 1
+        else:
+            resumed_seq = self._handed_back_after_seq
         self._handed_back_layer = None
+        self._handed_back_after_seq = None
         self.ensure_loadout()
         label = f"tower-{self.layer or 'x'}"
         core.rec.log("exam_enter", image=device.screenshot(), exam=label)
         core.s.state.exam_session.label = label
-        after_seq = core.s.trace.seq
+        # 交回后重进同一层：沿用第一次开考的序号，别拿现在的 seq（那时手牌已是中途的，会被当成开局手牌）
+        after_seq = resumed_seq if resumed_seq is not None else core.s.trace.seq
 
         def ended(img) -> bool:
             return exam_over(img)
@@ -578,6 +585,7 @@ class TowerPlay:
             run_exam(core.brain, label, core.rec, ended, session=core.s, advisor=core.advisor)
         except HandBack:
             self._handed_back_layer = self.layer
+            self._handed_back_after_seq = after_seq
             raise
         core.rec.log("exam_end", image=device.screenshot(), exam=label)
         try:
@@ -758,6 +766,7 @@ class TowerPlay:
                 if page not in ("TOWER_EXAM", "EXAM"):
                     # 交回后没有直接重进考试（例如到了结果页、再挑戦）：之后那一场是新的一场，照常计场次
                     self._handed_back_layer = None
+                    self._handed_back_after_seq = None
                 return fn(rt, f, hit)
 
             return h

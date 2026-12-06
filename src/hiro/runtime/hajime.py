@@ -295,8 +295,10 @@ def hajime_core(scenario_mode: str):
                                                        read_left=lambda: lesson_clear_left(active.device.screenshot(), hv))  # fmt: skip
 
                 logger.info("刷回忆 BAD：这节课离通关线还差通关线的 %.0f%% 以内就不再出牌", farm.margin_ratio() * 100)
+            rec = self.rec
+            assert rec is not None
             try:
-                run_exam(self.brain, label, self.rec, ended, session=self.s, advisor=self.advisor, wrap=wrap)
+                run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor, wrap=wrap)
             except HandBack:
                 self.exam_resume_label = label
                 raise

@@ -3409,8 +3409,10 @@ class HifCore:
                 and find_text(device.screenshot(), "残りターン", rect=box("InProduce.BoxExamTop")) is None
             )
 
+        rec = self.rec
+        assert rec is not None
         try:
-            run_exam(self.brain, label, self.rec, ended, session=self.s, advisor=self.advisor)
+            run_exam(self.brain, label, rec, ended, session=self.s, advisor=self.advisor)
         except HandBack:
             # 考试没打完就交回主循环（画面离开考试 / 执行层看门狗）：本场记忆已存成没打完，重进时读回、沿用场次
             self.exam_resume_label = self._fix_exam_label(label)

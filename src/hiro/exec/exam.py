@@ -27,6 +27,7 @@ from hiro.brain.state import BattleState, ExamMemory
 from hiro.contracts import Action, ExecutionResult
 from hiro.contracts import Decision as DecisionContract
 from hiro.devices.active import Loop, device, page_name, sleep
+from hiro.devices.active import clock as active_clock
 from hiro.exec import schedule_probe
 from hiro.loop.errors import HandBack, ResumeBlocked
 from hiro.perception.lesson import _read_int
@@ -1618,11 +1619,11 @@ def run_exam(
     UNPLAYABLE["hit"] = False
     result_info: dict = {}
     last_state = None
-    progress_t, progress_remaining = time.monotonic(), None
+    progress_t, progress_remaining = active_clock(), None  # 活动时钟：录屏暂停期间不走
     beat_t = progress_t  # 上一拍开头的时刻
     try:
         for _ in Loop(interval=0.1):
-            now = time.monotonic()
+            now = active_clock()
             if now - beat_t >= EXAM_GAP_S:
                 progress_t += now - beat_t  # 卡住的那段不算进没进展的时间
             beat_t = now
@@ -1686,7 +1687,7 @@ def run_exam(
             if frame.remaining is not None and frame.remaining != progress_remaining:
                 if progress_remaining is not None:
                     stall[1] = 0  # 这一趟里剩余回合真的变了（重进后第一次读到不算）
-                progress_t, progress_remaining = time.monotonic(), frame.remaining
+                progress_t, progress_remaining = active_clock(), frame.remaining
             if UNPLAYABLE.pop("hit", False) and last_action is not None:
                 memory.block(last_action)
                 why = UNPLAYABLE.pop("why", None) or "使用条件不满足（一直停在选中态）"
@@ -1849,7 +1850,7 @@ def run_exam(
             elif changed:
                 if todo.kind != "play" or PLAY_RESULT["confirmed"]:
                     # 没看到 SELECT、没点确认的出牌：画面变了可能只是卡停在选中态（G1-F6），不算进展；真打出去了剩余回合会变
-                    progress_t = time.monotonic()
+                    progress_t = active_clock()
                     stall[1] = 0
                 brain.commit(state, memory, d)
                 source.executed(Action.from_legal(d.action), result)
