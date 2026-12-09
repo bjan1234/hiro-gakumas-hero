@@ -18,6 +18,14 @@ import pytest
 DMM_LABEL_SCORE = 0.871  # 20261208-155738-ea2d 第 63–155 帧（GIFT 页）实测
 
 
+@pytest.fixture(autouse=True)
+def _no_ocr(monkeypatch):
+    """不是礼物箱时 quick_page 会往下走到要局部 OCR 的分支：CI 和工作树里没有 OCR 模型，这里一律当读不到字。"""
+    import hiro.vision.ocr
+
+    monkeypatch.setattr(hiro.vision.ocr, "ocr", lambda crop, scale=2: [])
+
+
 def _gift_box_frame():
     """礼物箱：灰底上一个高饱和高亮的礼物袋（read_gift 取最大的彩色连通块）。"""
     img = np.full((1280, 720, 3), 110, np.uint8)
