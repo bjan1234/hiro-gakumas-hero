@@ -90,6 +90,31 @@ def test_rescue_giving_up_still_stops_on_idle():
         run(rt, clock, 400)
 
 
+class DescribingRescuer(FakeRescuer):
+    def describe(self):
+        return "问了 1 次，最后一次调用失败（timeout）"
+
+
+def test_idle_stop_message_says_what_rescue_did():
+    """12-08 筱泽広选拔：停机说明写「这一页没有处理器、也没有可以点过去的地方」——画面上有礼物袋，是程序没认出来；
+    真正卡住的原因（LLM 兜底超时）只在日志里。说明改成「程序认不出该点哪里」，并带上兜底的结果。"""
+    rt, clock = make(DescribingRescuer("stop"))
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    msg = str(e.value)
+    assert "没有可以点过去的地方" not in msg and "认不出该点哪里" in msg
+    assert "LLM 兜底：问了 1 次，最后一次调用失败（timeout）" in msg
+
+
+def test_idle_stop_message_without_rescue():
+    clock = Clock()
+    rt = Runtime(Dev(), lambda img: PageHit("GIFT", "template"), clock=clock, sleep=clock.sleep, idle_stop_s=180)
+    rt.screen.shot = lambda: Frame(np.full((1280, 720, 3), int(clock.now) % 2 * 100, np.uint8), clock.now)
+    with pytest.raises(ResumeBlocked) as e:
+        run(rt, clock, 400)
+    assert "LLM 兜底没开" in str(e.value)
+
+
 def test_progress_resets_rescuer():
     r = FakeRescuer("tap_box")
     rt, clock = make(r, handlers={"home": lambda rt, f, hit: DONE}, page="home")
