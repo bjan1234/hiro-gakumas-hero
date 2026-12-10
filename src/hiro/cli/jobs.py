@@ -119,6 +119,18 @@ def _plain_reason(why: str) -> str:
     return why if len(why) <= REASON_MAX else why[: REASON_MAX - 1] + "…"
 
 
+def _stop_reason(rec: dict) -> str:
+    """结果文件里的停止记录 → 给人看的原因。没接住的异常（kind=crash）先拿「异常名: 说明」过白话规则：认得出的（磁盘满、
+    设备断开…）用白话；认不出的照旧写异常名 + 出错位置（复审：磁盘满 N147 改走结果文件后成了英文异常 + 代码位置）。"""
+    detail = rec.get("detail")
+    if rec.get("kind") == "crash" and detail:
+        plain = reason_text.plain(detail)
+        # 只在规则真的改写了时用（复审 2 #1：认不出的异常原样是英文，不能当白话）
+        if plain != detail and not plain.startswith("程序出错停下了"):
+            return _plain_reason(detail)
+    return _plain_reason(rec["message"])
+
+
 def _unlink_flag(p: Path, *, tries: int = 40, wait: float = 0.05) -> None:
     """删暂停旗标。Windows 上子进程正读着它（pause_flag.reason 每 0.1s 读一次）的那一瞬删不掉（WinError 32），
     原来「继续」偶尔没生效、任务一直停着：隔一会儿再删，最多约 2 秒，还删不掉才报错。"""
@@ -1345,7 +1357,7 @@ class Job:
             # 错误日志 / traceback；日志里的「停下：」都已记在结果文件里（或已被处理掉），不再当原因
             lines = [*tail, *recent]
             if o.stop is not None and o.stop.get("kind") != "exit":
-                self.reason = _plain_reason(o.stop["message"])
+                self.reason = _stop_reason(o.stop)
             else:
                 found = failure_reason(lines, stop_lines=o.stop is None, latest=o.stop is not None)
                 if o.stop is None:

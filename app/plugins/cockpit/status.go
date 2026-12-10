@@ -552,6 +552,27 @@ func nowBlock(c *ui.Context, v *plugin.JobView, e plugin.JobEvent, wide bool) {
 	})
 }
 
+// resultParts 把完成结果按「；」拆成一项一行，括号（（）「」）里的「；」不拆（复审 2 #3：一键全收集
+// 「跳过 2 项（H.I.F 编成：未解锁；回忆：未解锁）」原来从括号中间断开）。
+func resultParts(done string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range done {
+		switch r {
+		case '（', '「':
+			depth++
+		case '）', '」':
+			depth = max(0, depth-1)
+		case '；':
+			if depth == 0 {
+				parts = append(parts, done[start:i])
+				start = i + len("；")
+			}
+		}
+	}
+	return append(parts, done[start:])
+}
+
 // resultBlock 是结束后的结果：做完的每项一行、出错的红底原因、停下的一句话。
 func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 	switch {
@@ -589,7 +610,7 @@ func resultBlock(c *ui.Context, h plugin.Host, v *plugin.JobView) {
 			if done == "" {
 				done = "做完了"
 			}
-			for _, part := range strings.Split(done, "；") {
+			for _, part := range resultParts(done) {
 				ui.Row(c).Gap(kit.S3).AlignItems(ui.Start).Children(func() {
 					ui.Icon(c, kit.IcCheck).FontSize(kit.IconS).TextColor(kit.GoodInk).Shrink(0).Margin(kit.S0, 0, 0, 0)
 					ui.Text(c, part).FontSize(kit.FSmall).TextColor(kit.Ink).Wrap().Shrink(1)

@@ -222,6 +222,11 @@ func (v *JobView) FailReason() string {
 	return why
 }
 
+// isOtherWhy：CLI 把种类太多的原因并成的「其他 N 种原因」（hiro.outcome._other）。
+func isOtherWhy(w string) bool {
+	return strings.HasPrefix(w, "其他 ") && strings.HasSuffix(w, " 种原因")
+}
+
 // DegradedLines 是这个任务没用上的功能，一项一行：
 // 「出牌搜索没用上 9 次，改用 uinet：原因（6 次）；原因（2 次）等（tower-3、tower-4 等 5 处）」。原因最多列 2 种、出处最多 4 个。
 func (v *JobView) DegradedLines() []string {
@@ -241,6 +246,9 @@ func (v *JobView) DegradedLines() []string {
 			}
 		}
 		sort.SliceStable(whys, func(i, j int) bool {
+			if oi, oj := isOtherWhy(whys[i]), isOtherWhy(whys[j]); oi != oj { // 「其他 N 种原因」放最后（同 outcome._is_other）
+				return oj
+			}
 			if d.Why[whys[i]] != d.Why[whys[j]] {
 				return d.Why[whys[i]] > d.Why[whys[j]]
 			}

@@ -595,7 +595,7 @@ class GakumasEngineAdvisor(SearchAdvisor):
         if self._ge_last_used and self._ge_client is not None and self._ge_client.alive:
             restored = self._ge_client.undo()
             self._ge_last_used = False
-            logger.info(
+            logger.info(  # 不算降级：撤销引擎里没生效的那一步，引擎照常用
                 "[%s] 上一个决策 %s 未生效（%s）：gakumas-engine 状态回退=%s", self.label, action, why, restored
             )
         super().not_executed(action, why)

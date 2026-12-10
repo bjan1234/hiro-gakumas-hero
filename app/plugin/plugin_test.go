@@ -117,6 +117,8 @@ func TestDegradedLines(t *testing.T) {
 		{What: "画面识别", Fallback: "LLM 兜底", Count: 1, Why: map[string]int{"认不出 PRESENT": 1}},
 		{What: "租借勾「プラン適正」", Count: 2},
 		{What: "画面识别", Count: 30, Where: []string{"a", "b", "c", "d", "e"}, WhereN: 30}, // CLI 只存前 20 处，WhereN 是一共几处
+		// CLI 把种类太多的原因并成「其他 N 种原因」：次数再多也排最后，不挤掉真正的原因（复审 2 #2）
+		{What: "出牌搜索", Count: 33, Why: map[string]int{"其他 23 种原因": 23, "手牌对不上 #0": 2, "手牌对不上 #1": 1}},
 	}}}
 	got := v.DegradedLines()
 	want := []string{
@@ -124,6 +126,7 @@ func TestDegradedLines(t *testing.T) {
 		"画面识别没用上 1 次，改用 LLM 兜底：认不出 PRESENT",
 		"租借勾「プラン適正」没用上 2 次",
 		"画面识别没用上 30 次（a、b、c、d 等 30 处）",
+		"出牌搜索没用上 33 次：手牌对不上 #0（2 次）；手牌对不上 #1（1 次）等",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("降级行：\n%s\n想要：\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

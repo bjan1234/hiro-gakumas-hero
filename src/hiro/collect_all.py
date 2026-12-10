@@ -231,6 +231,10 @@ def _one_step(
                 outcome.stop(f"第 {i} 步（{label}）整表扫描的结果没能入库：{e}")
                 return 1
             print(f"一键全收集：{label}已入库 {res.get('count')} 条（整表扫描）", flush=True)
+            # 按片扫描子进程写下的停下原因已由整表扫描补上：不再算结束原因（复审），另记一条没用上
+            outcome.handled()
+            why = _filter_error(out)
+            outcome.degraded("回忆按片扫描", f"设筛选出错{f'（{why}）' if why else ''}", fallback="整表扫描")
     if r.returncode == SLICE_FILTER_EXIT and kind == "memories" and not _filter_reset(out):
         outcome.stop("分组扫描回忆时筛选异常且未能确认重置；"
                      "请在游戏回忆选择页点击「ソート・フィルタ」→「フィルタをリセット」后重试")  # fmt: skip
@@ -251,6 +255,14 @@ def _pending(out: Path) -> list[str]:
 
 
 SLICE_FILTER_EXIT = 6  # 同 hiro.memory_scan.SLICE_FILTER_EXIT（这里不导入 memory_scan：它会拉起设备、视觉等模块）
+
+
+def _filter_error(out: Path) -> str | None:
+    """按片扫描设筛选出错的说明（out.json 的 filter_error）；没有返回 None。"""
+    try:
+        return json.loads(out.read_text(encoding="utf-8")).get("filter_error") or None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _filter_reset(out: Path) -> bool:

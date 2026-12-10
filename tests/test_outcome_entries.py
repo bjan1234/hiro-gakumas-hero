@@ -106,7 +106,7 @@ def test_no_hand_written_stop_lines():
     assert not bad, "改用 hiro.outcome.stop：\n" + "\n".join(sorted(bad))
 
 
-DEGRADE_WORDS = ("改用", "退回", "兜底", "没用上", "fallback", "fall back")
+DEGRADE_WORDS = ("改用", "退回", "回退", "兜底", "没用上", "用规则", "照常", "fallback", "fall back")
 LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical"}
 NOT_DEGRADED = "# 不算降级"
 

@@ -624,6 +624,7 @@ class BenchAdvisor:
             except Exception as e:  # noqa: BLE001  缺依赖 / 模型下载失败：整场用规则
                 self.load_error = f"{type(e).__name__}: {e}"
                 logger.warning("bench 算法 %s 加载失败，考试出牌用规则（不调 LLM）：%s", algo_spec(), self.load_error)
+                outcome.degraded("考试出牌算法", f"{algo_spec()} 加载失败：{self.load_error}", fallback="规则")
 
     # ---------------------------------------------------------------- 生命周期
     def on_round_start(self, round_no: int, context: dict[str, Any]) -> None:
@@ -752,7 +753,9 @@ class BenchAdvisor:
         self.rng = random.Random(hash((self.label, round_no)) & 0xFFFFFFFF)
         self.stats = {"bench": 0, "rules": 0}
         if self.round_algo is None:
-            logger.info("[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error)
+            logger.info(  # 不算降级：加载失败在 __init__、这场没开成在 _pick_algo 已记过；其余是设置里关了
+                "[%s] 考试出牌用规则：%s", self.label, self.round_note or self.load_error
+            )
 
     def _pick_algo(self) -> None:
         """这一场用哪个算法：偶像之路用 HIRO_TOWER_ALGO（加载失败或没配置就用 H.I.F 的算法兜底，写明原因），其余用 H.I.F 的。"""

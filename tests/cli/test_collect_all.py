@@ -210,6 +210,26 @@ def test_slice_scan_failure_falls_back_to_whole_list(tmp_path, monkeypatch, caps
     assert os.environ.get("HIRO_MEMORY_SLICES") == "1"  # 临时关掉的开关要还原
 
 
+def test_slice_fallback_success_clears_child_stop_and_records_degraded(tmp_path, monkeypatch):
+    """复审：按片扫描的子进程写下的停下原因，整表扫描做成后要 handled 掉（不然外层被杀时它会被当成结束原因），
+    并记一条「回忆按片扫描没用上，改用整表扫描」。"""
+    from hiro import outcome
+
+    monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")
+    monkeypatch.setenv(outcome.ENV, str(tmp_path / "outcome.jsonl"))
+    calls, _imported, runner0, importer = _fake_slices(6)
+
+    def runner(argv, env=None):
+        if not calls:
+            outcome.stop("按片扫描回忆时设筛选出错：找不到「ソート」")  # 按片扫描的子进程写的（同一个结果文件）
+        return runner0(argv, env)
+
+    assert collect_all.run(tmp_path, ["memories"], runner=runner, importer=importer) == 0
+    o = outcome.read(tmp_path / "outcome.jsonl")
+    assert o.stop is None
+    assert [(d["what"], d["fallback"]) for d in o.degraded] == [("回忆按片扫描", "整表扫描")]
+
+
 def test_no_fallback_when_formation_may_have_changed(tmp_path, monkeypatch):
     """#173 review：退出码 5（编成可能被改、要保留现场）不能再起一次扫描。"""
     monkeypatch.setenv("HIRO_MEMORY_SLICES", "1")

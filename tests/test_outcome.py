@@ -251,3 +251,38 @@ def test_text_matches_ui_and_counts_all_places(out):
     assert len(d["where"]) == outcome.WHERE_MAX and d["where_n"] == outcome.WHERE_MAX + 5
     assert o.degraded_text().startswith("出牌搜索没用上 25 次，改用 uinet：开局失败（tower-0、")
     assert "等 25 处" in o.degraded_text()
+
+
+def test_degraded_why_is_one_short_line_and_kinds_are_capped(out, capsys):
+    """复审：why 里带换行（异常文字）会被拆成几条日志；每步都不一样的 why（手牌对不上：引擎 […] / 画面 […]）让结果和界面
+    无限变长、只看到一堆「（1 次）」。why 压成一行并截短；种类太多时只留次数最多的几种，其余并成「其他 N 种原因」。"""
+    outcome.degraded("出牌搜索", "第一行\n第二行", fallback="uinet")
+    outcome.degraded("出牌搜索", "长" * 500, fallback="uinet")
+    assert "第一行 第二行" in capsys.readouterr().out
+    for i in range(30):
+        outcome.degraded("出牌搜索", f"手牌对不上 #{i}", fallback="uinet")
+    outcome.degraded("出牌搜索", "手牌对不上 #0", fallback="uinet")
+    whys = [r["why"] for r in _recs(out)]
+    assert whys[0] == "第一行 第二行" and len(whys[1]) <= outcome.WHY_MAX
+    (d,) = outcome.read(out).degraded
+    assert d["count"] == 33 and sum(d["why"].values()) == 33
+    assert len(d["why"]) <= outcome.WHY_KINDS and d["why"]["手牌对不上 #0"] == 2
+    assert any(k.startswith("其他") and k.endswith("种原因") for k in d["why"])
+    # 「其他 N 种原因」次数最多也排最后，不挤掉真正的原因（复审 2 #2）
+    assert outcome.read(out).degraded_text().startswith("出牌搜索没用上 33 次，改用 uinet：手牌对不上 #0（2 次）")
+
+
+def test_print_failure_falls_back_to_log(tmp_path, monkeypatch, caplog):
+    """复审 #8：命令行直接跑（没有结果文件）、控制台编码不了中文（cp1252）时 print 会失败；原因不能哪里都没有，改写进日志。"""
+    import builtins
+
+    monkeypatch.delenv(outcome.ENV, raising=False)
+    outcome._reset_for_tests()
+
+    def bad_print(*a, **k):
+        raise UnicodeEncodeError("charmap", "停", 0, 1, "character maps to <undefined>")
+
+    monkeypatch.setattr(builtins, "print", bad_print)
+    caplog.set_level(logging.WARNING, logger="hiro.outcome")
+    outcome.stop("本战第 1 步选中的不是 篠澤広")
+    assert any("本战第 1 步选中的不是 篠澤広" in r.getMessage() for r in caplog.records)

@@ -89,6 +89,37 @@ raise SystemExit(outcome.main(run))
     assert "KeyError" in j.reason and "produce_exam_battle_config_id" in j.reason and "run" in j.reason
 
 
+def test_crash_reason_goes_through_plain_text_rules(tmp_path):
+    """入口没接住的异常也要过白话规则（复审：磁盘满 N147 原来认得出、写成「磁盘满了…」，改走结果文件后成了英文异常 + 代码位置）。"""
+    j = _run(
+        tmp_path,
+        HEAD
+        + """
+def run():
+    raise OSError(28, "No space left on device")
+raise SystemExit(outcome.main(run))
+""",
+    )
+    assert j.state == "failed"
+    assert j.reason.startswith("磁盘满了") and "位置" not in j.reason
+
+
+def test_unknown_crash_keeps_crash_wording(tmp_path):
+    """复审 2 #1：白话规则认不出的异常（没说明的 StopIteration、名字不以 Error 结尾的 CatalogUnavailable…）不能把原样的
+    英文当白话用，照旧写「程序出错停下了（异常名）」和位置。"""
+    j = _run(
+        tmp_path,
+        HEAD
+        + """
+def run():
+    raise StopIteration()
+raise SystemExit(outcome.main(run))
+""",
+    )
+    assert j.state == "failed"
+    assert j.reason.startswith("程序出错停下了") and "StopIteration" in j.reason
+
+
 def test_exit_without_reason_names_code_and_last_error(tmp_path):
     """入口返回非 0 又没写原因：原因写最后一条错误日志和退出码（复审 #3：用项目的日志格式，日志里认得出 ERROR 时也带退出码）。"""
     j = _run(

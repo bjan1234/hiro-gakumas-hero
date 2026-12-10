@@ -37,6 +37,9 @@ ENV = "HIRO_OUTCOME"
 STOP_PREFIX = "停下："
 RESULT_PREFIX = "结果："
 WHERE_MAX = 20  # 一件降级记下的出处（第几层 / 哪一场）最多这么多个
+WHY_MAX = 120  # 降级原因压成一行、最多这么多字（完整的进日志）
+OTHER_PREFIX, OTHER_SUFFIX = "其他 ", " 种原因"
+WHY_KINDS = 8  # 同一项降级最多留这么多种原因（次数多的优先），其余并成「其他 N 种原因」
 TEXT_ITEMS = 4  # degraded_text 最多列几件
 TEXT_WHY = 2  # 每件最多列几种原因
 TEXT_WHERE = 4  # 每件最多列几个出处
@@ -86,8 +89,11 @@ def _write(rec: dict[str, Any]) -> None:
 
 
 def _say(text: str) -> None:
-    with contextlib.suppress(OSError, ValueError):  # 输出管道断了也不能打断任务
+    try:
         print(text, flush=True)
+    except (OSError, ValueError):  # 输出管道断了、控制台编码不了中文（cp1252）：不能打断任务，改写日志（复审 #8）
+        with contextlib.suppress(Exception):
+            logger.warning("%s", text)
 
 
 # ---------------------------------------------------------------- 三种记录
@@ -104,13 +110,15 @@ def stop(message: str, *, kind: str = "blocked", detail: str | None = None) -> N
 def degraded(what: str, why: str, *, fallback: str | None = None, where: str | None = None) -> None:
     """what 没用上（原因 why），改用 fallback；where 是出处（第几层、哪一场）。日志里同一件事只提示第一次。"""
     key = (what, fallback or "")
-    rec = {"type": "degraded", "what": what, "why": str(why), "fallback": fallback, "where": where}
+    full = " ".join(str(why).split())  # 异常文字带换行时日志会被拆成几条
+    why = full if len(full) <= WHY_MAX else full[: WHY_MAX - 1] + "…"
+    rec = {"type": "degraded", "what": what, "why": why, "fallback": fallback, "where": where}
     with _lock:
         first = key not in _announced
         _announced.add(key)
         _local.append(rec)
     # 每次都进日志（带出处和完整原因，排查用）；显眼的「⚠」只打第一次
-    logger.info("没用上：%s%s：%s%s", what, f" → {fallback}" if fallback else "", why, f"（{where}）" if where else "")
+    logger.info("没用上：%s%s：%s%s", what, f" → {fallback}" if fallback else "", full, f"（{where}）" if where else "")
     if first:
         tail = f"（{where}）" if where else ""
         _say(
@@ -194,9 +202,14 @@ def _where(tb) -> str:
     return f"{name}:{f.lineno} {f.name}"
 
 
+def crash_what(e: BaseException) -> str:
+    """异常名 + 说明（「OSError: [Errno 28] …」）：任务管理拿它过白话规则（磁盘满、设备断开…）。"""
+    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
 def crash_message(e: BaseException) -> str:
     """没接住的异常 → 一句话：异常名 + 说明 + 出错位置（完整 traceback 另外进日志）。"""
-    what = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+    what = crash_what(e)
     where = _where(e.__traceback__)
     return f"程序出错停下了（{what}）" + (f"，位置 {where}" if where else "")
 
@@ -249,7 +262,7 @@ def main(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> int:
             raise  # 用户 / 任务管理叫停：由任务管理记「已停止」
         except Exception as e:  # noqa: BLE001  入口兜底：没接住的异常也要留下原因
             traceback.print_exc(file=sys.stdout)
-            stop(crash_message(e), kind="crash")
+            stop(crash_message(e), kind="crash", detail=crash_what(e))
             code = 1
         if code != 0 and stop_since(start) is None:
             last = _last_error[0].getMessage() if _last_error else None
@@ -329,7 +342,7 @@ class Outcome:
         parts = []
         for d in self.degraded[:TEXT_ITEMS]:
             line = f"{d['what']}没用上 {d['count']} 次" + (f"，改用 {d['fallback']}" if d.get("fallback") else "")
-            whys = sorted((w for w in d["why"] if w.strip()), key=lambda w: (-d["why"][w], w))
+            whys = sorted((w for w in d["why"] if w.strip()), key=lambda w: (_is_other(w), -d["why"][w], w))
             if whys:
                 shown = [w if len(whys) == 1 else f"{w}（{d['why'][w]} 次）" for w in whys[:TEXT_WHY]]
                 line += "：" + "；".join(shown) + ("等" if len(whys) > TEXT_WHY else "")
@@ -340,6 +353,15 @@ class Outcome:
         if len(self.degraded) > TEXT_ITEMS:
             parts.append(f"另有 {len(self.degraded) - TEXT_ITEMS} 项")
         return "；".join(parts)
+
+
+def _other(n: int) -> str:
+    return f"{OTHER_PREFIX}{n}{OTHER_SUFFIX}"
+
+
+def _is_other(why: str) -> bool:
+    """_merge 并出来的「其他 N 种原因」：排序时放最后，不挤掉真正的原因（界面 app/plugin/job.go 同样处理）。"""
+    return why.startswith(OTHER_PREFIX) and why.endswith(OTHER_SUFFIX)
 
 
 def _merge(recs: list[dict[str, Any]]) -> Outcome:
@@ -365,6 +387,12 @@ def _merge(recs: list[dict[str, Any]]) -> Outcome:
                 d["where_n"] = len(seen)
                 if len(d["where"]) < WHERE_MAX:
                     d["where"].append(str(where))
+    # 每步都不一样的原因：只留次数多的几种（界面 / 通知看得出规律，job.json 不无限变大）
+    for d in merged.values():
+        if len(d["why"]) > WHY_KINDS:
+            ranked = sorted(d["why"].items(), key=lambda kv: (-kv[1], kv[0]))
+            keep, rest = ranked[: WHY_KINDS - 1], ranked[WHY_KINDS - 1 :]
+            d["why"] = {**dict(keep), _other(len(rest)): sum(n for _, n in rest)}
     o.degraded = list(merged.values())
     return o
 

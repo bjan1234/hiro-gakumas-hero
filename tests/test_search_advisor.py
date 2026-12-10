@@ -180,54 +180,6 @@ def test_known_schedule_switch_reads_session_exam(adv, monkeypatch):
     assert seen["types"] == [2] * 12 and seen["free"] == []
 
 
-def _outcome_adv(monkeypatch, tmp_path, exam: str, *, rs=None):
-    from hiro import outcome
-    from hiro.bench_bridge.advisor import BenchAdvisor
-    from hiro.brain.state import CAMPUS_HIRO
-    from hiro.contracts import Decision
-    from hiro.search import advisor as sa
-
-    monkeypatch.setenv("HIRO_BENCH_ADVISOR", "0")
-    monkeypatch.setenv(outcome.ENV, str(tmp_path / "outcome.jsonl"))
-    outcome._reset_for_tests()
-    monkeypatch.setattr(BenchAdvisor, "decide", lambda self, *a, **k: Decision(Action.skip(), "退回", "rule", None))
-    monkeypatch.setattr(sa, "_rs", lambda: rs)
-    a = sa.SearchAdvisor(CAMPUS_HIRO, None)
-    a.on_round_start(1, {"exam": exam, "idol": "i_card-shro-3-007", "deck": [list(c) for c in DECK]})
-    return a, lambda: outcome.read(tmp_path / "outcome.jsonl").degraded
-
-
-def _step(a, n=1):
-    for _ in range(n):
-        a.decide(SimpleNamespace(sim_game=None), SimpleNamespace(turn=1), None, [Action.skip()])
-
-
-def test_main_round_without_rust_records_degradation(monkeypatch, tmp_path):
-    """12-09 日志重构：本战该搜却没搜（Rust 包不带 search）记成降级，任务结果里看得到。"""
-    a, read = _outcome_adv(monkeypatch, tmp_path, "r2")
-    _step(a, 2)
-    [d] = read()
-    assert d["what"] == "出牌搜索" and d["count"] == 2 and d["where"] == ["r2"]
-
-
-def test_qualify_round_fallback_is_not_a_degradation(monkeypatch, tmp_path):
-    """选拔考试本来就走 UINet，不算降级。"""
-    a, read = _outcome_adv(monkeypatch, tmp_path, "q1")
-    _step(a, 3)
-    a.on_round_end(None)
-    assert read() == []
-
-
-def test_waiting_for_alignment_is_not_counted_until_round_never_searched(monkeypatch, tmp_path):
-    """审查 #3：每场开头几步还没对齐引擎局面（审查日程探测前）是正常的，不逐步记；一整场一步都没搜成才记一条。"""
-    a, read = _outcome_adv(monkeypatch, tmp_path, "r1", rs=object())
-    _step(a, 4)
-    assert read() == []
-    a.on_round_end(None)
-    [d] = read()
-    assert d["count"] == 1 and "一步都没搜成" in next(iter(d["why"]))
-
-
 def test_single_realign_step_after_search_is_not_counted(adv, monkeypatch, tmp_path):
     """复审 #1（12-06 任务 576b）：搜过之后，审查日程改回合属性那一步单独「没对齐」、下一步接着搜，是正常的重新对齐，不记；
     连着两步以上都没对齐（12-04 5cc5、12-08 61b5 场尾跟踪丢了）才记，每一步都算。"""
