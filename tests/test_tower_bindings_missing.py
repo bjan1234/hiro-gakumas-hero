@@ -6,7 +6,7 @@ KeyError，每场 TowerGnrpa 开局失败、整场退回 uinet；只在日志里
 
 import pytest
 
-pytestmark = pytest.mark.synthetic
+pytestmark = [pytest.mark.synthetic, pytest.mark.sim_master]  # 要模拟器主数据（CI 不拉主数据：跳过）
 
 LIVE = {"produce_id": "tower", "tower_id": "tower_001-hume", "layer": 6, "turns": 12, "max_stamina": 30,
         "score_bonus_permils": [3000, 3000, 3000], "idol_card_id": "i_card-hume-3-000",
