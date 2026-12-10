@@ -1079,3 +1079,143 @@ def test_sibling_titles_from_catalog():
     assert not idol_select.selected_name_contradicts(
         [("[仮装狂騒局]", (400, 40, 650, 70)), ("篠澤広", (400, 80, 650, 110))], "i_card-shro-3-002"
     )
+
+
+# ---------------------------------------------------------------- H.I.F 页「イベントモード」开关
+# 位置按用户 12-09 截图（608x1080 放大到 720x1280，RapidOCR）：「イベントモード」(272,752,409,774)，
+# ON 时右边橙底「ON」(433,751,475,776)，OFF 时深底「OFF」(447,752,498,776)。
+EV_LABEL = ("イベントモード", 340, 763)
+ORANGE_BGR = (40, 140, 245)  # 开关 ON 的橙底
+
+
+def ev_frame(state, *, seen=None, label=True, orange=None, dialog=False):
+    """H.I.F 页一帧：state = "ON" / "OFF" / None（读不出字）；orange 不给时按 state 涂开关底色。"""
+    img = np.zeros((1280, 720, 3), np.uint8)
+    if orange if orange is not None else state == "ON":
+        img[748:780, 415:520] = ORANGE_BGR
+    texts = []
+    if label:
+        texts.append(EV_LABEL)
+        if state == "ON":
+            texts.append(("ON", 454, 763))
+        elif state == "OFF":
+            texts.append(("OFF", 472, 764))
+    f = Frame(img, 0.0)
+    f.__dict__.update(
+        texts=_texts(*texts),
+        has_dialog=dialog,
+        dialog={"kind": "confirm", "title": "確認", "body": "", "danger": False, "y": 600} if dialog else None,
+    )
+    f.seen = {"Produce.ButtonHifQualify": (212, 890)} if seen is None else seen
+    return f
+
+
+def test_read_event_switch_text_and_colour():
+    assert opening.read_event_switch(ev_frame("ON")) == (True, (454, 763))
+    assert opening.read_event_switch(ev_frame("OFF")) == (False, (472, 764))
+    assert opening.read_event_switch(ev_frame("ON", orange=False)) == (None, (454, 763))  # 字和底色对不上：不算读出
+    assert opening.read_event_switch(ev_frame("OFF", orange=True)) == (None, (472, 764))
+    assert opening.read_event_switch(ev_frame(None, orange=True))[0] is True  # 字没读出：橙底够明确就按颜色
+    assert opening.read_event_switch(ev_frame(None, label=False)) is None  # 没有开关（不在活动期间）
+
+
+def test_read_event_switch_merged_text():
+    """OCR 把标签和状态读成一段「イベントモードOFF」：照样认，点标签右边的开关。"""
+    f = ev_frame(None)
+    f.__dict__["texts"] = [Text("イベントモードOFF", Box(272, 752, 498, 776))]  # 标签左边到 OFF 右边
+    state, (x, y) = opening.read_event_switch(f)
+    assert state is False and x > 420 and y == 764
+
+
+def test_set_event_mode_taps_switch_until_on(monkeypatch):
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [ev_frame("ON"), ev_frame("ON")])
+    assert opening.set_event_mode(rt, True) is True
+    assert rt.raw_device.taps == [(472, 764)]
+
+
+def test_set_event_mode_turns_off(monkeypatch):
+    rt, _ = rig(monkeypatch, [ev_frame("ON")], on_tap=lambda taps: [ev_frame("OFF"), ev_frame("OFF")])
+    assert opening.set_event_mode(rt, False) is False
+    assert rt.raw_device.taps == [(454, 763)]
+
+
+def test_set_event_mode_already_right_does_not_tap(monkeypatch):
+    for want, state in ((True, "ON"), (False, "OFF")):
+        rt, _ = rig(monkeypatch, [ev_frame(state)])
+        assert opening.set_event_mode(rt, want) is want
+        assert rt.raw_device.taps == []
+
+
+def test_set_event_mode_none_only_reads(monkeypatch):
+    """没给 --event：保持游戏现状，只读一下记日志，不点。"""
+    rt, _ = rig(monkeypatch, [ev_frame("ON")])
+    assert opening.set_event_mode(rt, None) is True and rt.raw_device.taps == []
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    assert opening.set_event_mode(rt, None) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_waits_for_hif_page(monkeypatch):
+    """还没到 H.I.F 页（剧本选择页翻页动画）：不点，等开关出现。"""
+    loading = ev_frame(None, label=False, seen={})
+    rt, _ = rig(monkeypatch, [loading, loading, ev_frame("OFF")], on_tap=lambda taps: [ev_frame("ON"), ev_frame("ON")])
+    assert opening.set_event_mode(rt, True) is True and rt.raw_device.taps == [(472, 764)]
+
+
+def test_set_event_mode_no_switch(monkeypatch):
+    """H.I.F 页上没有开关（不在活动期间）：要开活动模式就停下写原因；要普通模式就照常往下走。"""
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    with pytest.raises(ResumeBlocked, match="没有「イベントモード」开关"):
+        opening.set_event_mode(rt, True)
+    assert rt.raw_device.taps == []
+    rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
+    assert opening.set_event_mode(rt, False) is None and rt.raw_device.taps == []
+
+
+def test_set_event_mode_tap_did_not_take(monkeypatch):
+    """点了开关一直不变：最多点 EVENT_TAPS 次，然后停下写原因（不开局）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")])
+    with pytest.raises(ResumeBlocked, match="イベントモード"):
+        opening.set_event_mode(rt, True)
+    assert len(rt.raw_device.taps) == opening.EVENT_TAPS
+
+
+def test_set_event_mode_dialog_after_tap_stops(monkeypatch):
+    """点了开关弹出框（没见过的确认框）：不点框里的任何按钮，停下。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [ev_frame("OFF", dialog=True)])
+    with pytest.raises(ResumeBlocked, match="弹了框"):
+        opening.set_event_mode(rt, True)
+    assert rt.raw_device.taps == [(472, 764)]
+
+
+def test_new_produce_sets_event_mode_before_choosing(monkeypatch):
+    """开局顺序：翻到 H.I.F → 按 --event 切开关 → 点選抜試験 / 本戦。"""
+    calls = []
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_hif", lambda rt: calls.append("hif"))
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want: calls.append(("event", want)) or want)
+    monkeypatch.setattr(opening, "choose_mode", lambda rt, mode: calls.append(("mode", mode)))
+    monkeypatch.setattr(opening, "prepare", lambda *a, **k: True)
+    rt, _ = rig(monkeypatch, [frame({})])
+    opening.new_produce(rt, "qualify", event=True)
+    assert calls == ["hif", ("event", True), ("mode", "qualify")]
+    calls.clear()
+    opening.new_produce(rt, "qualify")
+    assert calls == ["hif", ("event", None), ("mode", "qualify")]
+
+
+def test_new_produce_event_finals_without_event_memory_explains(monkeypatch):
+    """活动模式本战：「本戦」按钮是灰的（没有活动模式下打出的选拔回忆）点了不进，超时停下时原因里写明。"""
+    monkeypatch.setattr(opening, "enter_produce", lambda rt, new: "new")
+    monkeypatch.setattr(opening, "select_hif", lambda rt: None)
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want: want)
+
+    def stuck(rt, mode):
+        raise ResumeBlocked("进 H.I.F main：40s 没完成")
+
+    monkeypatch.setattr(opening, "choose_mode", stuck)
+    rt, _ = rig(monkeypatch, [frame({})])
+    with pytest.raises(ResumeBlocked, match="活动模式下打出的选拔回忆"):
+        opening.new_produce(rt, "main", event=True)
+    with pytest.raises(ResumeBlocked) as e:
+        opening.new_produce(rt, "main", event=False)
+    assert "活动模式" not in str(e.value)

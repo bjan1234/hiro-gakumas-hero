@@ -134,6 +134,129 @@ def _in_produce(rt, f) -> bool:
     return rt.classify(f.img).name in IN_PRODUCE_PAGES
 
 
+# ---------------------------------------------------------------- H.I.F 页「イベントモード」开关
+# 活动期间 H.I.F 页「選抜試験 / 本戦」上方多一个开关（用户 12-09 截图，720x1280）：「イベントモード」标签 (272,752,409,774)，
+# 右边 ON 橙底白字「ON」(433,751,475,776)、OFF 深底白字「OFF」(447,752,498,776)。ON 时开关下多一行
+# 「※プロデュースでのみ使用可能なメモリーが獲得できます」；没有活动模式回忆时「本戦」按钮是灰的（活动模式本战只能用活动模式的选拔回忆）。
+EVENT_LABEL_WORDS = ("イベントモード", "イベントモー", "ベントモード")
+EVENT_STATE_DY = 20  # 状态字和标签同一行：中心 y 差不超过这么多
+EVENT_STATE_DX = 160  # 状态字在标签右边这么远以内（ON 中心离标签右边 45、OFF 63）
+EVENT_SWITCH_DX = (5, 110)  # 开关底色取样：标签右边这一段（x 偏移），上下各宽 4 像素
+EVENT_TAP_DX = 60  # 读不出状态字时点标签右边这么远（开关中间）
+EVENT_ORANGE_ON = 0.3  # 取样区橙色占比：截图 ON 0.61–0.66、OFF 0
+EVENT_ORANGE_OFF = 0.05
+EVENT_TIMEOUT = 20.0
+EVENT_TAP_WAIT_S = 3.0  # 点了开关等它变过来（同双倍券勾：动画约 1 秒）；不到时间不重点，免得点回去
+EVENT_TAPS = 2  # 最多点几次
+EVENT_ABSENT_FRAMES = 3  # H.I.F 按钮在、连着这么多帧都没有开关 = 这一期没有活动模式
+
+
+def _event_orange(img, label) -> bool | None:
+    """开关底色：橙 True / 不是橙 False / 说不准（切换动画中）None。"""
+    import cv2
+
+    x1, x2 = label.x2 + EVENT_SWITCH_DX[0], label.x2 + EVENT_SWITCH_DX[1]
+    roi = img[max(0, label.y1 - 4) : label.y2 + 4, max(0, x1) : x2]
+    if roi.size == 0:
+        return None
+    h, s, v = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
+    frac = float(((h >= 5) & (h <= 25) & (s >= 120) & (v >= 150)).mean())
+    return True if frac >= EVENT_ORANGE_ON else False if frac <= EVENT_ORANGE_OFF else None
+
+
+def _event_word(s: str) -> bool | None:
+    """「ON」/「OFF」（OCR 常把 O 读成 0）→ True / False；别的字 None。"""
+    s = s.upper().replace("0", "O")
+    return False if s in ("OFF", "OF", "OFE") else True if s in ("ON", "OM") else None
+
+
+def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
+    """读 H.I.F 页的「イベントモード」开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
+    状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。"""
+    texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
+    label = next(((s, r) for s, r in texts if any(w in s for w in EVENT_LABEL_WORDS)), None)
+    if label is None:
+        return None
+    s, lr = label
+    word, tap = None, None
+    if (tail := s.split("ド")[-1] if "ド" in s else "") and (w := _event_word(tail)) is not None:
+        word, tap = w, (lr.x2 - 20, lr.center.y)  # 标签和状态读成一段「イベントモードOFF」
+    else:
+        for t, r in texts:
+            c = r.center
+            near = abs(c.y - lr.center.y) <= EVENT_STATE_DY and lr.x2 - 5 <= c.x <= lr.x2 + EVENT_STATE_DX
+            if near and (w := _event_word(t)) is not None:
+                word, tap = w, (c.x, c.y)
+                break
+    orange = _event_orange(f.img, lr)
+    if tap is None:
+        tap = (lr.x2 + EVENT_TAP_DX, lr.center.y)
+    if word is None:
+        return orange, tap
+    return (word if orange is word else None), tap
+
+
+def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> bool | None:
+    """在 H.I.F 页把「イベントモード」开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
+    want=None（没给 --event）：保持游戏现状，只读当前一帧记日志，不点。
+    点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮一律不点）、
+    要开活动模式但这一期没有开关：停下写原因，不开局。"""
+    if want is None:
+        sw = read_event_switch(rt.screen.shot())
+        state = sw[0] if sw is not None else None
+        logger.info(
+            "H.I.F イベントモード：没指定，保持游戏现状（%s）",
+            {True: "开", False: "关", None: "没读出 / 没有开关"}[state],
+        )
+        return state
+    word = "开" if want else "关"
+    st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0}
+
+    def step(f):
+        if st["tapped_at"] is not None and f.has_dialog:
+            title = (f.dialog or {}).get("title") or "认不出标题"
+            raise ResumeBlocked(f"点了「イベントモード」开关后弹了框（{title}），框里的按钮没点，停下，没开局")
+        sw = read_event_switch(f)
+        if sw is None:
+            hif_page = any(nav.find(f, n) is not None for n in ("Produce.ButtonHifQualify", "Produce.ButtonHifMain"))
+            st["absent"] = st["absent"] + 1 if hif_page else 0
+            if st["absent"] >= EVENT_ABSENT_FRAMES:
+                if st["tapped_at"] is not None:
+                    raise ResumeBlocked("点了「イベントモード」开关后 H.I.F 页上的开关不见了，停下，没开局")
+                return "absent"
+            return None
+        st["absent"] = 0
+        state, (x, y) = sw
+        if state is None:
+            return None  # 切换动画中 / 字和底色对不上：下一拍再看
+        if state is want:
+            st["same"] += 1
+            return state if st["tapped_at"] is None or st["same"] >= 2 else None
+        st["same"] = 0
+        if st["tapped_at"] is not None and rt.clock() - st["tapped_at"] < EVENT_TAP_WAIT_S:
+            return None
+        if st["taps"] >= EVENT_TAPS:
+            raise ResumeBlocked(
+                f"「イベントモード」开关点了 {st['taps']} 次还是{'关' if want else '开'}着，切不到{word}，停下，没开局"
+            )
+        logger.info("H.I.F イベントモード：现在%s，点开关切到%s", "开" if state else "关", word)
+        rt.device.tap(x, y)
+        st["taps"] += 1
+        st["tapped_at"] = rt.clock()
+        return None
+
+    r = rt.drive(step, timeout, f"イベントモード切到{word}", progress_text=f"切换活动模式（{word}）")
+    if r == "absent":
+        if want:
+            raise ResumeBlocked(
+                "H.I.F 页上没有「イベントモード」开关（现在不在活动期间？），开不了活动模式，停下，没开局"
+            )
+        logger.info("H.I.F イベントモード：页上没有开关（不在活动期间），按普通模式开局")
+        return None
+    logger.info("H.I.F イベントモード：已%s", word)
+    return r
+
+
 def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = MODE_TIMEOUT):
     """点 H.I.F 的选拔 / 本战，直到进了第 1 步（编成页）。AP 不足时喝 APドリンク 再点（只打选拔时本战还要 20 AP，一起补）。
     本战：选拔后保留的本战没有编成页，点了「本戦」直接到「開始確認」页（也算进了）；画面已经是培育里的页面（本战已经开始了）
@@ -834,24 +957,27 @@ def _snap_taps(rt):
     return on_tap
 
 
-def new_produce(rt, mode: str, **prep) -> None:
-    """新开一局（使用者放行开局后才跑）：培育入口 → H.I.F → 选拔 / 本战（AP）→ 编成第 1–4 步 → プロデュース開始 → 跳过交流。
+def new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
+    """新开一局（使用者放行开局后才跑）：培育入口 → H.I.F →（按 event 切イベントモード）→ 选拔 / 本战（AP）→ 编成第 1–4 步
+    → プロデュース開始 → 跳过交流。event：True 活动模式 / False 普通模式 / None 保持游戏现状（--event 没给）。
     本战：开始确认页核对选拔回忆后点「H.I.F本戦へ」；已经在培育里就直接交给主循环。开局阶段每次点击都存一帧（_snap_taps）。"""
     dev = rt.device
     prev = getattr(dev, "on_tap", None)
     if hasattr(dev, "on_tap"):
         dev.on_tap = _snap_taps(rt)
     try:
-        _new_produce(rt, mode, **prep)
+        _new_produce(rt, mode, event=event, **prep)
     finally:
         if hasattr(dev, "on_tap"):
             dev.on_tap = prev
 
 
-def _new_produce(rt, mode: str, **prep) -> None:
+def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
     if mode == "main" and on_start_confirm(rt.screen.shot()):
         # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
         logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
+        if event is not None:
+            logger.warning("本战开局：已经在开始确认页，不经过 H.I.F 页，--event 不生效（活动模式跟着选拔那一局）")
         if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)
@@ -859,7 +985,17 @@ def _new_produce(rt, mode: str, **prep) -> None:
     if enter_produce(rt, new=True) != "new":
         raise ResumeBlocked("没进到剧本选择页")
     select_hif(rt)
-    if choose_mode(rt, mode) == "started":
+    event_on = set_event_mode(rt, event)
+    try:
+        chosen = choose_mode(rt, mode)
+    except ResumeBlocked as e:
+        if mode == "main" and event_on:
+            raise ResumeBlocked(
+                f"{e}；活动模式开着：「本戦」按钮是灰的 = 没有活动模式下打出的选拔回忆（活动模式本战只能用它），"
+                "先打活动模式的选拔，或改用普通模式"
+            ) from e
+        raise
+    if chosen == "started":
         logger.warning("点了「本戦」后画面已经是培育里的页面（本战已经开始，没经过开始确认页）：交给主循环")
         return
     if prepare(rt, mode, scope="hif", **prep):
