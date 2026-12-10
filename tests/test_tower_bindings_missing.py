@@ -29,8 +29,9 @@ def test_missing_battle_config_explains_bindings(no_bindings):
 
     with pytest.raises(exam_env.ExamUnsupported) as e:
         exam_env.exam_env(complete_loadout(dict(LIVE)), 1, guid_prefix="t")
+    # #540（N243）合入后 complete_loadout 先报 TowerExamUnknown（ExamUnsupported 子类，降级路径照样接住），不再走到 exam_env
     msg = str(e.value)
-    assert "层绑定" in msg and "第 6 层" in msg and str(no_bindings) in msg
+    assert "层绑定" in msg and "第 6 层" in msg, msg
 
 
 def test_bindings_without_this_layer(monkeypatch, tmp_path):
@@ -47,7 +48,7 @@ def test_bindings_without_this_layer(monkeypatch, tmp_path):
     monkeypatch.setenv("HIRO_TOWER_BINDINGS", str(p))
     tw._bindings.cache_clear()
     try:
-        with pytest.raises(exam_env.ExamUnsupported, match="没有 tower_001-hume 第 6 层"):
+        with pytest.raises(exam_env.ExamUnsupported, match=r"tower_001-hume 第 6 层.*层绑定"):
             exam_env.exam_env(complete_loadout(dict(LIVE)), 1, guid_prefix="t")
     finally:
         tw._bindings.cache_clear()
