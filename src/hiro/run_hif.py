@@ -147,7 +147,11 @@ def main():
         for p in manifest.problems:
             logger.error("资源清单：%s", p)
         if not args.force:
-            outcome.stop("资源清单不一致，停止。确认无误可加 --force。", kind="usage")
+            # 原因写出具体哪项（任务卡原来看的是上面那条 ERROR；#537 复审）：前 2 项，其余只报个数，全部在日志里
+            shown = "；".join(manifest.problems[:2])
+            more = len(manifest.problems) - 2
+            more_text = f"；另有 {more} 项见日志" if more > 0 else ""
+            outcome.stop(f"资源清单不一致：{shown}{more_text}。确认无误可加 --force。", kind="usage")
             return 2
 
     name = args.trace or datetime.now().strftime("%Y%m%d-%H%M%S")

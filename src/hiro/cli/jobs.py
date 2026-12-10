@@ -169,6 +169,10 @@ def failure_reason(lines: list[str], *, stop_lines: bool = True, latest: bool = 
         if t.startswith("停下："):
             if stop_lines:  # stop_lines=False：这些「停下：」已在结果文件里（已处理的子步骤等），不算原因
                 stop = t[len("停下：") :]
+        elif t.endswith("停下") and not _LOG_PREFIX.match(t) and len(t) > 2:
+            # 没接 outcome 的旧工具 / 外部插件把「停下」写在句尾（G1-F2：「没进到偶像详情页（…），停下」）。
+            # outcome 只写「停下：」开头的行，句尾这种不会在结果文件里，不受 stop_lines 限制（#537 复审）
+            stop = t[: -len("停下")].rstrip("，, ")
         elif (m := _LOG_PREFIX.match(t)) and m.group(1) in ("ERROR", "CRITICAL") and not _RECOVERED.search(t):
             err, err_at = t[m.end() :], i
     if latest and exc_at > err_at:

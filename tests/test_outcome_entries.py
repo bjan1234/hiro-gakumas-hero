@@ -170,3 +170,22 @@ def test_fallback_logs_record_a_degradation():
         "这些兜底日志所在的函数没记 outcome.degraded（是功能降级就记；不是就在那一行写「# 不算降级」）：\n"
         + "\n".join(sorted(set(bad)))
     )
+
+
+def test_run_hif_manifest_stop_names_problem(monkeypatch, tmp_path):
+    """#537 复审：资源清单不一致停下时，结果文件里的原因要写出具体哪项有问题（原来任务卡看的是那条 ERROR），不只一句固定话。"""
+    import sys
+    from types import SimpleNamespace
+
+    import hiro.run_hif as rh
+    from hiro import outcome
+
+    p = tmp_path / "outcome.jsonl"
+    monkeypatch.setenv(outcome.ENV, str(p))
+    monkeypatch.chdir(tmp_path)
+    probs = ["插件 exam 不可用：ImportError('x')", "识别素材不可用：OSError('y')", "插件配置读不了：z"]
+    monkeypatch.setattr(rh.manifest_mod, "collect", lambda: SimpleNamespace(problems=probs, to_dict=dict))
+    monkeypatch.setattr(sys, "argv", ["run_hif", "resume", "--mode", "main", "--trace", "t-m"])
+    assert rh.main() == 2
+    msg = outcome.read(p).stop["message"]
+    assert "插件 exam 不可用" in msg and "识别素材不可用" in msg and "另有 1 项" in msg and "--force" in msg, msg
