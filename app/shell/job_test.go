@@ -264,6 +264,11 @@ func TestJobNoticeTexts(t *testing.T) {
 		{"scan-idols", "done", ``, `[]`, "资料扫描完成，可前往侧栏", ""},
 		{"write-formation", "done", `"params":{"scenario":"hajime"}`, `[]`, "前往「开局」", ""},
 		{"hajime", "done", ``, `[]`, "成绩与复盘", ""},
+		// 12-09 日志重构：没用上的功能也写进通知（偶像之路整场退回 uinet，原来对话里一个字都没有）
+		{"tower", "done", `"degraded":[{"what":"出牌搜索","fallback":"uinet","count":3,"why":{"不知道这一层的考试设置":3},"where":["tower-6"]}]`, `[]`,
+			"另外有 1 项功能没用上：出牌搜索没用上 3 次，改用 uinet：不知道这一层的考试设置（tower-6）。", ""},
+		{"tower", "failed", `"reason":"第 11 层 3 次都没过关","degraded":[{"what":"出牌搜索","fallback":"uinet","count":1}]`, `[]`,
+			"运行出错：第 11 层 3 次都没过关。另外有 1 项功能没用上：出牌搜索没用上 1 次，改用 uinet。", ""},
 	}
 	for _, c := range cases {
 		call := liveCall("running")

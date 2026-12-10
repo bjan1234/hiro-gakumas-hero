@@ -417,3 +417,32 @@ def test_rejected_slices_not_counted_as_read():
         p.write_text(_json.dumps({"slices": [{"key": "a", "complete": True, "entries": [{}, {}]},
                                              {"key": "b", "complete": True, "rejected": "x", "entries": [{}] * 5}]}))  # fmt: skip
         assert collect_all._partial_memories(p) == "已读 2 份，1 片读完，下次接着读"
+
+
+def test_job_reason_lists_why_each_step_failed(tmp_path, monkeypatch):
+    """12-09 日志重构：子步骤写进结果文件的停下原因收成最后的任务原因「一键全收集没做完：支援卡：…」；
+    前一步的原因不会被当成整个任务的原因（每步之后 handled），没写原因的步写退出码。"""
+    from hiro import outcome
+
+    monkeypatch.setenv(outcome.ENV, str(tmp_path / "outcome.jsonl"))
+    calls, _imported, _runner, importer = _fake()
+
+    def runner(argv, env=None):
+        calls.append(argv)
+        out = argv[argv.index("--out") + 1] if "--out" in argv else None
+        if len(calls) == 2:
+            outcome.stop("没进到偶像详情页（找不到「一覧」）")  # 子任务写的原因（同一个结果文件）
+            return R(3)
+        if len(calls) == 3:
+            return R(2)  # 子任务没写原因
+        if out:
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump({"step": len(calls)}, f)
+        return R(0)
+
+    assert collect_all.run(tmp_path, None, runner=runner, importer=importer) == 3
+    o = outcome.read(tmp_path / "outcome.jsonl")
+    assert len(o.stops) == 1  # 第 2 步的原因已处理，只剩最后的汇总
+    msg = o.stop["message"]
+    assert msg.startswith("一键全收集没做完：") and "偶像卡：没进到偶像详情页" in msg and "支援卡：退出码 2" in msg
+    assert o.result and "失败 2 步" in o.result

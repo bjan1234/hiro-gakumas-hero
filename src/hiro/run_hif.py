@@ -21,6 +21,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from hiro import outcome
 from hiro.contracts import TraceWriter
 from hiro.loop import manifest as manifest_mod
 from hiro.loop.report import markdown, report
@@ -146,7 +147,7 @@ def main():
         for p in manifest.problems:
             logger.error("资源清单：%s", p)
         if not args.force:
-            print("资源清单不一致，停止。确认无误可加 --force。", file=sys.stderr)
+            outcome.stop("资源清单不一致，停止。确认无误可加 --force。", kind="usage")
             return 2
 
     name = args.trace or datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -183,4 +184,4 @@ def _write_report(trace, name: str) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(outcome.main(main))

@@ -64,7 +64,9 @@ def _exec(argv: list[str]) -> int:
 
 
 def _stop(why: str, code: int) -> int:
-    print(f"停下：{why}", file=sys.stderr, flush=True)
+    from hiro import outcome
+
+    outcome.stop(why)
     return code
 
 
@@ -84,8 +86,7 @@ def _try_read() -> dict:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--" not in args or not args[args.index("--") + 1 :]:
-        print("用法：python -m hiro.account_guard -- <开局命令…>", file=sys.stderr)
-        return 2
+        return _stop("用法：python -m hiro.account_guard -- <开局命令…>", 2)
     inner = args[args.index("--") + 1 :]
     keep_going = "--continue" in args[: args.index("--")]
     logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s")
@@ -147,4 +148,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from hiro import outcome
+
+    raise SystemExit(outcome.main(main))

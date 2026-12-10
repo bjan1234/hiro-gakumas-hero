@@ -267,6 +267,10 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 	default:
 		text = "「" + name + "」" + labels.State(v.State) + "。"
 	}
+	if lines := v.DegradedLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
+		// 12-09 日志重构：没用上的功能（出牌搜索退回 uinet 等）也要在对话里看得到，原来只在日志里
+		text += fmt.Sprintf("另外有 %d 项功能没用上：%s。", len(lines), strings.Join(lines, "；"))
+	}
 	t := a.ownerThread(id)
 	if t != a.pages {
 		// 页面模式里开的局：下面 addTo 到页面记录时就会出提示条。对话里开的、命令行开的也出一条（两边都显示，用户 11-26 定）

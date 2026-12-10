@@ -104,3 +104,28 @@ func TestFailReason(t *testing.T) {
 		t.Errorf("没出错不该有原因：%q", r)
 	}
 }
+
+func TestDegradedLines(t *testing.T) {
+	var none *JobView
+	if got := none.DegradedLines(); got != nil {
+		t.Errorf("空任务：%q", got)
+	}
+	v := &JobView{State: "done", Job: &Job{Degraded: []Degraded{
+		{What: "出牌搜索", Fallback: "uinet", Count: 9,
+			Why:   map[string]int{"TowerGnrpa 开局失败：不知道这一层的考试设置": 6, "搜索出错": 2, "跟踪丢了": 1},
+			Where: []string{"tower-3", "tower-4", "tower-5", "tower-6", "tower-7"}},
+		{What: "画面识别", Fallback: "LLM 兜底", Count: 1, Why: map[string]int{"认不出 PRESENT": 1}},
+		{What: "租借勾「プラン適正」", Count: 2},
+		{What: "画面识别", Count: 30, Where: []string{"a", "b", "c", "d", "e"}, WhereN: 30}, // CLI 只存前 20 处，WhereN 是一共几处
+	}}}
+	got := v.DegradedLines()
+	want := []string{
+		"出牌搜索没用上 9 次，改用 uinet：TowerGnrpa 开局失败：不知道这一层的考试设置（6 次）；搜索出错（2 次）等（tower-3、tower-4、tower-5、tower-6 等 5 处）",
+		"画面识别没用上 1 次，改用 LLM 兜底：认不出 PRESENT",
+		"租借勾「プラン適正」没用上 2 次",
+		"画面识别没用上 30 次（a、b、c、d 等 30 处）",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("降级行：\n%s\n想要：\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
