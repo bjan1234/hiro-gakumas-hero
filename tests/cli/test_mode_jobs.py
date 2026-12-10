@@ -284,3 +284,8 @@ def test_run_start_accepts_event(run_cli):
         "run", "start", "hif", "--mode", "main", "--idol", "i_card-skin-shro-3-007", "--event", "maybe"
     )
     assert env["ok"] is False and env["error"]["code"] == "bad_args"
+
+
+def test_event_not_passed_on_resume(hiro_home):
+    """续跑不碰开关：resume 不带 --event。"""
+    assert "--event" not in argv("hif", {"command": "resume", "mode": "qualify", "event": "on"})

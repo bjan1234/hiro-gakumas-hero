@@ -17,11 +17,13 @@ new_produce：培育入口 → 翻到 H.I.F → 选拔 / 本战（AP）→ 编�
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import nullcontext
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime import nav
 from hiro.runtime.loop import TakeoverInterrupted
+from hiro.vision import textnorm
 from hiro.vision.ocr import screen_texts
 from hiro.vision.ui_templates import box, point
 
@@ -138,10 +140,12 @@ def _in_produce(rt, f) -> bool:
 # 活动期间 H.I.F 页「選抜試験 / 本戦」上方多一个开关（用户 12-09 截图，720x1280）：「イベントモード」标签 (272,752,409,774)，
 # 右边 ON 橙底白字「ON」(433,751,475,776)、OFF 深底白字「OFF」(447,752,498,776)。ON 时开关下多一行
 # 「※プロデュースでのみ使用可能なメモリーが獲得できます」；没有活动模式回忆时「本戦」按钮是灰的（活动模式本战只能用活动模式的选拔回忆）。
-EVENT_LABEL_WORDS = ("イベントモード", "イベントモー", "ベントモード")
+EVENT_LABEL = "イベントモード"  # 按 textnorm.contains 容错比（7 个字允许读错 1 个）
 EVENT_STATE_DY = 20  # 状态字和标签同一行：中心 y 差不超过这么多
 EVENT_STATE_DX = 160  # 状态字在标签右边这么远以内（ON 中心离标签右边 45、OFF 63）
 EVENT_SWITCH_DX = (5, 110)  # 开关底色取样：标签右边这一段（x 偏移），上下各宽 4 像素
+EVENT_SWITCH_FIXED = (415, 748, 520, 780)  # 标签没读出时按截图位置取样的开关底色
+EVENT_TAP_FIXED = (468, 764)  # 标签没读出时点的位置（开关中间）
 EVENT_TAP_DX = 60  # 读不出状态字时点标签右边这么远（开关中间）
 EVENT_ORANGE_ON = 0.3  # 取样区橙色占比：截图 ON 0.61–0.66、OFF 0
 EVENT_ORANGE_OFF = 0.05
@@ -149,14 +153,14 @@ EVENT_TIMEOUT = 20.0
 EVENT_TAP_WAIT_S = 3.0  # 点了开关等它变过来（同双倍券勾：动画约 1 秒）；不到时间不重点，免得点回去
 EVENT_TAPS = 2  # 最多点几次
 EVENT_ABSENT_FRAMES = 3  # H.I.F 按钮在、连着这么多帧都没有开关 = 这一期没有活动模式
+_EVENT_TAIL = re.compile(r"(OFF|OFE|OF|ON|OM)$")  # 标签和状态读成一段时结尾的状态字（已 fold、0 换成 O）
 
 
-def _event_orange(img, label) -> bool | None:
-    """开关底色：橙 True / 不是橙 False / 说不准（切换动画中）None。"""
+def _event_orange(img, x1: int, y1: int, x2: int, y2: int) -> bool | None:
+    """开关底色（取样区 x1–x2 × y1–y2）：橙 True / 不是橙 False / 说不准（切换动画中）None。"""
     import cv2
 
-    x1, x2 = label.x2 + EVENT_SWITCH_DX[0], label.x2 + EVENT_SWITCH_DX[1]
-    roi = img[max(0, label.y1 - 4) : label.y2 + 4, max(0, x1) : x2]
+    roi = img[max(0, y1) : y2, max(0, x1) : x2]
     if roi.size == 0:
         return None
     h, s, v = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
@@ -166,21 +170,26 @@ def _event_orange(img, label) -> bool | None:
 
 def _event_word(s: str) -> bool | None:
     """「ON」/「OFF」（OCR 常把 O 读成 0）→ True / False；别的字 None。"""
-    s = s.upper().replace("0", "O")
+    s = textnorm.fold(s).replace("0", "O")
     return False if s in ("OFF", "OF", "OFE") else True if s in ("ON", "OM") else None
 
 
 def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
     """读 H.I.F 页的「イベントモード」开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
-    状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。"""
+    状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。
+    标签没读出、但截图位置上开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
     texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
-    label = next(((s, r) for s, r in texts if any(w in s for w in EVENT_LABEL_WORDS)), None)
+    label = next(((s, r) for s, r in texts if textnorm.contains(s, EVENT_LABEL)), None)
     if label is None:
-        return None
+        return (True, EVENT_TAP_FIXED) if _event_orange(f.img, *EVENT_SWITCH_FIXED) is True else None
     s, lr = label
-    word, tap = None, None
-    if (tail := s.split("ド")[-1] if "ド" in s else "") and (w := _event_word(tail)) is not None:
-        word, tap = w, (lr.x2 - 20, lr.center.y)  # 标签和状态读成一段「イベントモードOFF」
+    word, tap, edge = None, None, lr.x2
+    folded = textnorm.fold(s).replace("0", "O")
+    if (m := _EVENT_TAIL.search(folded)) and len(folded) - len(m.group(1)) >= len(EVENT_LABEL) - 1:
+        # 标签和状态读成一段「イベントモードOFF」：按字数推算标签右边缘（拉丁字母约半个字宽），状态字在它右边
+        n_label, n_tail = len(folded) - len(m.group(1)), len(m.group(1))
+        edge = lr.x1 + round(lr.w * n_label / (n_label + 0.6 * n_tail))
+        word, tap = _event_word(m.group(1)), ((edge + lr.x2) // 2, lr.center.y)
     else:
         for t, r in texts:
             c = r.center
@@ -188,9 +197,9 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
             if near and (w := _event_word(t)) is not None:
                 word, tap = w, (c.x, c.y)
                 break
-    orange = _event_orange(f.img, lr)
+    orange = _event_orange(f.img, edge + EVENT_SWITCH_DX[0], lr.y1 - 4, edge + EVENT_SWITCH_DX[1], lr.y2 + 4)
     if tap is None:
-        tap = (lr.x2 + EVENT_TAP_DX, lr.center.y)
+        tap = (edge + EVENT_TAP_DX, lr.center.y)
     if word is None:
         return orange, tap
     return (word if orange is word else None), tap
@@ -213,7 +222,9 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
     st = {"taps": 0, "tapped_at": None, "absent": 0, "same": 0}
 
     def step(f):
-        if st["tapped_at"] is not None and f.has_dialog:
+        if f.has_dialog:
+            if st["tapped_at"] is None:
+                return None  # H.I.F 页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
             title = (f.dialog or {}).get("title") or "认不出标题"
             raise ResumeBlocked(f"点了「イベントモード」开关后弹了框（{title}），框里的按钮没点，停下，没开局")
         sw = read_event_switch(f)
@@ -249,7 +260,7 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
     if r == "absent":
         if want:
             raise ResumeBlocked(
-                "H.I.F 页上没有「イベントモード」开关（现在不在活动期间？），开不了活动模式，停下，没开局"
+                "H.I.F 页上没读到「イベントモード」开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
             )
         logger.info("H.I.F イベントモード：页上没有开关（不在活动期间），按普通模式开局")
         return None
@@ -977,7 +988,7 @@ def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
         # 已经停在本战开始确认页（选拔结束后 / 上一段停在这里）：直接核对选拔回忆再开始，不回首页重走一遍
         logger.info("本战开局：已经在开始确认页，直接核对选拔回忆")
         if event is not None:
-            logger.warning("本战开局：已经在开始确认页，不经过 H.I.F 页，--event 不生效（活动模式跟着选拔那一局）")
+            logger.info("本战开局：已经在开始确认页，不经过 H.I.F 页，--event 不生效（活动模式跟着选拔那一局）")
         if prepare(rt, mode, scope="hif", **prep):
             return
         start(rt)
@@ -989,11 +1000,11 @@ def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
     try:
         chosen = choose_mode(rt, mode)
     except ResumeBlocked as e:
-        if mode == "main" and event_on:
-            raise ResumeBlocked(
-                f"{e}；活动模式开着：「本戦」按钮是灰的 = 没有活动模式下打出的选拔回忆（活动模式本战只能用它），"
-                "先打活动模式的选拔，或改用普通模式"
-            ) from e
+        if mode == "main" and event_on and "没完成" in str(e):  # 只补超时：AP / 危险点击等别的停下原因照原样
+            e.args = (
+                f"{e}；活动模式开着：可能是「本戦」按钮是灰的（没有活动模式下打出的选拔回忆，活动模式本战只能用它），"
+                "先打活动模式的选拔，或改用普通模式",
+            )
         raise
     if chosen == "started":
         logger.warning("点了「本戦」后画面已经是培育里的页面（本战已经开始，没经过开始确认页）：交给主循环")

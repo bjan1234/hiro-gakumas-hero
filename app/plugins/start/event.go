@@ -14,6 +14,9 @@ import (
 // eventFinalsNote 是本战勾了活动模式时的提示：活动模式本战只能用活动模式下打出的选拔回忆（没有时游戏里「本戦」按钮是灰的）。
 const eventFinalsNote = "活动模式本战只能用活动模式下打出的选拔回忆"
 
+// eventFollowNote：本战开局时画面已经停在开始确认页（选拔后直接进本战）不经过 H.I.F 页，开关不生效，活动模式跟着选拔那一局。
+const eventFollowNote = "选拔后直接进本战时跟着选拔那一局"
+
 // eventLabel 是开局页上的选项名。
 const eventLabel = "活动模式（イベントモード）"
 
@@ -51,13 +54,17 @@ func eventRow(kind string, flags map[string]string) ([2]string, bool) {
 	if kind != "hif" || flags["command"] == "resume" {
 		return [2]string{}, false
 	}
+	main := flags["mode"] == "main"
 	switch flags["event"] {
 	case "on":
-		if flags["mode"] == "main" {
-			return [2]string{"模式", "活动模式（" + eventFinalsNote + "）"}, true
+		if main {
+			return [2]string{"模式", "活动模式（" + eventFinalsNote + "；" + eventFollowNote + "）"}, true
 		}
 		return [2]string{"模式", "活动模式（イベントモード ON）"}, true
 	case "off":
+		if main {
+			return [2]string{"模式", "普通模式（イベントモード OFF；" + eventFollowNote + "）"}, true
+		}
 		return [2]string{"模式", "普通模式（イベントモード OFF）"}, true
 	}
 	return [2]string{}, false
