@@ -174,22 +174,30 @@ def _event_word(s: str) -> bool | None:
     return False if s in ("OFF", "OF", "OFE") else True if s in ("ON", "OM") else None
 
 
+def _on_hif_page(f) -> bool:
+    """H.I.F 页：「選抜試験 / 本戦」按钮模板命中。"""
+    return any(nav.find(f, n) is not None for n in ("Produce.ButtonHifQualify", "Produce.ButtonHifMain"))
+
+
 def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
     """读 H.I.F 页的「イベントモード」开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
     状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。
-    标签没读出、但截图位置上开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
+    标签没读出、但 H.I.F 页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
     texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
     label = next(((s, r) for s, r in texts if textnorm.contains(s, EVENT_LABEL)), None)
     if label is None:
-        return (True, EVENT_TAP_FIXED) if _event_orange(f.img, *EVENT_SWITCH_FIXED) is True else None
+        # 只在 H.I.F 页上（按钮模板命中）才按位置看底色：读取画面等整片橙黄的画面不算
+        if _on_hif_page(f) and _event_orange(f.img, *EVENT_SWITCH_FIXED) is True:
+            return True, EVENT_TAP_FIXED
+        return None
     s, lr = label
-    word, tap, edge = None, None, lr.x2
+    word, tap = None, None
     folded = textnorm.fold(s).replace("0", "O")
     if (m := _EVENT_TAIL.search(folded)) and len(folded) - len(m.group(1)) >= len(EVENT_LABEL) - 1:
-        # 标签和状态读成一段「イベントモードOFF」：按字数推算标签右边缘（拉丁字母约半个字宽），状态字在它右边
-        n_label, n_tail = len(folded) - len(m.group(1)), len(m.group(1))
-        edge = lr.x1 + round(lr.w * n_label / (n_label + 0.6 * n_tail))
-        word, tap = _event_word(m.group(1)), ((edge + lr.x2) // 2, lr.center.y)
+        # 标签和状态读成一段「イベントモードOFF」：分不出开关在框里哪一段，按截图位置取样、点（逻辑坐标下开关位置固定）
+        orange = _event_orange(f.img, *EVENT_SWITCH_FIXED)
+        word = _event_word(m.group(1))
+        return (word if orange is word else None), EVENT_TAP_FIXED
     else:
         for t, r in texts:
             c = r.center
@@ -197,9 +205,9 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
             if near and (w := _event_word(t)) is not None:
                 word, tap = w, (c.x, c.y)
                 break
-    orange = _event_orange(f.img, edge + EVENT_SWITCH_DX[0], lr.y1 - 4, edge + EVENT_SWITCH_DX[1], lr.y2 + 4)
+    orange = _event_orange(f.img, lr.x2 + EVENT_SWITCH_DX[0], lr.y1 - 4, lr.x2 + EVENT_SWITCH_DX[1], lr.y2 + 4)
     if tap is None:
-        tap = (edge + EVENT_TAP_DX, lr.center.y)
+        tap = (lr.x2 + EVENT_TAP_DX, lr.center.y)
     if word is None:
         return orange, tap
     return (word if orange is word else None), tap
@@ -229,8 +237,7 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             raise ResumeBlocked(f"点了「イベントモード」开关后弹了框（{title}），框里的按钮没点，停下，没开局")
         sw = read_event_switch(f)
         if sw is None:
-            hif_page = any(nav.find(f, n) is not None for n in ("Produce.ButtonHifQualify", "Produce.ButtonHifMain"))
-            st["absent"] = st["absent"] + 1 if hif_page else 0
+            st["absent"] = st["absent"] + 1 if _on_hif_page(f) else 0
             if st["absent"] >= EVENT_ABSENT_FRAMES:
                 if st["tapped_at"] is not None:
                     raise ResumeBlocked("点了「イベントモード」开关后 H.I.F 页上的开关不见了，停下，没开局")

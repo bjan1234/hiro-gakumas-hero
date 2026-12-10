@@ -1123,8 +1123,7 @@ def test_read_event_switch_merged_text():
     """OCR 把标签和状态读成一段「イベントモードOFF」：照样认，点标签右边的开关。"""
     f = ev_frame(None)
     f.__dict__["texts"] = [Text("イベントモードOFF", Box(272, 752, 498, 776))]  # 标签左边到 OFF 右边
-    state, (x, y) = opening.read_event_switch(f)
-    assert state is False and x > 420 and y == 764
+    assert opening.read_event_switch(f) == (False, opening.EVENT_TAP_FIXED)
 
 
 def test_set_event_mode_taps_switch_until_on(monkeypatch):
@@ -1221,14 +1220,17 @@ def test_new_produce_event_finals_without_event_memory_explains(monkeypatch):
     assert "活动模式" not in str(e.value)
 
 
-def test_read_event_switch_label_misread_and_missing():
+def test_read_event_switch_label_misread_and_missing(monkeypatch):
     """审查 1：标签读错一个字（「イヘントモード」）照样认；标签没读出但开关位置是橙底 = 开着（不能当「没有开关」，
     不然要普通模式时会照样开出活动模式）。"""
+    rig(monkeypatch, [frame({})])  # 假模板查找：帧上 seen 的模板算命中
     f = ev_frame("OFF")
     f.__dict__["texts"] = _texts(("イヘントモード", 340, 763), ("0FF", 472, 764))
     assert opening.read_event_switch(f) == (False, (472, 764))
     assert opening.read_event_switch(ev_frame("ON", label=False)) == (True, opening.EVENT_TAP_FIXED)
     assert opening.read_event_switch(ev_frame("OFF", label=False)) is None
+    # 复审 1：不是 H.I.F 页（读取画面整片橙黄）不按位置看底色
+    assert opening.read_event_switch(ev_frame("ON", label=False, seen={})) is None
 
 
 def test_set_event_mode_off_when_label_unread_but_on(monkeypatch):
@@ -1244,8 +1246,7 @@ def test_read_event_switch_merged_on_samples_switch_not_background():
     img[748:780, 483:513] = 255
     f = Frame(img, 0.0)
     f.__dict__.update(texts=[Text("イベントモードON", Box(272, 752, 475, 776))], has_dialog=False, dialog=None)
-    state, (x, y) = opening.read_event_switch(f)
-    assert state is True and 400 < x < 475 and y == 764
+    assert opening.read_event_switch(f) == (True, opening.EVENT_TAP_FIXED)
 
 
 def test_set_event_mode_second_tap_after_wait(monkeypatch):
