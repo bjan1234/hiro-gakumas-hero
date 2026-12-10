@@ -119,6 +119,19 @@ def _plain_reason(why: str) -> str:
     return why if len(why) <= REASON_MAX else why[: REASON_MAX - 1] + "…"
 
 
+def _unlink_flag(p: Path, *, tries: int = 40, wait: float = 0.05) -> None:
+    """删暂停旗标。Windows 上子进程正读着它（pause_flag.reason 每 0.1s 读一次）的那一瞬删不掉（WinError 32），
+    原来「继续」偶尔没生效、任务一直停着：隔一会儿再删，最多约 2 秒，还删不掉才报错。"""
+    for i in range(tries):
+        try:
+            p.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def failure_reason(lines: list[str], *, stop_lines: bool = True, latest: bool = False) -> str | None:
     """从日志里找一句原因：最后一条「停下：…」，没有就最后一条 ERROR 日志、traceback 尾行（去掉时间 / 级别 / 模块前缀和本机截图路径）。
     12-09 起只是后备：任务原因以结果文件（hiro.outcome）为准，这里只管进程没留下记录的情况（被杀掉、不是 Python 的命令）。
@@ -1287,7 +1300,10 @@ class Job:
                 self._read_frames(force=True)
         except OSError as e:  # 磁盘满等（N147）：收尾读不了也要往下走到结束，不然线程退出、任务一直「运行中」
             _say(f"任务 {self.id} 收尾读步骤 / 画面出错，跳过：{e}")
-        self.flag.unlink(missing_ok=True)
+        try:  # 孙进程（一键全收集、开局前补扫等套的一层）可能还在读旗标：重试删；删不掉也不能让收尾中断、任务一直「运行中」
+            _unlink_flag(self.flag)
+        except OSError as e:
+            _say(f"任务 {self.id} 收尾删暂停旗标失败，跳过：{e}")
         self.exit_code, self.ended_at = code, time.time()
         if self._on_exit:  # 扫描结果入库等收尾：在结束事件之前做完，跟事件流的客户端看到结束时信息库已经更新
             try:
@@ -1360,7 +1376,7 @@ class Job:
     def resume(self) -> None:
         with self._end_lock:
             self._note_external_takeover()
-            self.flag.unlink(missing_ok=True)
+            _unlink_flag(self.flag)
             if self._ended:
                 return
             self.state = "running"
