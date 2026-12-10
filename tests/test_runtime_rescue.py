@@ -471,3 +471,12 @@ def test_quiet_after_day_countdown_does_not_wake_llm(monkeypatch):
     assert r.begun == [] and rt.raw_device.taps == []
     run(rt, clock, 20, every=1)
     assert r.begun  # 过了静默期还认不出：照常交 LLM
+
+
+def test_stall_stop_messages_mention_llm_rescue_state():
+    """#533 CodeRabbit：180 s 画面不变、连续认不出这两种停机说明也带上 LLM 兜底情况；放在「停机」后面，
+    reason_text 的白话替换（「LIVE 页面和画面 Ns 没变化，停机」）照常命中。"""
+    from hiro.cli.reason_text import plain
+
+    out = plain("LIVE 页面和画面 181s 没变化，停机（LLM 兜底没开）")
+    assert out == "LIVE 画面 181 秒没变化，任务已停下（LLM 兜底没开）"

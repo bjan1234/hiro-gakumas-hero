@@ -717,7 +717,7 @@ class Runtime:
         ):
             self._base = (hit.name, th, f.t)
         elif (stuck := f.t - self._base[2]) >= STALL_S:
-            raise ResumeBlocked(f"{hit.name} 页面和画面 {stuck:.0f}s 没变化，停机")
+            raise ResumeBlocked(f"{hit.name} 页面和画面 {stuck:.0f}s 没变化，停机（{self._rescue_state()}）")
         if hit.name != UNKNOWN.name:
             self._unknown_since = None
         elif (pct := download_percent(f)) is not None and pct != self._download_pct:
@@ -735,7 +735,8 @@ class Runtime:
         elif self._unknown_since is None:
             self._unknown_since = f.t
         elif (unknown := f.t - self._unknown_since) >= STALL_S:
-            raise ResumeBlocked(f"画面连续 {unknown:.0f}s 认不出，停机")  # 画面一直在变（循环动画）也停
+            # 画面一直在变（循环动画）也停；说明带上 LLM 兜底情况（#533 CodeRabbit，放「停机」后面：reason_text 的白话替换照常命中）
+            raise ResumeBlocked(f"画面连续 {unknown:.0f}s 认不出，停机（{self._rescue_state()}）")
         elif unknown >= UNKNOWN_ALERT_S:
             logger.warning("画面已连续 %.0fs 认不出", unknown)
 
