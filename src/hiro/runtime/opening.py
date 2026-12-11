@@ -266,9 +266,7 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
     r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
     if r == "absent":
         if want:
-            raise ResumeBlocked(
-                "H.I.F 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
-            )
+            raise ResumeBlocked("H.I.F 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局")
         logger.info("H.I.F 活动模式：页上没有开关（不在活动期间），按普通模式开局")
         return None
     logger.info("H.I.F 活动模式：已%s", word)
