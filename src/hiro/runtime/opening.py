@@ -180,7 +180,7 @@ def _on_hif_page(f) -> bool:
 
 
 def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
-    """读 H.I.F 页的「イベントモード」开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
+    """读 H.I.F 页的活动模式开关：(开着没有, 点哪里)；画面上没有这个开关返回 None。
     状态按 OCR 读到的「ON / OFF」，再拿开关底色核对（ON 橙底），对不上算读不出（None）；字没读出时按底色。
     标签没读出、但 H.I.F 页上截图位置的开关是橙底：当作开着（不能当「没有开关」：要普通模式时会照样开出活动模式）。"""
     texts = [(t.text.replace(" ", ""), t.rect) for t in f.texts]
@@ -214,7 +214,7 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
 
 
 def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> bool | None:
-    """在 H.I.F 页把「イベントモード」开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
+    """在 H.I.F 页把活动模式开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
     want=None（没给 --event）：保持游戏现状，只读当前一帧记日志，不点。
     点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮一律不点）、
     要开活动模式但这一期没有开关：停下写原因，不开局。"""
@@ -222,7 +222,7 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
         sw = read_event_switch(rt.screen.shot())
         state = sw[0] if sw is not None else None
         logger.info(
-            "H.I.F イベントモード：没指定，保持游戏现状（%s）",
+            "H.I.F 活动模式：没指定，保持游戏现状（%s）",
             {True: "开", False: "关", None: "没读出 / 没有开关"}[state],
         )
         return state
@@ -234,13 +234,13 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             if st["tapped_at"] is None:
                 return None  # H.I.F 页上叠着框（公告等）：不点开关，等框没了再读（中断层会关认得的框）
             title = (f.dialog or {}).get("title") or "认不出标题"
-            raise ResumeBlocked(f"点了「イベントモード」开关后弹了框（{title}），框里的按钮没点，停下，没开局")
+            raise ResumeBlocked(f"点了活动模式开关后弹了框（{title}），框里的按钮没点，停下，没开局")
         sw = read_event_switch(f)
         if sw is None:
             st["absent"] = st["absent"] + 1 if _on_hif_page(f) else 0
             if st["absent"] >= EVENT_ABSENT_FRAMES:
                 if st["tapped_at"] is not None:
-                    raise ResumeBlocked("点了「イベントモード」开关后 H.I.F 页上的开关不见了，停下，没开局")
+                    raise ResumeBlocked("点了活动模式开关后 H.I.F 页上的开关不见了，停下，没开局")
                 return "absent"
             return None
         st["absent"] = 0
@@ -255,23 +255,23 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             return None
         if st["taps"] >= EVENT_TAPS:
             raise ResumeBlocked(
-                f"「イベントモード」开关点了 {st['taps']} 次还是{'关' if want else '开'}着，切不到{word}，停下，没开局"
+                f"活动模式开关点了 {st['taps']} 次还是{'关' if want else '开'}着，切不到{word}，停下，没开局"
             )
-        logger.info("H.I.F イベントモード：现在%s，点开关切到%s", "开" if state else "关", word)
+        logger.info("H.I.F 活动模式：现在%s，点开关切到%s", "开" if state else "关", word)
         rt.device.tap(x, y)
         st["taps"] += 1
         st["tapped_at"] = rt.clock()
         return None
 
-    r = rt.drive(step, timeout, f"イベントモード切到{word}", progress_text=f"切换活动模式（{word}）")
+    r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
     if r == "absent":
         if want:
             raise ResumeBlocked(
-                "H.I.F 页上没读到「イベントモード」开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
+                "H.I.F 页上没读到活动模式开关（不在活动期间，或认不出），开不了活动模式，停下，没开局"
             )
-        logger.info("H.I.F イベントモード：页上没有开关（不在活动期间），按普通模式开局")
+        logger.info("H.I.F 活动模式：页上没有开关（不在活动期间），按普通模式开局")
         return None
-    logger.info("H.I.F イベントモード：已%s", word)
+    logger.info("H.I.F 活动模式：已%s", word)
     return r
 
 
@@ -1009,7 +1009,7 @@ def _new_produce(rt, mode: str, *, event: bool | None = None, **prep) -> None:
     except ResumeBlocked as e:
         if mode == "main" and event_on and "没完成" in str(e):  # 只补超时：AP / 危险点击等别的停下原因照原样
             e.args = (
-                f"{e}；活动模式开着：可能是「本戦」按钮是灰的（没有活动模式下打出的选拔回忆，活动模式本战只能用它），"
+                f"{e}；活动模式开着：可能是本战按钮是灰的（没有活动模式下打出的选拔回忆，活动模式本战只能用它），"
                 "先打活动模式的选拔，或改用普通模式",
             )
         raise

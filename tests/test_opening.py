@@ -1163,7 +1163,7 @@ def test_set_event_mode_waits_for_hif_page(monkeypatch):
 def test_set_event_mode_no_switch(monkeypatch):
     """H.I.F 页上没有开关（不在活动期间）：要开活动模式就停下写原因；要普通模式就照常往下走。"""
     rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
-    with pytest.raises(ResumeBlocked, match="没读到「イベントモード」开关"):
+    with pytest.raises(ResumeBlocked, match="没读到活动模式开关"):
         opening.set_event_mode(rt, True)
     assert rt.raw_device.taps == []
     rt, _ = rig(monkeypatch, [ev_frame(None, label=False)])
@@ -1173,7 +1173,7 @@ def test_set_event_mode_no_switch(monkeypatch):
 def test_set_event_mode_tap_did_not_take(monkeypatch):
     """点了开关一直不变：最多点 EVENT_TAPS 次，然后停下写原因（不开局）。"""
     rt, _ = rig(monkeypatch, [ev_frame("OFF")])
-    with pytest.raises(ResumeBlocked, match="イベントモード"):
+    with pytest.raises(ResumeBlocked, match="活动模式开关"):
         opening.set_event_mode(rt, True)
     assert len(rt.raw_device.taps) == opening.EVENT_TAPS
 

@@ -18,7 +18,7 @@ const eventFinalsNote = "活动模式本战只能用活动模式下打出的选�
 const eventFollowNote = "选拔后直接进本战时跟着选拔那一局"
 
 // eventLabel 是开局页上的选项名。
-const eventLabel = "活动模式（イベントモード）"
+const eventLabel = "活动模式"
 
 // useEvent 是现在选的「活动模式」（没选过 = 普通模式）。
 func (ss *searchState) useEvent() bool {
@@ -39,7 +39,7 @@ func (ss *searchState) drawEvent(c *ui.Context, h plugin.Host, finals bool) {
 	on := ss.useEvent()
 	ui.Row(c).Key("event").Children(func() {
 		ui.Checkbox(c, &on, eventLabel)
-	}).Tooltip("H.I.F 页的「イベントモード」开关：勾上切到 ON，不勾切到 OFF。活动期间才有这个开关；勾上但游戏里没有开关、或切不过去时停下，不开局。")
+	}).Tooltip("游戏 H.I.F 页上的活动模式开关：勾上 = 打开，不勾 = 关上。活动期间才有这个开关；勾上但游戏里没有开关、或切不过去时停下，不开局。")
 	if on != ss.useEvent() {
 		ss.event = &on
 		ss.save()
@@ -60,12 +60,12 @@ func eventRow(kind string, flags map[string]string) ([2]string, bool) {
 		if main {
 			return [2]string{"模式", "活动模式（" + eventFinalsNote + "；" + eventFollowNote + "）"}, true
 		}
-		return [2]string{"模式", "活动模式（イベントモード ON）"}, true
+		return [2]string{"模式", "活动模式"}, true
 	case "off":
 		if main {
-			return [2]string{"模式", "普通模式（イベントモード OFF；" + eventFollowNote + "）"}, true
+			return [2]string{"模式", "普通模式（" + eventFollowNote + "）"}, true
 		}
-		return [2]string{"模式", "普通模式（イベントモード OFF）"}, true
+		return [2]string{"模式", "普通模式"}, true
 	}
 	return [2]string{}, false
 }

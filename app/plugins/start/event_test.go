@@ -81,10 +81,10 @@ func TestEventFinalsNoticeAndRow(t *testing.T) {
 		flags map[string]string
 		want  string
 	}{
-		{map[string]string{"event": "on", "mode": "qualify"}, "活动模式（イベントモード ON）"},
+		{map[string]string{"event": "on", "mode": "qualify"}, "活动模式"},
 		{map[string]string{"event": "on", "mode": "main"}, "活动模式（" + eventFinalsNote + "；" + eventFollowNote + "）"},
-		{map[string]string{"event": "off"}, "普通模式（イベントモード OFF）"},
-		{map[string]string{"event": "off", "mode": "main"}, "普通模式（イベントモード OFF；" + eventFollowNote + "）"},
+		{map[string]string{"event": "off"}, "普通模式"},
+		{map[string]string{"event": "off", "mode": "main"}, "普通模式（" + eventFollowNote + "）"},
 	} {
 		if row, ok := eventRow("hif", c.flags); !ok || row != [2]string{"模式", c.want} {
 			t.Errorf("确认卡 %v：%v %v", c.flags, row, ok)
