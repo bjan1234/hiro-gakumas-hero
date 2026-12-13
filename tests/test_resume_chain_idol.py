@@ -8,7 +8,6 @@ import time
 
 from hiro.cli import jobs
 
-
 HIRO = "i_card-skin-shro-3-007"
 CHINA = "i_card-skin-kcna-3-019"
 
