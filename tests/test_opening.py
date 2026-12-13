@@ -1249,6 +1249,23 @@ def test_read_event_switch_merged_on_samples_switch_not_background():
     assert opening.read_event_switch(f) == (True, opening.EVENT_TAP_FIXED)
 
 
+def test_set_event_mode_unreadable_frame_breaks_confirm(monkeypatch):
+    """点完后 ON、读不出、ON：中间夹着读不出的帧，不算连着两帧 ON，要再读到一帧 ON 才算切好（CodeRabbit 12-10）。"""
+    after = [ev_frame("ON"), ev_frame("ON", orange=False), ev_frame("ON"), ev_frame("ON")]
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: list(after))
+    seen = []
+    inner = rt.screen.shot
+
+    def shot():
+        f = inner()
+        seen.append(f)
+        return f
+
+    rt.screen.shot = shot
+    assert opening.set_event_mode(rt, True) is True
+    assert any(f is after[3] for f in seen)
+
+
 def test_set_event_mode_second_tap_after_wait(monkeypatch):
     """第一次点没生效：等 EVENT_TAP_WAIT_S 再点第二次，第二次生效就算切好。"""
 

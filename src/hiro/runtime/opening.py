@@ -216,7 +216,8 @@ def read_event_switch(f) -> tuple[bool | None, tuple[int, int]] | None:
 def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> bool | None:
     """在 H.I.F 页把活动模式开关切到 want（True 开 / False 关），点「選抜試験 / 本戦」之前调。返回读到的开关状态，没有开关 None。
     want=None（没给 --event）：保持游戏现状，只读当前一帧记日志，不点。
-    点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮一律不点）、
+    点开关后等它变过来（连着两帧读到）；点 EVENT_TAPS 次还没变、点了以后弹框（没见过，框里按钮不点；
+    通信错误框照常由中断层点「リトライ」重发，之后接着读开关）、
     要开活动模式但这一期没有开关：停下写原因，不开局。"""
     if want is None:
         sw = read_event_switch(rt.screen.shot())
@@ -237,6 +238,7 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
             raise ResumeBlocked(f"点了活动模式开关后弹了框（{title}），框里的按钮没点，停下，没开局")
         sw = read_event_switch(f)
         if sw is None:
+            st["same"] = 0  # 连着两帧才算切好：中间夹一帧没读到开关就重新数
             st["absent"] = st["absent"] + 1 if _on_hif_page(f) else 0
             if st["absent"] >= EVENT_ABSENT_FRAMES:
                 if st["tapped_at"] is not None:
@@ -246,7 +248,8 @@ def set_event_mode(rt, want: bool | None, *, timeout: float = EVENT_TIMEOUT) -> 
         st["absent"] = 0
         state, (x, y) = sw
         if state is None:
-            return None  # 切换动画中 / 字和底色对不上：下一拍再看
+            st["same"] = 0
+            return None  # 切换动画中 / 字和底色对不上：下一拍再看（连着两帧要重新数）
         if state is want:
             st["same"] += 1
             return state if st["tapped_at"] is None or st["same"] >= 2 else None
