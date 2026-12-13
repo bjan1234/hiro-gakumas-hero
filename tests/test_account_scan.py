@@ -10,7 +10,7 @@ import pytest
 
 PROFILE = Path(__file__).with_name("fixtures") / "pages" / "profile-account2.png"
 
-# 11-25 账号 2 プロフィール页的 OCR 框（实机）
+# 11-25 プロフィール页的 OCR 框（实机）
 PROFILE_BOXES = [("%プロフィール", 0.9, (24, 36, 233, 79)), ("花子", 0.9, (54, 147, 113, 179)),
                  ("P-ID QWER5678", 0.9, (43, 543, 236, 564)), ("誕生日", 0.9, (329, 543, 389, 564)),
                  ("花子", 0.9, (65, 629, 128, 661)), ("PLV 65", 0.9, (65, 684, 153, 710))]  # fmt: skip
@@ -21,9 +21,9 @@ def test_parse_profile():
 
 
 def test_parse_profile_id_in_separate_box():
-    boxes = [("P-ID", 0.9, (43, 543, 90, 564)), ("LHLB56ZP", 0.9, (100, 543, 236, 564)),
+    boxes = [("P-ID", 0.9, (43, 543, 90, 564)), ("ZXCV9012", 0.9, (100, 543, 236, 564)),
              ("プロデューサー", 0.9, (65, 629, 260, 661)), ("PLv 15", 0.9, (65, 684, 153, 710))]  # fmt: skip
-    assert account_scan.parse_profile(boxes) == {"producer_id": "LHLB56ZP", "name": "プロデューサー"}
+    assert account_scan.parse_profile(boxes) == {"producer_id": "ZXCV9012", "name": "プロデューサー"}
 
 
 def test_parse_profile_not_profile_page():
@@ -128,7 +128,7 @@ def _fake_run_env(monkeypatch, goto_home):
 
 
 def test_run_recovers_from_date_change(monkeypatch):
-    """12-09 DMM 账号 1 读账号 ad3f：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败。
+    """12-09 DMM 读账号 ad3f：游戏停在「日付変更」框，goto_home 抛 DateChanged 没人接，读首页数值直接失败。
     现在回标题再进首页（nav.recover_date_change_home），从头再读一遍。"""
     from hiro.loop.date_change import DateChanged
     from hiro.runtime import nav
