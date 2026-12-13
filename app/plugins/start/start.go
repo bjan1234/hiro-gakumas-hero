@@ -520,6 +520,9 @@ func (s *state) explain(h plugin.Host, cat *common.Catalog, p hiroapi.Pending) (
 	if row, ok := examSearchRow(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
+	if row, ok := eventRow(r.Kind, r.Flags); ok {
+		e.Rows = append(e.Rows, row)
+	}
 	if row, ok := boostRowFor(r.Kind, r.Flags); ok {
 		e.Rows = append(e.Rows, row)
 	}
@@ -644,6 +647,9 @@ func (s *state) panel(c *ui.Context, h plugin.Host) {
 		}
 		s.diff = min(s.diff, len(names)-1)
 		ui.Segmented(c, &s.diff, names...)
+	}
+	if m.id == "hif" && !s.resume {
+		s.search.drawEvent(c, h, s.hifMain == 1)
 	}
 	if produce && !s.resume {
 		s.search.drawBoost(c, h, m.id == "hif" && s.hifMain == 1)
@@ -927,6 +933,9 @@ func (s *state) args() ([]string, string) {
 		return a, "继续 " + m.name + "（" + s.pick.Chosen.Name + "）"
 	}
 	a = append(a, s.search.boostArgs()...)
+	if m.id == "hif" {
+		a = append(a, s.search.eventArgs()...)
+	}
 	if len(m.diffs) > 0 {
 		a = append(a, "--difficulty", m.diffs[min(s.diff, len(m.diffs)-1)])
 	}
