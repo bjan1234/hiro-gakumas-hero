@@ -8,7 +8,6 @@ import time
 
 from hiro.cli import jobs
 
-import pytest
 
 HIRO = "i_card-skin-shro-3-007"
 CHINA = "i_card-skin-kcna-3-019"
@@ -37,11 +36,16 @@ def test_resume_chain_same_idol_still_chains(tmp_path):
     assert out == {"trace": f"{base}-r1"}
 
 
-@pytest.mark.master  # 偶像名来自主数据
-def test_resume_titles_name_the_idol():
-    """接着打的任务标题带偶像名（12-10：原来只写「继续 H.I.F 培育」，看不出这局打的是谁）。"""
+def test_resume_titles_name_the_idol(tmp_path, monkeypatch):
+    """接着打的任务标题带偶像名（12-10：原来只写「继续 H.I.F 培育」，看不出这局打的是谁）。
+    偶像名来自资料库：在临时 HIRO_HOME 里写一份最小的，不读开发机缓存、不下载。"""
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path))
+    cat = tmp_path / "catalog"
+    cat.mkdir()
+    zh = {"idols": {CHINA.replace("i_card-skin-", "i_card-"): {"name": "测试千奈"}}}
+    (cat / "catalog.zh.json").write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     name = jobs.idol_name(CHINA)
-    assert name and name != CHINA
+    assert name == "测试千奈"
     hif = jobs._hif_summary({"command": "resume", "idol": CHINA, "mode": "main"})
     assert hif.startswith("继续 H.I.F 培育") and name in hif
     assert "活动模式" not in hif
