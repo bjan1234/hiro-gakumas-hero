@@ -396,8 +396,13 @@ def main_attr_basis(state: ProduceState) -> tuple[str | None, str]:
         return state.main_attr, "运行配置指定"
     counts = support_counts(state)
     if counts and any(counts.values()):
-        best = max(ATTRS, key=lambda a: (counts[a], growth(state, a)))
-        return best, "支援卡编成 " + " / ".join(f"{a} {counts[a]}" for a in ATTRS)
+        basis = "支援卡编成 " + " / ".join(f"{a} {counts[a]}" for a in ATTRS)
+        top = [a for a in ATTRS if counts[a] == max(counts.values())]
+        if len(top) > 1 and any(not (state.growth_permil or {}).get(a) for a in top):
+            # 张数并列、要靠成长率分，成长率又没读全：按 1000 占位分会默认选 ATTRS 里靠前的（Vo），同下面不知道就说不知道
+            return None, basis + "并列、成长率没读全，主属性未知"
+        best = max(top, key=lambda a: growth(state, a))
+        return best, basis
     if any(not (state.growth_permil or {}).get(a) for a in ATTRS):
         # 成长率没读全：三项按 1000 同分会默认选第一个（Vo），当成依据会让「只上主属性」规则直接定。不知道就说不知道
         return None, "支援卡未识别、成长率也没读全，主属性未知"

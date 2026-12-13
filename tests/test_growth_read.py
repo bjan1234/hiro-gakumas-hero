@@ -124,6 +124,22 @@ def test_main_attr_unknown_without_growth():
     assert main_attr_basis(ps)[0] == "Da"
 
 
+def test_main_attr_support_tie_without_growth_is_unknown(monkeypatch):
+    """支援卡张数并列（Vo 2 / Da 2）、成长率缺 Vo：不按 1000 占位分出 Vo，主属性未知；有明确多数时照用多数（12-13 审查）。"""
+    from hiro.state import context
+    from hiro.state.produce import ProduceState
+
+    ps = ProduceState.__new__(ProduceState)
+    ps.main_attr, ps.growth_permil = None, {"Da": 1510, "Vi": 1371}
+    monkeypatch.setattr(context, "support_counts", lambda state: {"Vo": 2, "Da": 2, "Vi": 1})
+    assert context.main_attr_basis(ps)[0] is None
+    ps.growth_permil = {"Vo": 1200, "Da": 1510, "Vi": 1371}
+    assert context.main_attr_basis(ps)[0] == "Da"  # 读全了：并列按成长率
+    ps.growth_permil = {"Da": 1510}
+    monkeypatch.setattr(context, "support_counts", lambda state: {"Vo": 3, "Da": 2, "Vi": 0})
+    assert context.main_attr_basis(ps)[0] == "Vo"  # 明确多数不看成长率
+
+
 def _pill(text: str, w: int = 86, h: int = 30):
     """合成的成长率药丸：灰底上的半透明深色圆角条、左边粉色箭头、游戏字体白字（字高约 14 像素，和 720 宽画面一致）。"""
     from hiro.vision import assets
