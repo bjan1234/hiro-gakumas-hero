@@ -106,3 +106,46 @@ def test_choose_regular_on_legend_page_switches_back(monkeypatch):
     rt, _ = rig(monkeypatch, [_legend_page()], on_tap=on_tap)
     ns.choose_difficulty(rt, "pro", words=hajime.DIFFICULTY_WORDS["pro"])
     assert rt.raw_device.taps == [ns.HAJIME_SWITCH, (494, 881)]
+
+
+def test_event_switch_after_hajime_flip_before_difficulty(monkeypatch):
+    """活动模式开关在点「初 ⇄」换到对的那一种初之后、点难度之前切：换页前读到的是上一页的开关。"""
+    from hiro.runtime import opening
+
+    order = []
+
+    def on_tap(taps):
+        order.append(("tap", taps[-1]))
+        return [_legend_page()] if taps[-1] == ns.HAJIME_SWITCH else [frame(STEP1)]
+
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: order.append(("event", want, scenario)))
+    rt, _ = rig(monkeypatch, [_regular_page()], on_tap=on_tap)
+    ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
+    assert order == [("tap", ns.HAJIME_SWITCH), ("event", True, "hajime"), ("tap", (360, 880))]
+
+
+def test_no_event_switch_unless_asked(monkeypatch):
+    """没要 set_event（旧调用方）：不碰活动模式开关。"""
+    from hiro.runtime import opening
+
+    monkeypatch.setattr(opening, "set_event_mode", lambda *a, **k: pytest.fail("不该切开关"))
+    rt, _ = rig(monkeypatch, [_legend_page()], on_tap=lambda taps: [frame(STEP1)])
+    ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS)
+    assert rt.raw_device.taps == [(360, 880)]
+
+
+@pytest.mark.parametrize("event_on,mentioned", [(True, True), (False, False)])
+def test_timeout_after_event_switch_mentions_event_mode(monkeypatch, event_on, mentioned):
+    """切完开关后第二轮找难度按钮超时：活动模式开着时停机原因里写明（活动模式下按钮可能换了位置 / 少了一档）。"""
+    from hiro.runtime import opening
+
+    def fake_event(rt, want, scenario):
+        blank = frame({})
+        rt.screen.shot = lambda: blank  # 切完以后画面上找不到难度按钮
+        return event_on
+
+    monkeypatch.setattr(opening, "set_event_mode", fake_event)
+    rt, _ = rig(monkeypatch, [_legend_page()])
+    with pytest.raises(ResumeBlocked) as e:
+        ns.choose_difficulty(rt, "legend", 5.0, words=LEGEND_WORDS, mode="hajime", event=event_on, set_event=True)
+    assert ("活动模式开着" in str(e.value)) is mentioned
