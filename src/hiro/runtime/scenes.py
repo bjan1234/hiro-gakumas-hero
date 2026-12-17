@@ -127,7 +127,7 @@ def live_start(rt, frame) -> bool:
     done = live_mode.driver().step(
         img.shape[1], img.shape[0], items(frame), lambda x, y: rt.device.tap(x, max(0, y - dy)), shoot, img=img
     )
-    return done is not None and done != "watched"
+    return done is not None and done not in ("watched", "noted")
 
 
 def commu_skip(rt, frame) -> bool:

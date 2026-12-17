@@ -198,7 +198,7 @@ def _intro_ends(advance: Callable[[], object], texts: Callable[[], list], sleep,
         if cur is not None and is_commu(cur) and not is_unread_dialog(cur):
             break
         if clock() - t0 >= INTRO_BAR_WAIT_S:
-            logger.info("未读剧情：授業开场点之前画面不是剧情（确认框还在？），不点，照常等人")
+            logger.info("未读剧情：授業开场点之前画面不是剧情（确认框还在？），不点，照常等人")  # 不算降级
             return False
         sleep(INTRO_POLL_S)
     before = dialog_text(cur)
