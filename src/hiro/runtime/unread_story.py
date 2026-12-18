@@ -316,6 +316,20 @@ def _show_game(env: Mapping[str, str], why: str = "未读剧情") -> None:
         logger.warning("%s：挪游戏窗口失败：%r", why, e)
 
 
+def _is_intro(intro: Callable[[], bool]) -> bool:
+    """intro() 出了普通异常（截图 / OCR）：当不是授業开场，照常通知等人（#654 CodeRabbit：原来整个 handle 抛出去，跳过等人）。
+    停机 / 日切换 / 设备没了这类主循环兜底也不接的照样往外抛。"""
+    from hiro.runtime.loop import _pass_through
+
+    try:
+        return bool(intro())
+    except _pass_through():
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.warning("未读剧情：判授業开场时截图 / 识别出错（%r），按剧情暂停等人", e)  # 不算降级：退回原来的停下等人
+        return False
+
+
 def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts: Callable[[], list],
            snap: Callable[[], object] | None = None,
            sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
@@ -331,7 +345,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
         confirm()
         return "skipped"
     cancel()
-    if intro is not None and advance is not None and intro():
+    if intro is not None and advance is not None and _is_intro(intro):
         if _intro_ends(advance, texts, sleep, clock):
             logger.info("未读剧情：授業开场，点一下就结束了（只是提示，不是剧情），不暂停")
             return "intro"
