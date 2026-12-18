@@ -128,13 +128,11 @@ def choose_difficulty(
         if btn is not None:
             if state["event_pending"]:
                 return "event"  # 到了对的那一页：先出去切活动模式开关，回来再点难度
-            if set_event and event is not None and (sw := opening.read_event_switch(f, mode)) is not None:
-                # 切好之后、点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：回去再切。读不清时沿用刚才核对的结果
-                if sw[0] is not None and sw[0] is not event:
-                    logger.warning(
-                        "剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关"
-                    )
-                    return "event"
+            # 切好之后、点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：回去再切。读不清时沿用刚才核对的结果
+            sw = opening.read_event_switch(f, mode) if set_event and event is not None else None
+            if sw is not None and sw[0] is not None and sw[0] is not event:
+                logger.warning("剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关")
+                return "event"
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
