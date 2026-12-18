@@ -290,8 +290,15 @@ def set_event_mode(rt, want: bool | None, *, scenario: str = "hif", timeout: flo
     try:
         r = rt.drive(step, timeout, f"活动模式切到{word}", progress_text=f"切换活动模式（{word}）")
     except ResumeBlocked as e:
-        if st["unclear"] and "没完成" in str(e):  # 只补超时
-            e.args = (f"{e}；{name} 页上开关那块是橙色但没读到开关字样，分不清开着没有，没点，停下，没开局",)
+        if "没完成" in str(e):  # 只补超时
+            tapped = (
+                st["tapped_at"] is not None
+            )  # 点过开关：游戏里的开关可能已经切了（停机不会撤回），不能写「没点」（#652 审查）
+            if st["unclear"]:
+                did = "点过开关后读不清现在开着没有，没再点；开关可能已经切了" if tapped else "分不清开着没有，没点"
+                e.args = (f"{e}；{name} 页上开关那块是橙色但没读到开关字样，{did}，停下，没开局",)
+            elif tapped:
+                e.args = (f"{e}；点过活动模式开关，游戏里开关可能已经切了，停下，没开局",)
         raise
     if r == "absent":
         if want:

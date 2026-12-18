@@ -149,3 +149,28 @@ def test_timeout_after_event_switch_mentions_event_mode(monkeypatch, event_on, m
     with pytest.raises(ResumeBlocked) as e:
         ns.choose_difficulty(rt, "legend", 5.0, words=LEGEND_WORDS, mode="hajime", event=event_on, set_event=True)
     assert ("活动模式开着" in str(e.value)) is mentioned
+
+
+def test_event_switch_rechecked_before_difficulty_after_takeover(monkeypatch):
+    """#652 CodeRabbit：开关核对完、还没点难度时手动接管，玩家改了开关又把剧本页交回来，原来接着直接点难度。
+    现在点难度前这一帧读得清开关、又和要的对不上：回去再切一次开关，切好再点；读不清时沿用刚才核对的结果。"""
+    from hiro.runtime import opening
+
+    order, reads = [], iter([(False, (454, 763)), (True, (454, 763))])  # 接管回来读到关着（被改了），再切完是开着
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: order.append(("event", want)) or want)
+    monkeypatch.setattr(opening, "read_event_switch", lambda f, scenario="hif": next(reads, (True, (454, 763))))
+    rt, _ = rig(monkeypatch, [_legend_page()], on_tap=lambda taps: order.append(("tap", taps[-1])) or [frame(STEP1)])
+    ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
+    assert order == [("event", True), ("event", True), ("tap", (360, 880))]
+
+
+def test_event_switch_keeps_flipping_stops(monkeypatch):
+    """切好又被改回来，反复几次：停下说明，不点难度、不开局。"""
+    from hiro.runtime import opening
+
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: want)
+    monkeypatch.setattr(opening, "read_event_switch", lambda f, scenario="hif": (False, (454, 763)))
+    rt, _ = rig(monkeypatch, [_legend_page()], on_tap=lambda taps: [frame(STEP1)])
+    with pytest.raises(ResumeBlocked, match="没开局"):
+        ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
+    assert rt.raw_device.taps == []

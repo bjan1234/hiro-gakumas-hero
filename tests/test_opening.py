@@ -1572,3 +1572,16 @@ def test_set_event_mode_hif_text_colour_mismatch_timeout_reason(monkeypatch):
     with pytest.raises(ResumeBlocked) as e:
         opening.set_event_mode(rt, False, timeout=5.0)
     assert rt.raw_device.taps == [] and "没读到开关字样" not in str(e.value)
+
+
+@pytest.mark.parametrize("scenario,logo", [("hajime", "Produce.LogoHajime"), ("nia", "Produce.LogoNia")])
+def test_set_event_mode_unclear_after_tap_does_not_say_not_tapped(monkeypatch, scenario, logo):
+    """#652 审查：先读到 OFF 点了开关，之后一直只读到橙底（状态不明）超时。原来说明里写「没点」，和已经点过一次对不上；
+    现在写明点过开关、之后读不清，开关可能已经切了。照样停下、不开局。"""
+    unclear = [scen_frame("ON", logo, label=False)]
+    rt, _ = rig(monkeypatch, [scen_frame("OFF", logo)], on_tap=lambda taps: unclear)
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, scenario=scenario, timeout=10.0)
+    assert len(rt.raw_device.taps) == 1
+    msg = str(e.value)
+    assert "没点" not in msg and "点过开关" in msg and "可能" in msg and "没开局" in msg

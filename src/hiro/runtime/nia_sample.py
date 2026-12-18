@@ -78,6 +78,9 @@ def _other_hajime_page(texts, words) -> bool:
     return legend and not any(w in t for t in band for w in ("ギュラー", "ギユラー", "REGULAR"))
 
 
+EVENT_RESETS = 2  # 点难度前发现开关又不对时最多再切几次（接管时被改了）
+
+
 def choose_difficulty(
     rt,
     difficulty: str,
@@ -125,6 +128,13 @@ def choose_difficulty(
         if btn is not None:
             if state["event_pending"]:
                 return "event"  # 到了对的那一页：先出去切活动模式开关，回来再点难度
+            if set_event and event is not None and (sw := opening.read_event_switch(f, mode)) is not None:
+                # 切好之后、点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：回去再切。读不清时沿用刚才核对的结果
+                if sw[0] is not None and sw[0] is not event:
+                    logger.warning(
+                        "剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关"
+                    )
+                    return "event"
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
@@ -156,15 +166,22 @@ def choose_difficulty(
             rt.sleep(1.5)
         return None
 
-    if rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度") == "event":
+    if rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度") != "event":
+        return
+    for _ in range(EVENT_RESETS + 1):
         event_on = opening.set_event_mode(rt, event, scenario=mode)
         state["event_pending"] = False
         try:
-            rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度")
+            if rt.drive(step, timeout, f"进 {difficulty}", progress_text="选择培育难度") != "event":
+                return
         except ResumeBlocked as e:
             if event_on and "没完成" in str(e):  # 只补超时：AP / 锁住等别的停下原因照原样
                 e.args = (f"{e}；活动模式开着：活动模式下难度按钮可能换了位置或少了一档，可以改用普通模式试试",)
             raise
+    raise ResumeBlocked(
+        f"活动模式开关切到{'开' if event else '关'}之后、点难度之前又变了，切了 {EVENT_RESETS + 1} 次都这样，停下，没开局"
+        "（游戏里开关可能已经切过）"
+    )
 
 
 def new_produce(rt, difficulty: str, *, event: bool | None = None, **prep) -> None:
