@@ -100,7 +100,15 @@ def choose_difficulty(
     from hiro.state import unlocks
 
     words = words or DIFFICULTY_WORDS[difficulty]
-    state = {"refilled": False, "taps": 0, "hint": None, "switched": None, "switches": 0, "event_pending": set_event}
+    state = {
+        "refilled": False,
+        "taps": 0,
+        "hint": None,
+        "switched": None,
+        "switches": 0,
+        "event_pending": set_event,
+        "mismatch": 0,
+    }
 
     feature = f"features.difficulty.{mode}.{difficulty}"
 
@@ -128,11 +136,20 @@ def choose_difficulty(
         if btn is not None:
             if state["event_pending"]:
                 return "event"  # 到了对的那一页：先出去切活动模式开关，回来再点难度
-            # 切好之后、点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：回去再切。读不清时沿用刚才核对的结果
-            sw = opening.read_event_switch(f, mode) if set_event and event is not None else None
+            # 切好之后、第一次点难度之前开关又不对了（手动接管时被改了，drive 接管回来重新截图接着走）：连着 2 帧对不上才回去再切。
+            # 只在还没点过难度、画面上没弹框时看（点过之后的过渡帧 / AP 不足框会把开关那块压暗，单帧会误判）；读不清沿用刚才核对的结果
+            recheck = set_event and event is not None and not state["taps"] and not getattr(f, "has_dialog", False)
+            sw = opening.read_event_switch(f, mode) if recheck else None
             if sw is not None and sw[0] is not None and sw[0] is not event:
-                logger.warning("剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关")
-                return "event"
+                state["mismatch"] += 1
+                if state["mismatch"] >= 2:
+                    state["mismatch"] = 0
+                    logger.warning(
+                        "剧本页难度：点之前开关又是%s的（接管时改过？），回去再切一次", "开" if sw[0] else "关"
+                    )
+                    return "event"
+                return None
+            state["mismatch"] = 0
             if state["taps"] >= LOCKED_AFTER_TAPS:
                 # 11-25 初 プロ：按钮带锁，点了不进第 1 步。锁图标和按钮外圈都是白线，像素判据分不开，按点击次数停
                 hint = state["hint"] or _unlock_hint(f)
@@ -177,8 +194,8 @@ def choose_difficulty(
                 e.args = (f"{e}；活动模式开着：活动模式下难度按钮可能换了位置或少了一档，可以改用普通模式试试",)
             raise
     raise ResumeBlocked(
-        f"活动模式开关切到{'开' if event else '关'}之后、点难度之前又变了，切了 {EVENT_RESETS + 1} 次都这样，停下，没开局"
-        "（游戏里开关可能已经切过）"
+        f"点难度之前读到活动模式开关和要的（{'开' if event else '关'}）不一样，重新核对了 {EVENT_RESETS + 1} 次还是这样"
+        "（接管时被改了，或者开关读不稳），停下，没开局（游戏里开关可能已经切过）"
     )
 
 

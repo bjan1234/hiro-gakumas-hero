@@ -1585,3 +1585,12 @@ def test_set_event_mode_unclear_after_tap_does_not_say_not_tapped(monkeypatch, s
     assert len(rt.raw_device.taps) == 1
     msg = str(e.value)
     assert "没点" not in msg and "点过开关" in msg and "可能" in msg and "没开局" in msg
+
+
+def test_set_event_mode_timeout_after_tap_says_switch_may_have_changed(monkeypatch):
+    """点过开关、之后一直读不到开关（不是橙底读不清）超时：说明里补一句开关可能已经切了（停机不会撤回）。"""
+    rt, _ = rig(monkeypatch, [ev_frame("OFF")], on_tap=lambda taps: [frame({})])
+    with pytest.raises(ResumeBlocked) as e:
+        opening.set_event_mode(rt, True, timeout=3.0)
+    msg = str(e.value)
+    assert len(rt.raw_device.taps) == 1 and "可能已经切了" in msg and "没点" not in msg and "没开局" in msg

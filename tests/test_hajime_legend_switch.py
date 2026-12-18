@@ -156,7 +156,10 @@ def test_event_switch_rechecked_before_difficulty_after_takeover(monkeypatch):
     现在点难度前这一帧读得清开关、又和要的对不上：回去再切一次开关，切好再点；读不清时沿用刚才核对的结果。"""
     from hiro.runtime import opening
 
-    order, reads = [], iter([(False, (454, 763)), (True, (454, 763))])  # 接管回来读到关着（被改了），再切完是开着
+    order, reads = (
+        [],
+        iter([(False, (454, 763))] * 2 + [(True, (454, 763))]),
+    )  # 接管回来连着 2 帧读到关着（被改了），再切完是开着
     monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: order.append(("event", want)) or want)
     monkeypatch.setattr(opening, "read_event_switch", lambda f, scenario="hif": next(reads, (True, (454, 763))))
     rt, _ = rig(monkeypatch, [_legend_page()], on_tap=lambda taps: order.append(("tap", taps[-1])) or [frame(STEP1)])
@@ -174,3 +177,17 @@ def test_event_switch_keeps_flipping_stops(monkeypatch):
     with pytest.raises(ResumeBlocked, match="没开局"):
         ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
     assert rt.raw_device.taps == []
+
+
+def test_event_recheck_single_odd_frame_or_after_tap_is_ignored(monkeypatch):
+    """复核要连着 2 帧对不上：单独一帧读成关着（过渡帧压暗开关那块）不回去切；点过难度之后不再复核。"""
+    from hiro.runtime import opening
+
+    order, reads = [], iter([(False, (454, 763)), (True, (454, 763))])
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: order.append(("event", want)) or want)
+    monkeypatch.setattr(opening, "read_event_switch", lambda f, scenario="hif": next(reads, (False, (454, 763))))
+    page = _legend_page()
+    # 第一次点完还停在剧本页（之后读开关一直是关着）：不复核、不回去切，照常再点一次难度
+    rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: order.append(("tap", taps[-1])) or ([page, frame(STEP1)] if len(taps) == 1 else [frame(STEP1)]))  # fmt: skip
+    ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
+    assert order == [("event", True), ("tap", (360, 880)), ("tap", (360, 880))]
