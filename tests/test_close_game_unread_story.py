@@ -486,3 +486,28 @@ def test_lesson_intro_waits_for_story_bar_after_cancel(tmp_path):
     """review 2-#2：点完キャンセル那一帧剧情底栏还没淡入，等一会儿认出来再点，不直接当剧情通知。"""
     r = IntroRig(tmp_path, [[("本戦前とっても重要", 1000)], LINE1, STUDY])
     assert r.run() == "intro" and r.calls == ["cancel", "advance"] and r.notes == []
+
+
+def test_lesson_intro_check_error_still_pauses(tmp_path):
+    """#654 CodeRabbit：判授業开场的截图 / OCR 出了普通异常，原来整个 handle 抛出去，跳过通知、等人文件和等待。
+    现在当成不是授業开场：不多点，照常通知等人。设备没了（DeviceError）照样往外抛。"""
+    from hiro.devices.base import DeviceError
+
+    def boom(exc):
+        def f():
+            raise exc
+
+        return f
+
+    r = IntroRig(tmp_path, [LINE1], delete_at=30)
+    r.intro = None
+    r.run = lambda: us.handle(cancel=lambda: r.calls.append("cancel"), confirm=lambda: None, texts=r.texts, sleep=r.sleep,
+                              clock=lambda: r.t, close=lambda what, why: None, notifier=lambda t, b: r.notes.append(t), env=r.env,
+                              intro=boom(ValueError("ocr")), advance=lambda: r.calls.append("advance"))  # fmt: skip
+    assert r.run() == "user"
+    assert r.calls == ["cancel"] and r.notes
+    us._allow_until[0] = 0.0  # 删等人文件开的「随后按決定」窗口：清掉，下一次照常走等人
+    with pytest.raises(DeviceError):
+        us.handle(cancel=lambda: None, confirm=lambda: None, texts=r.texts, sleep=r.sleep, clock=lambda: r.t,
+                  close=lambda what, why: None, notifier=lambda t, b: None, env=r.env,
+                  intro=boom(DeviceError("gone")), advance=lambda: None)  # fmt: skip
