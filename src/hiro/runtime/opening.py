@@ -1119,9 +1119,9 @@ def _assist_start_dialog(f) -> tuple[int, int] | None:
         return None
     for name in ("Common.ButtonConfirm", "Common.ButtonConfirmNoIcon"):
         if (m := nav.find(f, name)) is not None:
-            return tuple(m.rect.center)
+            return (m.rect.center.x, m.rect.center.y)
     b = next((t for t in f.texts if _norm(t.text) == "決定"), None)
-    return tuple(b.rect.center) if b is not None else None
+    return (b.rect.center.x, b.rect.center.y) if b is not None else None
 
 
 def _confirm_assist_start(rt) -> None:
