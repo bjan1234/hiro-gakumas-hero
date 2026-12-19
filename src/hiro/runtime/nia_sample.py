@@ -118,6 +118,7 @@ def choose_difficulty(
                 unlocks.record(feature, unlocks.OPEN)  # 点了这一档进了第 1 步：开放的（档案误记 locked 时改回来）
             return True
         if nav.find(f, "Produce.TextAPInsufficient") is not None:
+            state["mismatch"] = 0
             if state["refilled"]:
                 raise ResumeBlocked("喝过 APドリンク 后仍然 AP 不足，停下")
             r = ap_refill.refill(lambda: rt.screen.shot().img, rt.device.tap, opening._ocr, extra_ap=0, sleep=rt.sleep, clock=rt.clock,
@@ -133,6 +134,9 @@ def choose_difficulty(
             (t for t in f.texts if lo <= t.rect.center.y <= hi and any(w == t.text.replace(" ", "") for w in words)),
             None,
         )
+        if btn is None:
+            # 「连着 2 帧对不上」要真的连着：没认出难度按钮的帧（过渡帧）打断计数（#652 CodeRabbit）
+            state["mismatch"] = 0
         if btn is not None:
             if state["event_pending"]:
                 return "event"  # 到了对的那一页：先出去切活动模式开关，回来再点难度

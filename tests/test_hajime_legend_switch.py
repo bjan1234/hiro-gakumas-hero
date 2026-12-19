@@ -191,3 +191,18 @@ def test_event_recheck_single_odd_frame_or_after_tap_is_ignored(monkeypatch):
     rt, _ = rig(monkeypatch, [page], on_tap=lambda taps: order.append(("tap", taps[-1])) or ([page, frame(STEP1)] if len(taps) == 1 else [frame(STEP1)]))  # fmt: skip
     ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
     assert order == [("event", True), ("tap", (360, 880)), ("tap", (360, 880))]
+
+
+def test_event_recheck_mismatch_not_counted_across_frames_without_button(monkeypatch):
+    """#652 CodeRabbit：「连着 2 帧对不上」要真的连着：中间夹一帧没认出难度按钮（过渡帧），计数清零，不回去再切开关。"""
+    from hiro.runtime import opening
+
+    order, reads = [], iter([(False, (454, 763)), (False, (454, 763))])
+    monkeypatch.setattr(opening, "set_event_mode", lambda rt, want, scenario: order.append(("event", want)) or want)
+    monkeypatch.setattr(opening, "read_event_switch", lambda f, scenario="hif": next(reads, (True, (454, 763))))
+    page = _legend_page()
+    # 第一帧：认出难度、出去切开关；回来：对不上 → 没按钮的帧 → 又对不上 → 读得对 → 点
+    rt, _ = rig(monkeypatch, [page, _legend_page(), frame({}), _legend_page(), _legend_page()],
+                on_tap=lambda taps: order.append(("tap", taps[-1])) or [frame(STEP1)])  # fmt: skip
+    ns.choose_difficulty(rt, "legend", words=LEGEND_WORDS, mode="hajime", event=True, set_event=True)
+    assert order == [("event", True), ("tap", (360, 880))]
