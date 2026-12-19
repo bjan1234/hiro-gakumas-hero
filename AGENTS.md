@@ -189,6 +189,8 @@ PYTHONPATH=src python -m hiro.run_hif new    --mode qualify|main --idol <…> --
 #   点「選抜試験 / 本戦」前读开关（OCR「ON / OFF」+ 橙底核对），不对就点开关、等它变过来；点 2 次还不变、点了弹框（框里按钮不点）、
 #   要开但这一期没有开关（不在活动期间）都停下不开局。活动模式本战只能用活动模式下打出的选拔回忆（没有时「本戦」按钮是灰的，超时停下时写明）。
 #   选拔后直接进本战的开始页不经过 H.I.F 页，--event 不生效（跟着选拔那一局）
+#   初 / N.I.A（hiro.runtime.hajime / nia_sample）也有 --event（12-14）：开关在剧本页，位置、样式和 H.I.F 页一样；
+#   到了对的那一种初（初 / 初 LEGEND）、认出难度按钮后、点它之前切。助手对三个模式都总带 on / off（共用一个勾选）
 PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进行中的培育
 # 选拔打完接着打本战：hiro run start hif --mode qualify --then-main（助手开局页勾「打完选拔接着打本战」）。选拔任务正常结束后服务另开一个本战任务
 #   （run_hif new --mode main --chained：只从结算停下的「H.I.F本戦へ」开始页开，等不到这页 = 选拔没过等，写成结果、不开；日切换回首页后照常从首页进本战）。
