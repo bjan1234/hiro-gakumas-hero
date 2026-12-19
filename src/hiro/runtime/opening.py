@@ -1110,6 +1110,7 @@ def _press_finals_start(rt) -> bool:
 ASSIST_START_TEXT = "アシストモードでプロデュース開始"  # アシストモード开局确认框的正文（按 textnorm.contains 容错）
 ASSIST_WAIT_S = 10.0  # 点「H.I.F本戦へ」后这么久内看有没有弹这个框（12-18 实机：点完 1–4 秒弹出）
 ASSIST_TAPS = 3  # 点了这么多次「決定」框还在：停机，不一直点
+ASSIST_RETAP_S = 2.5  # 点完「決定」等这么久再看（框淡出时正文还读得到，太快会在淡出的框上补点，同 START_RETAP_S）
 
 
 def _assist_start_dialog(f) -> tuple[int, int] | None:
@@ -1137,7 +1138,7 @@ def _confirm_assist_start(rt) -> None:
                 logger.info("本战开局：アシストモード开局确认框，点「決定」%s", pos)
                 rt.device.tap(*pos)
                 taps += 1
-                rt.sleep(1.5)
+                rt.sleep(ASSIST_RETAP_S)
                 continue
             if _in_produce(rt, f):
                 return
