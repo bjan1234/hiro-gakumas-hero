@@ -206,7 +206,7 @@ def test_sort_direction_ignores_stray_pixels_below_arrow():
     每行亮像素照实机帧排：竖线 3、尖 5–8，箭头 rows 11–30，第 41 行 2 个。"""
     import numpy as np
 
-    rows = {**{y: 3 for y in range(11, 25)}, 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3, 41: 2}
+    rows = {**dict.fromkeys(range(11, 25), 3), 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3, 41: 2}
     img = np.zeros((1280, 720, 3), np.uint8)
     x0, y0 = mf.DIR_ICON[0], mf.DIR_ICON[1]
     for dy, w in rows.items():
