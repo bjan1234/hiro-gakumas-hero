@@ -200,6 +200,23 @@ def test_sort_direction_from_icon():
     assert mf.sort_direction(np.zeros((1280, 720, 3), np.uint8)) is None
 
 
+def test_sort_direction_ignores_stray_pixels_below_arrow():
+    """12-20 实机（写编成 6ce2 / 12f1，Windows DMM）：图标是 ↓（新的在前），取样框最底下一行多了 2 个亮像素（按钮下方的白底），
+    离箭头隔了 10 行。原来按「最上 ~ 最下亮行」算箭头长度，尖的位置被拉到中间（0.53），认不出，写编成停在「认不出排序方向」。
+    每行亮像素照实机帧排：竖线 3、尖 5–8，箭头 rows 11–30，第 41 行 2 个。"""
+    import numpy as np
+
+    rows = {**{y: 3 for y in range(11, 25)}, 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3, 41: 2}
+    img = np.zeros((1280, 720, 3), np.uint8)
+    x0, y0 = mf.DIR_ICON[0], mf.DIR_ICON[1]
+    for dy, w in rows.items():
+        img[y0 + dy, x0 + 11 - w // 2 : x0 + 11 - w // 2 + w] = 255
+    assert mf.sort_direction(img) == "desc"
+    flipped = img.copy()  # 上下翻过来（↑ + 杂点在最上面）= asc
+    flipped[y0 : mf.DIR_ICON[3]] = img[y0 : mf.DIR_ICON[3]][::-1]
+    assert mf.sort_direction(flipped) == "asc"
+
+
 def test_apply_slice_flips_to_newest_first():
     """入手排序要新的在前（增量补扫靠它：反了会读到旧回忆就停）。方向不对就点一下按钮，再核对。"""
     p = FakePicker()
