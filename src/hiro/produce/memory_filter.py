@@ -355,8 +355,13 @@ def sort_direction(img) -> str | None:
         return None
     x1, y1, _x2, y2 = DIR_ICON
     g = img[y1:y2, x1 : x1 + 22].min(axis=2) > 200  # 白色像素（三个通道都亮）
-    h = g.shape[0] // 2
-    top, bottom = int(g[:h].sum()), int(g[h:].sum())
+    rows = _arrow_rows(np.nonzero(g.sum(axis=1))[0])
+    if len(rows) == 0:
+        return None
+    # 只数箭头那一段、按它的中点分上下（按钮偏几个像素时圆角外的白底会成整行进取样框，跟着投票会把方向读反，12-20 审查）
+    seg = g[int(rows[0]) : int(rows[-1]) + 1]
+    h = seg.shape[0] // 2
+    top, bottom = int(seg[:h].sum()), int(seg[h:].sum())
     if bottom >= 10 and bottom >= 2 * top:
         return "desc"
     if top >= 10 and top >= 2 * bottom:
@@ -389,7 +394,8 @@ ARROW_GAP = 2  # 箭头那一列亮行之间最多断这么多行还算同一段
 
 
 def _arrow_rows(rows):
-    """亮行里最长的连续一段（断开不超过 ARROW_GAP 行）= 箭头；离得远的零星亮行不算。
+    """亮行里最长的连续一段（断开不超过 ARROW_GAP 行）= 箭头（假设箭头是最长的一段：实机箭头约 20 行，杂点 1–4 行）；
+    离得远的零星亮行不算。
     12-20 实机（Windows DMM，写编成 6ce2 / 12f1）：取样框最底下一行有 2 个亮像素（按钮下方白底），离箭头 10 行，
     原来按最上 ~ 最下亮行算箭头长度，尖的位置被拉到中间，认不出方向。"""
     if len(rows) == 0:

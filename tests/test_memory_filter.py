@@ -940,3 +940,27 @@ def test_first_slice_skips_sort_when_player_already_sorts_by_newest():
     mf.apply_slice(p, "sense:hajime")
     assert p.sort_tab_n == 0 and p.sort_taps == [] and p.sort == "入手"
     assert checked_in(p, 900, 1090) == ["センス"]
+
+
+def _real_arrow(direction, white=()):
+    """按 12-20 实机帧画的箭头：rows 11–30，竖线 3 像素宽，尖 5–8；asc 上下翻过来。white：再加的整行白（左 22 列）。"""
+    import numpy as np
+
+    rows = {**dict.fromkeys(range(11, 25), 3), 25: 6, 26: 8, 27: 7, 28: 7, 29: 5, 30: 3}
+    if direction == "asc":
+        rows = {41 - dy: w for dy, w in rows.items()}
+    img = np.zeros((1280, 720, 3), np.uint8)
+    x0, y0 = mf.DIR_ICON[0], mf.DIR_ICON[1]
+    for dy, w in rows.items():
+        img[y0 + dy, x0 + 11 - w // 2 : x0 + 11 - w // 2 + w] = 255
+    for dy in white:
+        img[y0 + dy, x0 : x0 + 22] = 255
+    return img
+
+
+@pytest.mark.parametrize("direction,white", [("asc", range(37, 42)), ("desc", range(5))])
+def test_sort_direction_white_rows_outside_arrow_do_not_flip(direction, white):
+    """审查：按钮再往上 / 下偏几个像素时，按钮圆角外的白底会成整行进取样框（左 22 列整行白）。
+    上下半亮像素 2 倍的规则原来按整个取样框数，白行跟着投票：↑ 加尖另一头 5 行白读成 desc（不点、按旧的在前写编成），
+    ↓ 反过来读成 asc。现在只数箭头那一段。"""
+    assert mf.sort_direction(_real_arrow(direction, white)) == direction
