@@ -14,6 +14,8 @@
   对话文字逐字打出来也算变化，那只在有人点了之后才发生。
 - 授業开场（左上页签只写「授業」，只是训练员的提示）例外：点キャンセル后再点一下台词框，点完剧情就没了（进了授業三选一）就不等人、
   不通知；进了下一句 / 认不出照常等人（用户 12-16）。真剧情不多点这一下。
+- 突破过场（选拔 / 本战打完的「第N回突破!」，有底栏、没台词）例外：点キャンセル后自己走进结算（右上「審査基準」HUD），不等人、不通知；
+  后面的「〜を削除しました」是结算的一部分（用户 11-24、12-21）。出了台词 / 一直认不出照常等人。这一步不点画面。
 - 等的时间按暂停计（pause_flag.hold），空转看门狗、收尾超时不会把它算成没进展。
 - 进入等待时存一帧到 reports/live/unread/（剧情框位置的校准样本）。
 另外 stop 时开局的「早送り設定」不再打开「未読コミュでも早送り」，「演出スキップ設定」不动剧情类开关（skip_settings）。
@@ -52,6 +54,13 @@ INTRO_CHECK_S = 5.0  # 授業开场点完到授業三选一的过渡时长没有
 INTRO_BAR_WAIT_S = 1.5  # 点キャンセル后等剧情底栏重新认出来最多这么久（确认框淡出、底栏淡入）
 INTRO_SURE = 2  # 连续这么多帧认出游戏页才算授業开场结束（单帧 OCR 漏读剧情底栏时不误判，同 LEFT_POLLS_SURE）
 INTRO_POLL_S = 0.5
+# 选拔 / 本战「第N回突破!」过场也弹未读确认框，但没有台词，自己走进结算。12-21 实机：点キャンセル后约 1 秒就是结算演出；
+# 本机 155 张未读帧里真剧情基本没有「審査基準」；例外：剧情里花 P / 掉体力时 HUD 会盖出来（11-24 おでかけ -50P），台词框还在，
+# 所以还要台词框位置没有台词
+HUD_WORD = "審査基準"
+HUD_MAX_Y = 140  # 右上 HUD 的字中心 y 小于这个（720×1280）
+LINE_Y = (900, 1130)  # 名字条 + 台词的中心 y（720×1280）
+PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；有台词马上判定，不等满
 
 
 class UnreadStoryTimeout(ResumeBlocked):
@@ -230,6 +239,46 @@ def is_commu(texts) -> bool:
     return any(w in t for t in texts for w in FF_WORDS) and any(k in t for t in up for k in BAR_KEYS)
 
 
+def has_hud(items) -> bool:
+    """右上角有「審査基準」HUD、没有剧情底栏：培育的游戏画面，不是剧情。items：[(文字, 中心 y)]。"""
+    return not is_commu(items) and any(
+        not isinstance(it, str) and it[1] < HUD_MAX_Y and _norm(it[0]) == HUD_WORD for it in items
+    )
+
+
+def _line_box(items) -> bool:
+    """台词框的位置有台词（不看底栏）。结算提示「〜を削除しました」也在这一带，不算；背景读出的单个乱字不算。"""
+    text = "".join(_norm(it[0]) for it in items if not isinstance(it, str) and LINE_Y[0] <= it[1] <= LINE_Y[1])
+    if any(w in text for w in GAME_PAGE_WORDS if w.endswith("した")):
+        return False
+    return sum("ぁ" <= ch <= "ヺ" or "一" <= ch <= "鿿" for ch in text) >= 2
+
+
+def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
+    """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是培育 HUD、又没有台词返回 True（突破过场，自己走完了）；
+    出了台词马上返回 False；PASSED_CHECK_S 内都看不出也返回 False。"""
+    from hiro.runtime.loop import _pass_through
+
+    t0, sure = clock(), 0
+    while True:
+        try:
+            cur = texts()
+        except _pass_through():
+            raise
+        except Exception as e:  # noqa: BLE001  截图失败：再看一次
+            logger.info("未读剧情：看是不是突破过场时截图失败：%r", e)
+            cur = None
+        if cur is not None:
+            sure = sure + 1 if has_hud(cur) and not _line_box(cur) and not is_unread_dialog(cur) else 0
+            if sure >= INTRO_SURE:
+                return True
+            if is_commu(cur) and not is_unread_dialog(cur) and dialog_text(cur):
+                return False
+        if clock() - t0 >= PASSED_CHECK_S:
+            return False
+        sleep(INTRO_POLL_S)
+
+
 def has_game_word(texts) -> bool:
     """画面上有明确的游戏页面词（GAME_PAGE_WORDS），不是只靠假名数量猜的。"""
     up = [_norm(t).upper() for t in _texts_only(texts)]
@@ -339,7 +388,8 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     """未读确认框在屏幕上时调。skip 模式 / 刚同意过跳过：点「決定」返回 "skipped"。
     stop 模式：点「キャンセル」，等人；返回 "user"（删了等人文件）/ "left"（剧情页不在了）；超时关游戏并抛 UnreadStoryTimeout。
     intro() 为真（授業开场）且给了 advance（点台词框）：先点一下，点完剧情就没了返回 "intro"（不等人、不通知）；
-    还有下一句就照常等人。真剧情不多点（不跳过第一句）。"""
+    还有下一句就照常等人。真剧情不多点（不跳过第一句）。
+    点キャンセル后没有台词、自己走进结算（突破过场）：返回 "passed"（不等人、不通知）。"""
     env = env if env is not None else os.environ
     if not stopping(env) or allow_skip(clock()):
         confirm()
@@ -350,6 +400,13 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
             logger.info("未读剧情：授業开场，点一下就结束了（只是提示，不是剧情），不暂停")
             return "intro"
         logger.info("未读剧情：授業开场点一下后还有下一句（或认不出），按剧情暂停等人")
+    from hiro.loop.pause_flag import hold
+
+    with hold():
+        passed = _scene_passes(texts, sleep, clock)
+    if passed:
+        logger.info("未读剧情：没有台词、已经回到培育画面（突破过场），不暂停")
+        return "passed"
     _show_game(env)
     path = wait_file(env)
     limit = timeout_s(env)
@@ -366,8 +423,6 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
         "数字小广：遇到未读剧情",
         f"已暂停。看完会自动继续；删掉 {path.name} 就跳过；剧情 {limit:.0f} 秒没推进会关闭游戏。",
     )
-    from hiro.loop.pause_flag import hold
-
     with hold():
         last_change, away, sure, last_text, playing_since = clock(), 0, 0, None, None
         while True:
