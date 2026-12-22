@@ -187,6 +187,38 @@ def test_still_browsing_after_unknown_goes_back_to_waiting(monkeypatch, game, ph
     assert set(rt.raw_device.taps) <= {finish.BLANK_TAP} and len(rt.raw_device.taps) < 10
 
 
+@pytest.mark.parametrize(("wait_s", "at_most"), [("60", 400), ("180", 1000), ("600", 1000)])
+def test_moving_unknown_page_shares_one_limit(monkeypatch, game, photo, wait_s, at_most):
+    """选完后停在会动、又认不出的结算页：几次等人共用一个上限，不会每次重新等满。"""
+    monkeypatch.setenv("HIRO_PHOTO_TIMEOUT_S", wait_s)
+    done = []
+
+    def on_tap(taps):
+        if taps[-1] == (360, 1160):
+            done.append(1)
+        return None
+
+    rt, now = game([frame({}, PHOTO)], on_tap)
+    n = [0]
+
+    def shot():
+        n[0] += 1
+        f = (
+            frame({}, START)
+            if done
+            else frame({}, PHOTO)
+            if n[0] == 1
+            else frame({"Common.ButtonNext": (360, 1160)}, [T("???", 360, 600)])
+        )
+        f.img[:] = n[0] % 3 * 60
+        rt.screen.frame = f
+        return f
+
+    rt.screen.shot = shot
+    photo(rt)
+    assert finish.finish_produce_end(rt, timeout=10**5) is True and now["now"] < at_most
+
+
 def test_unknown_page_after_photo_is_not_stuck(monkeypatch, game, photo):
     """选完后到了认不出的结算页：先只点空白，过一阵照常点按钮，不会卡到超时。"""
     page = frame({"Common.ButtonNext": (360, 1160)}, [T("???", 360, 600)])

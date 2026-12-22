@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from hiro.loop import resume_rules as rr
 from hiro.progress import report as report_progress
@@ -224,7 +225,7 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
     return True
 
 
-def _wait_photo(rt, f) -> str:
+def _wait_photo(rt, f, cap: float) -> str:
     """等人选回忆照片（photo_pick.wait）：文字和画面用同一帧；认不出的画面另存到 reports/live/photo/。"""
     from hiro.runtime import unread_story
 
@@ -237,6 +238,7 @@ def _wait_photo(rt, f) -> str:
     return photo_pick.wait(
         texts=texts,
         image=lambda: last[0].img,
+        cap=cap,
         snap=lambda why: unread_story._save_frame(lambda: last[0].img, "photo"),
     )
 
@@ -262,7 +264,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         return None
 
     def wait_photo(f) -> None:
-        unknown = _wait_photo(rt, f) == "unknown"
+        unknown = _wait_photo(rt, f, t["photo_end"] - time.monotonic()) == "unknown"
         t["hands_off"], t["hands_img"] = (rt.clock() + HANDS_OFF_S if unknown else 0.0), None
 
     def step(f):
@@ -313,13 +315,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             photo_progress("结算：等待你选择回忆照片")
             t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
             # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
-            t["rewait"] = 0
+            t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()  # 重新等人也共用这个上限
             wait_photo(f)
             return None
         if rt.clock() < t.get("hands_off", 0.0):
             if not photo_pick.is_after(texts):  # 可能还开着大图：下面的 ✕ / 「決定」不能替人点
                 last, t["hands_img"] = t.get("hands_img"), f.img
-                if photo_pick._moved(last, f.img) and t["rewait"] < REWAIT_MAX:
+                if photo_pick._moved(last, f.img) and t["rewait"] < REWAIT_MAX and time.monotonic() < t["photo_end"]:
                     t["rewait"] += 1
                     wait_photo(f)
                     return None

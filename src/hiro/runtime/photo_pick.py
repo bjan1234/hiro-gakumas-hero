@@ -53,6 +53,7 @@ LEFT_POLLS = 3  # 看到过保存之后，连续这么多次离开选照片页�
 GONE_MAX_S = 60.0  # 标题不在、又认不出是什么页，画面这么久没动静：返回 "unknown"
 SAVED_FORGET_POLLS = 6  # 看到过保存、却又在选照片页上待了这么多次：没真的走，当没保存过
 TIMEOUT_CAP = 5  # 一直有人在动时，最多等 HIRO_PHOTO_TIMEOUT_S 的这么多倍
+CAP_MAX_S = 900.0  # 上面那个上限再长也不超过 15 分钟（等待秒数本身更长时按等待秒数）
 MOVED = 3.0  # 缩小后的灰度图平均差超过这个 = 画面变了（换了张照片 / 点开大图）
 AUTO_AFTER_S = 300.0  # 用默认照片之后这么久内自动点；你选完之后这么久内再等不重复通知
 
@@ -78,6 +79,12 @@ def timeout_s(env: Mapping[str, str] | None = None) -> float:
         return max(30.0, float((env if env is not None else os.environ).get("HIRO_PHOTO_TIMEOUT_S") or 600))
     except ValueError:
         return 600.0
+
+
+def cap_s(env: Mapping[str, str] | None = None) -> float:
+    """画面一直在动时最多等多久。"""
+    limit = timeout_s(env)
+    return max(limit, min(limit * TIMEOUT_CAP, CAP_MAX_S))
 
 
 def is_photo_page(texts) -> bool:
@@ -142,11 +149,12 @@ def should_wait(texts, env: Mapping[str, str] | None = None, now: float | None =
 
 def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
          notifier: Callable[[str, str], None] | None = None, env: Mapping[str, str] | None = None, image: Callable[[], object] | None = None,
-         snap: Callable[[str], None] | None = None) -> str:  # fmt: skip
+         snap: Callable[[str], None] | None = None, cap: float | None = None) -> str:  # fmt: skip
     """选照片页在屏幕上、should_wait 为真时调。返回 "user"（你选完了）/ "unknown"（不在选照片页了，但认不出是什么页，
     调用方先别点按钮）/ "file"（删了等人文件）/ "timeout"（没人管，用默认）。
     后两种返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方自动点；前两种之后又看到选照片页就再等，不替你点。
-    image() 是 texts() 刚读的那一帧（判断有没有人在动）；snap(原因) 存一帧（标题不在了又认不出时，留着查）。"""
+    image() 是 texts() 刚读的那一帧（判断有没有人在动）；snap(原因) 存一帧（标题不在了又认不出时，留着查）。
+    cap：最多等多久，缺省 cap_s（重新等人时传剩下的时间）。"""
     from hiro.loop.pause_flag import hold
     from hiro.runtime import unread_story
 
@@ -154,6 +162,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
     notifier = notifier or unread_story.notify
     path = unread_story.wait_file(env)
     limit = timeout_s(env)
+    cap = cap_s(env) if cap is None else cap
     unread_story._show_game(env, "选回忆照片")
     msg = (
         f"{time.strftime('%Y-%m-%d %H:%M:%S')} 到了选回忆照片页，已暂停。\n"
@@ -177,7 +186,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
         gone_since: float | None = None
         confirm = saved = False
         last_img, last_kind = image() if image else None, "photo"
-        while clock() - active < limit and clock() - start < limit * TIMEOUT_CAP:
+        while clock() - active < limit and clock() - start < cap:
             sleep(POLL_S)
             if not path.exists():
                 result = "file"
@@ -217,7 +226,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
                 result = "user"
                 logger.warning("选回忆照片：选完了，继续点结算画面")
                 break
-            if clock() - max(gone_since, active) >= GONE_MAX_S or clock() - start >= limit * TIMEOUT_CAP - POLL_S:
+            if clock() - max(gone_since, active) >= GONE_MAX_S or clock() - start >= cap - POLL_S:
                 result = "unknown"
                 logger.warning(
                     "选回忆照片：选照片页 %.0f 秒不在、也认不出是什么页，先只点空白；回到选照片页会接着等",
