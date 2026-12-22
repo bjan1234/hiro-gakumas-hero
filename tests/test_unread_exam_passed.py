@@ -7,11 +7,18 @@
 
 from __future__ import annotations
 
-from hiro.runtime import unread_story as us
+from types import SimpleNamespace as NS
 
+from hiro.loop.errors import ResumeBlocked
+from hiro.runtime import scenes
+from hiro.runtime import unread_story as us
+from hiro.vision.ocr import Box, Text
+
+import numpy as np
 import pytest
 
-BAR = [("SKIP", 1200), ("ログ", 1200), ("AUTO", 1200), ("早送り", 1200)]
+# 底栏的 ▷▷ 图标真实帧上会读成「D」「DD」「C3」
+BAR = [("SKIP", 1200), ("ログ", 1200), ("DD", 1200), ("AUTO", 1200), ("C3", 1200), ("早送り", 1200)]
 DIALOG = [
     ("スキップ確認", 938),
     ("未読のコミュです", 1020),
@@ -21,6 +28,7 @@ DIALOG = [
 ]
 PASSED = [("プロデュースコミュ", 50), ("『H.I.F選抜試験』第2回突破!", 85), *BAR]  # 过场：有底栏、没台词
 RESULT = [("H.I.F選抜試験", 60), ("第2回", 110), ("審査基準", 55), ("45/45", 75), ("試験", 600)]  # 结算演出：有 HUD
+FADING = [("スキップしますか?", 1056), ("キャンセル", 1100), *BAR]
 DELETED = [*RESULT, ("思考の基本と視線の基本を削除しました", 1010)]
 STORY = [("プロデュースコミュ", 50), ("第2回『選抜試験』", 85), ("選抜試験の日が近づいてきました", 1000), *BAR]
 
@@ -64,6 +72,8 @@ class Rig:
         [RESULT, RESULT, DELETED],  # 12-21 实机：点完キャンセル已经是结算演出
         [DIALOG, PASSED, PASSED, RESULT, DELETED],  # 框淡出、过场还没播完
         [RuntimeError("截图失败"), RESULT, RESULT],
+        [[(t.replace("抜", "拔"), y) for t, y in RESULT]] * 2,  # 小窗口下「選抜」会读成「選拔」
+        [FADING, PASSED, RESULT, RESULT],  # 确认框淡出一半：「未読」已读不出、残字和底栏都在，只有一帧，不算台词
     ],
 )
 def test_passed_scene_does_not_pause_or_notify(tmp_path, screens):
@@ -75,16 +85,48 @@ def test_passed_scene_does_not_pause_or_notify(tmp_path, screens):
 
 @pytest.mark.parametrize("before", [[], [DIALOG], [PASSED, PASSED]])
 def test_real_story_still_notifies_right_after_its_first_line(tmp_path, before):
-    """真剧情照常停下、通知；有台词就马上判定，不等满 PASSED_CHECK_S。"""
+    """真剧情照常停下、通知；连续两帧有台词就判定，不等满 PASSED_CHECK_S。"""
     r = Rig(tmp_path, [*before, STORY, STORY, *[DELETED] * 9])
     assert r.run() == "left" and len(r.notes) == 1
-    assert r.noted_at is not None and r.noted_at <= (len(before) + 1) * us.INTRO_POLL_S
+    assert r.noted_at is not None and r.noted_at <= (len(before) + 1) * us.INTRO_POLL_S < us.PASSED_CHECK_S
 
 
 def test_unclear_screen_notifies_after_the_check_window(tmp_path):
     """一直没有台词也没有 HUD（黑屏 / 空场景）：等满时限后照常当剧情停下。"""
     r = Rig(tmp_path, [*[PASSED] * 30, *[DELETED] * 9])
     assert r.run() == "left" and len(r.notes) == 1
+    assert r.noted_at is not None and us.PASSED_CHECK_S <= r.noted_at <= us.PASSED_CHECK_S + us.INTRO_POLL_S
+
+
+def test_stop_request_is_not_swallowed(tmp_path):
+    """看过场时来了停机类异常：照样往外抛，不当成截图失败重试。"""
+    with pytest.raises(ResumeBlocked):
+        Rig(tmp_path, [ResumeBlocked("停")]).run()
+
+
+def test_unread_confirm_returns_to_the_main_loop_without_pausing(monkeypatch, tmp_path):
+    """从确认框处理器走完整条路：只点一下「キャンセル」，不通知、不写等人文件。"""
+
+    def boxes(items):
+        return [Text(t, Box(200, y - 10, 300, y + 10)) for t, y in items]
+
+    shots = [boxes(DIALOG), *[boxes(RESULT)] * 9]
+    taps: list = []
+    monkeypatch.setenv("HIRO_UNREAD_STORY", "stop")
+    monkeypatch.setenv("HIRO_WAIT_FILE", str(tmp_path / "w"))
+    monkeypatch.setattr(us, "_allow_until", [0.0])
+    monkeypatch.setattr(us, "notify", lambda *a: pytest.fail("不该通知"))
+    monkeypatch.setattr(us, "_show_game", lambda *a: pytest.fail("不该进等人"))
+    monkeypatch.setattr(scenes, "screen_texts", lambda img: shots.pop(0) if len(shots) > 1 else shots[0])
+    monkeypatch.setattr("hiro.vision.ocr.screen_texts", scenes.screen_texts)
+    rt = NS(
+        session=None,
+        screen=NS(shot=lambda: NS(img=np.zeros((1280, 720, 3), np.uint8))),
+        device=NS(tap=lambda x, y: taps.append((x, y))),
+        sleep=lambda s: None,
+    )
+    assert scenes.first_run_settings(rt, NS(texts=boxes(DIALOG))) is True
+    assert taps == [(250, 1162)] and not (tmp_path / "w").exists()
 
 
 def test_one_hud_frame_is_not_enough(tmp_path):

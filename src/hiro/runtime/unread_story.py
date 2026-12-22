@@ -61,7 +61,7 @@ HUD_WORD = "審査基準"
 HUD_TAB = "選抜試験"  # 左上页签「H.I.F選抜試験」
 HUD_MAX_Y = 140  # 右上 HUD 的字中心 y 小于这个（720×1280）
 LINE_Y = (900, 1130)  # 名字条 + 台词的中心 y（720×1280）
-PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；有台词马上判定，不等满
+PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；连续两帧有台词就判定，不等满
 
 
 class UnreadStoryTimeout(ResumeBlocked):
@@ -243,8 +243,10 @@ def is_commu(texts) -> bool:
 def has_hud(items) -> bool:
     """选拔后的删卡画面：顶上有「審査基準」HUD 和「H.I.F選抜試験」页签，没有剧情底栏。items：[(文字, 中心 y)]。
     授業 / 外出 / 本戦的 HUD 页签不同，不算（用户 12-21：凑数剧情也不跳）。"""
-    top = [_norm(it[0]) for it in items if not isinstance(it, str) and it[1] < HUD_MAX_Y]
-    return not is_commu(items) and HUD_WORD in top and any(HUD_TAB in t for t in top)
+    from hiro.vision.textnorm import contains
+
+    top = [it[0] for it in items if not isinstance(it, str) and it[1] < HUD_MAX_Y]
+    return not is_commu(items) and all(any(contains(t, w) for t in top) for w in (HUD_WORD, HUD_TAB))
 
 
 def _line_box(items) -> bool:
@@ -257,10 +259,10 @@ def _line_box(items) -> bool:
 
 def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
     """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是选拔的 HUD、又没有台词返回 True（突破过场，自己走完了）；
-    出了台词马上返回 False；PASSED_CHECK_S 内都看不出也返回 False。"""
+    连续 INTRO_SURE 帧有台词返回 False（确认框淡出时的残字只有一帧）；PASSED_CHECK_S 内都看不出也返回 False。"""
     from hiro.runtime.loop import _pass_through
 
-    t0, sure = clock(), 0
+    t0, sure, talk = clock(), 0, 0
     while True:
         try:
             cur = texts()
@@ -273,7 +275,9 @@ def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
             sure = sure + 1 if has_hud(cur) and not _line_box(cur) and not is_unread_dialog(cur) else 0
             if sure >= INTRO_SURE:
                 return True
-            if is_commu(cur) and not is_unread_dialog(cur) and dialog_text(cur):
+            # 不用 dialog_text：它含底栏那一行，▷▷ 图标读成「DD」会把没有台词的过场当成有台词
+            talk = talk + 1 if is_commu(cur) and not is_unread_dialog(cur) and _line_box(cur) else 0
+            if talk >= INTRO_SURE:
                 return False
         if clock() - t0 >= PASSED_CHECK_S:
             return False
