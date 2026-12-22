@@ -8,7 +8,7 @@ LIVE 演出时游戏会自动拍照，演出完是「メモリーにするフォ
 - 不点，写等人文件（同 hiro.runtime.unread_story.wait_file）、发系统通知；DMM 版把游戏窗口挪到屏幕正中；
 - 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
   在保存、之后离开了选照片页 → 删掉等人文件，接着点结算画面。只是选照片页的标题没了不算（12-21：多半是点开了大图，原来 9 秒就当
-  选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满一个上限）→ 返回
+  选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满 TIMEOUT_CAP 倍的时间）→ 返回
   "unknown"，收尾先只点左上角空白（finish.HANDS_OFF_S 秒），免得卡住，也不去点大图上的按钮；
 - 判错了又回到选照片页：接着等你，不自动点，也不再通知一次；
 - 删掉等人文件 = 用默认的那张，程序接着点；
@@ -33,7 +33,7 @@ CONFIRM_WORD = "メモリーとして保存しますか"
 # 认出任一段就算（N50，G3 第 3 轮 11-26 Windows：收尾一直点「次へ」，确认框认不出、没点「決定」，180 秒超时）
 CONFIRM_WORDS = (CONFIRM_WORD, "メモリーとして保存", "保存していないフォト")
 # 选照片页自己的别的字：标题没读到、但这些还在，仍算在选照片页
-PAGE_BUTTONS = ("アルバムに保存", "アルバム保存", "端末保存")
+PAGE_BUTTONS = ("アルバム保存", "端末保存")  # 前一个容错也认「このフォトをアルバムに保存」
 # 选完照片之后会到的页面
 AFTER_WORDS = (
     "ファン数",
@@ -189,8 +189,10 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
                 logger.warning("选回忆照片：等人时截图失败：%r", e)
                 continue
             asking, saving, page = is_photo_confirm(cur), is_saving(cur), on_photo_page(cur)
-            kind = "confirm" if asking else "saving" if saving else "photo" if page else "other"
             img = image() if image else None
+            if getattr(img, "shape", (1, 0))[1] > getattr(img, "shape", (1, 0))[0]:
+                page = True  # 横屏：LIVE 已经播完，只能是照片的大图，还在选
+            kind = "confirm" if asking else "saving" if saving else "photo" if page else "other"
             if kind != last_kind or _moved(last_img, img):
                 active, last_img, last_kind = clock(), img, kind
             if saving and confirm:
@@ -215,7 +217,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
                 result = "user"
                 logger.warning("选回忆照片：选完了，继续点结算画面")
                 break
-            if clock() - max(gone_since, active) >= GONE_MAX_S or clock() - gone_since >= limit:
+            if clock() - max(gone_since, active) >= GONE_MAX_S or clock() - start >= limit * TIMEOUT_CAP - POLL_S:
                 result = "unknown"
                 logger.warning(
                     "选回忆照片：选照片页 %.0f 秒不在、也认不出是什么页，先只点空白；回到选照片页会接着等",

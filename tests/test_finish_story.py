@@ -170,6 +170,23 @@ def test_enlarged_photo_never_gets_a_button_tap(monkeypatch, game, photo):
     assert set(rt.raw_device.taps) <= {finish.BLANK_TAP}
 
 
+def test_still_browsing_after_unknown_goes_back_to_waiting(monkeypatch, game, photo):
+    """大图停了一分多钟、程序开始点空白，人又回来翻：重新等人，不会过一阵去点 ✕ / 「決定」。"""
+
+    def big(v):
+        f = frame(CLOSE, [T("決定", 360, 1160)])
+        f.img[:] = v
+        return f
+
+    still = [big(0)] * 45
+    moving = [big(i // 5 % 2 * 90) for i in range(5, 100)]
+    rt, _ = game([frame({}, PHOTO), *still, *moving, *[frame({}, PHOTO)] * 3, frame({}, START)], None)
+    photo(rt)
+    # 假时钟不扣等人的时间（实机的 active_clock 会扣），上限放宽
+    assert finish.finish_produce_end(rt, timeout=600) is True
+    assert set(rt.raw_device.taps) <= {finish.BLANK_TAP} and len(rt.raw_device.taps) < 10
+
+
 def test_unknown_page_after_photo_is_not_stuck(monkeypatch, game, photo):
     """选完后到了认不出的结算页：先只点空白，过一阵照常点按钮，不会卡到超时。"""
     page = frame({"Common.ButtonNext": (360, 1160)}, [T("???", 360, 600)])

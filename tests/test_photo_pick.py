@@ -128,8 +128,29 @@ def test_browsing_enlarged_photos_is_not_unknown(tmp_path):
 
     r, clk, _ = _run(tmp_path, [PAGE, *[BIG] * 80, OTHER], image=image)
     assert r == "user" and clk.t > 80 * pp.POLL_S
-    r, clk, _ = _run(tmp_path, [PAGE, BIG], image=image, env=_env(tmp_path, HIRO_PHOTO_TIMEOUT_S="180"))
-    assert r == "unknown" and 175 <= clk.t <= 190
+    env = _env(tmp_path, HIRO_PHOTO_TIMEOUT_S="60")  # 助手里等待秒数的缺省值：翻大图超过它也不算
+    r, clk, _ = _run(tmp_path, [PAGE, *[BIG] * 80, OTHER], image=image, env=env)
+    assert r == "user" and clk.t > 80 * pp.POLL_S
+    r, clk, _ = _run(tmp_path, [PAGE, BIG], image=image, env=env)
+    assert r == "unknown" and clk.t == pytest.approx(60 * pp.TIMEOUT_CAP, abs=5)
+
+
+def test_landscape_photo_is_still_choosing(tmp_path):
+    """大图转成横屏：LIVE 早就播完了，横屏的只能是照片，不算离开。"""
+    wide = np.zeros((720, 1280, 3), np.uint8)
+    r, clk, _ = _run(tmp_path, [PAGE, BIG], image=lambda: wide, env=_env(tmp_path, HIRO_PHOTO_TIMEOUT_S="120"))
+    assert r == "timeout" and clk.t >= 120
+
+
+def test_one_line_is_not_two_buttons():
+    assert not pp.on_photo_page(["このフォトをアルバムに保存"], least=2)
+    assert pp.on_photo_page(["このフォトをアルバムに保存", "端末保存"], least=2)
+
+
+def test_back_on_the_page_after_saving_keeps_waiting(tmp_path):
+    """保存完又在选照片页待着（没走）：之后点开大图不算选完。"""
+    r, clk, _ = _run(tmp_path, [CONFIRM, SAVING, *[PAGE] * 8, *[BIG] * 10, OTHER])
+    assert r == "user" and clk.t == pytest.approx(22 * pp.POLL_S)
 
 
 def test_page_without_its_title_still_waits(tmp_path):

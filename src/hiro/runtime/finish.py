@@ -184,6 +184,7 @@ def _farm_result(rt) -> None:
 
 COMMU_SKIP_TAP = (225, 1200)  # 剧情底栏「SKIP」的位置（同快速判页 commu）
 COMMU_BLIND_BEATS = 4  # 认出剧情、但连续这么多拍 SKIP 和底栏模板都没认出来：按固定位置点一下
+REWAIT_MAX = 3  # 只点空白的这段时间里画面又变了（人在翻大图）：重新等人，最多这么多次，免得会动的结算页一直等
 HANDS_OFF_S = 60.0  # 等人选照片、最后停在认不出的画面（多半是大图）：这么久之内只点左上角空白，不点按钮
 COMMU_RETAP_S = 2.0  # 点过 SKIP 这么久之内不再点（剧情在收尾，第二下会落到下一页上，同 play.COMMU_RETAP_S）
 
@@ -260,6 +261,10 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
                 return b
         return None
 
+    def wait_photo(f) -> None:
+        unknown = _wait_photo(rt, f) == "unknown"
+        t["hands_off"], t["hands_img"] = (rt.clock() + HANDS_OFF_S if unknown else 0.0), None
+
     def step(f):
         nonlocal last_progress
         if nav.at_home(f):
@@ -308,11 +313,16 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             photo_progress("结算：等待你选择回忆照片")
             t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
             # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
-            unknown = _wait_photo(rt, f) == "unknown"
-            t["hands_off"] = rt.clock() + HANDS_OFF_S if unknown else 0.0
+            t["rewait"] = 0
+            wait_photo(f)
             return None
         if rt.clock() < t.get("hands_off", 0.0):
             if not photo_pick.is_after(texts):  # 可能还开着大图：下面的 ✕ / 「決定」不能替人点
+                last, t["hands_img"] = t.get("hands_img"), f.img
+                if photo_pick._moved(last, f.img) and t["rewait"] < REWAIT_MAX:
+                    t["rewait"] += 1
+                    wait_photo(f)
+                    return None
                 rt.device.tap(*BLANK_TAP)
                 rt.sleep(2.0)
                 return None
