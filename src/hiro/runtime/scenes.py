@@ -149,6 +149,7 @@ def commu_skip(rt, frame) -> bool:
 
 
 SCREEN_W = 720  # 画面统一缩到 720×1280
+OK_MIN_X = 450  # 「スキップ確認」的「決定」在右边（中心 x 523）；居中的「決定」是别的框
 
 
 def unread_confirm(rt) -> bool:
@@ -166,18 +167,27 @@ def unread_confirm(rt) -> bool:
         logger.warning("未读剧情确认框上没找到「%s」，读到：%s", word, read)
         unread_story._save_frame(lambda: img)
 
-    def cancel():
+    def read():
+        """重截一帧，返回（图, 文字框, 「キャンセル」按钮或 None）。
+        容错一个字：左边的 ✕ 图标会被一起读成「×キャンセル」（12-21 停机的推测原因：停机帧平移 1 像素就这样读）。"""
         img = rt.screen.shot().img
         boxes = screen_texts(img)
-        # 容错一个字：左边的 ✕ 图标会被一起读成「×キャンセル」（12-21 停机的推测原因：停机帧平移 1 像素就这样读）
-        if (btn := next((b for b in boxes if same(b.text, "キャンセル")), None)) is not None:
+        return img, boxes, next((b for b in boxes if same(b.text, "キャンセル")), None)
+
+    def cancel():
+        img, boxes, btn = read()
+        if btn is None:
+            rt.sleep(0.5)  # 框可能还在弹出：重截再读一次，仍读不到才用退路
+            img, boxes, btn = read()
+        if btn is not None:
             pos = btn.rect.center
         else:
             missing("キャンセル", img, boxes)
-            ok = next((b for b in boxes if is_ok_text(b.text) and b.rect.center.x > SCREEN_W // 2), None)
-            if ok is None:
-                raise RuntimeError("未读剧情确认框上没找到「キャンセル」")  # 框还在弹出：下一拍重来
-            pos = (SCREEN_W - ok.rect.center.x, ok.rect.center.y)  # 两个按钮左右对称
+            # 退路：这一帧还是这个确认框、「決定」在右边按钮的位置，才点它的左右对称位置；画面已经变了就不点
+            ok = next((b for b in boxes if is_ok_text(b.text) and b.rect.center.x >= OK_MIN_X), None)
+            if ok is None or not unread_story.is_unread_dialog(boxes):
+                raise RuntimeError("未读剧情确认框上没找到「キャンセル」")
+            pos = (SCREEN_W - ok.rect.center.x, ok.rect.center.y)
             logger.warning("未读剧情确认框：按「決定」的对称位置点キャンセル %s", pos)
         rt.device.tap(*pos)
         rt.sleep(0.8)
