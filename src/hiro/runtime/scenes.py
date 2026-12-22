@@ -148,27 +148,52 @@ def commu_skip(rt, frame) -> bool:
     return True
 
 
+SCREEN_W = 720  # 画面统一缩到 720×1280
+
+
 def unread_confirm(rt) -> bool:
     """剧情点 SKIP 后弹的「スキップ確認：未読のコミュです」（HIRO_UNREAD_STORY=stop）：交给 unread_story.handle——
     点キャンセル、停下等人（看完自动继续 / 删等人文件 = 跳过 / 剧情框文字 60 秒没变就关游戏，抛 UnreadStoryTimeout 停机）。
     SKIP 按钮本身照常点（scenes.commu_skip）：读过的剧情不弹这个框，直接跳。"""
     from hiro.loop.skip_settings import is_ok_text
     from hiro.runtime import unread_story
+    from hiro.vision.textnorm import same
 
-    def tap(word: str):
-        def go():
-            boxes = screen_texts(rt.screen.shot().img)
-            btn = next((b for b in boxes if b.text.strip() == word or (word == "決定" and is_ok_text(b.text))), None)
-            if btn is None:
-                raise RuntimeError(f"未读剧情确认框上没找到「{word}」")
-            rt.device.tap(*btn.rect.center)
-            rt.sleep(0.8)
+    def missing(word: str, img, boxes) -> None:
+        """读到的字、位置写日志，另存无损帧（trace 里的 JPEG 离线可能读得对，查不出当时读成了什么）。
+        不放进异常：主循环按异常文字数「同一异常连续几次」，读数一抖就永远数不到停机。"""
+        read = [(b.text, tuple(b.rect), round(b.conf, 2)) for b in boxes]
+        logger.warning("未读剧情确认框上没找到「%s」，读到：%s", word, read)
+        unread_story._save_frame(lambda: img)
 
-        return go
+    def cancel():
+        img = rt.screen.shot().img
+        boxes = screen_texts(img)
+        # 容错一个字：左边的 ✕ 图标会被一起读成「×キャンセル」（12-21 停机的推测原因：停机帧平移 1 像素就这样读）
+        if (btn := next((b for b in boxes if same(b.text, "キャンセル")), None)) is not None:
+            pos = btn.rect.center
+        else:
+            missing("キャンセル", img, boxes)
+            ok = next((b for b in boxes if is_ok_text(b.text) and b.rect.center.x > SCREEN_W // 2), None)
+            if ok is None:
+                raise RuntimeError("未读剧情确认框上没找到「キャンセル」")  # 框还在弹出：下一拍重来
+            pos = (SCREEN_W - ok.rect.center.x, ok.rect.center.y)  # 两个按钮左右对称
+            logger.warning("未读剧情确认框：按「決定」的对称位置点キャンセル %s", pos)
+        rt.device.tap(*pos)
+        rt.sleep(0.8)
+
+    def confirm():
+        img = rt.screen.shot().img
+        boxes = screen_texts(img)
+        if (btn := next((b for b in boxes if is_ok_text(b.text)), None)) is None:
+            missing("決定", img, boxes)
+            raise RuntimeError("未读剧情确认框上没找到「決定」")
+        rt.device.tap(*btn.rect.center)
+        rt.sleep(0.8)
 
     from hiro.vision.pages import EVENT_TAP
 
-    got = unread_story.handle(cancel=tap("キャンセル"), confirm=tap("決定"), texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
+    got = unread_story.handle(cancel=cancel, confirm=confirm, texts=lambda: unread_story.read_screen(rt.screen.shot().img, getattr(rt, "classify", None)),
                               snap=lambda: rt.screen.shot().img, sleep=rt.sleep,
                               intro=lambda: unread_story.is_lesson_intro(screen_texts(rt.screen.shot().img)),
                               advance=lambda: rt.device.tap(*EVENT_TAP))  # fmt: skip
