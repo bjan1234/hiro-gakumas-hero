@@ -1,8 +1,8 @@
-"""选拔 / 本战突破后的「第N回突破!」过场不当未读剧情停下（HIRO_UNREAD_STORY=stop）。
+"""选拔突破后的「第N回突破!」过场不当未读剧情停下（HIRO_UNREAD_STORY=stop）。
 
 这段过场没有台词，点キャンセル后自己走进结算（右上「審査基準」HUD），再播「〜を削除しました」。11-24 只修了暂停后认不出删卡提示、
 干等 23 秒，暂停和通知照样弹（11-20 到 12-21 本机至少 7 次，用户 12-21 又碰到）。
-离线：本机 155 张未读帧，按新规则放过的 7 张都是「選抜試験 / 本戦 第N回」演出，142 张有台词的照常停；HUD 盖在台词上的 2 张（花 P、掉体力）不放过。
+离线：本机 155 张未读帧，放过的 6 张都是「選抜試験 第N回」演出；授業、外出、本戦开场和其余剧情照常停。
 """
 
 from __future__ import annotations
@@ -104,6 +104,14 @@ def test_hud_over_a_story_line_still_counts_as_story(tmp_path):
         ("うっ……た、たしかに……", 972),
     ]
     r = Rig(tmp_path, [paid, paid, STORY, STORY, *[DELETED] * 9])
+    assert r.run() == "left" and len(r.notes) == 1
+
+
+@pytest.mark.parametrize("tab", [["授業"], ["おでかけ"], ["H.I.F本戦", "ラウンド1"]])
+def test_other_scenes_still_stop(tmp_path, tab):
+    """只放过选拔后的删卡：授業 / 外出这类凑数剧情、本戦开场，就算台词框没读到也照常停（用户 12-21）。"""
+    screen = [*((t, 60) for t in tab), ("審査基準", 55), ("45/45", 75)]
+    r = Rig(tmp_path, [*[screen] * 30, *[DELETED] * 9])
     assert r.run() == "left" and len(r.notes) == 1
 
 

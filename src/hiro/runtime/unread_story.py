@@ -14,7 +14,7 @@
   对话文字逐字打出来也算变化，那只在有人点了之后才发生。
 - 授業开场（左上页签只写「授業」，只是训练员的提示）例外：点キャンセル后再点一下台词框，点完剧情就没了（进了授業三选一）就不等人、
   不通知；进了下一句 / 认不出照常等人（用户 12-16）。真剧情不多点这一下。
-- 突破过场（选拔 / 本战打完的「第N回突破!」，有底栏、没台词）例外：点キャンセル后自己走进结算（右上「審査基準」HUD），不等人、不通知；
+- 突破过场（选拔打完的「第N回突破!」，有底栏、没台词）例外：点キャンセル后自己走进结算（右上「審査基準」HUD），不等人、不通知；
   后面的「〜を削除しました」是结算的一部分（用户 11-24、12-21）。出了台词 / 一直认不出照常等人。这一步不点画面。
 - 等的时间按暂停计（pause_flag.hold），空转看门狗、收尾超时不会把它算成没进展。
 - 进入等待时存一帧到 reports/live/unread/（剧情框位置的校准样本）。
@@ -54,10 +54,11 @@ INTRO_CHECK_S = 5.0  # 授業开场点完到授業三选一的过渡时长没有
 INTRO_BAR_WAIT_S = 1.5  # 点キャンセル后等剧情底栏重新认出来最多这么久（确认框淡出、底栏淡入）
 INTRO_SURE = 2  # 连续这么多帧认出游戏页才算授業开场结束（单帧 OCR 漏读剧情底栏时不误判，同 LEFT_POLLS_SURE）
 INTRO_POLL_S = 0.5
-# 选拔 / 本战「第N回突破!」过场也弹未读确认框，但没有台词，自己走进结算。12-21 实机：点キャンセル后约 1 秒就是结算演出；
+# 选拔「第N回突破!」过场也弹未读确认框，但没有台词，自己走进结算。12-21 实机：点キャンセル后约 1 秒就是结算演出；
 # 本机 155 张未读帧里真剧情基本没有「審査基準」；例外：剧情里花 P / 掉体力时 HUD 会盖出来（11-24 おでかけ -50P），台词框还在，
 # 所以还要台词框位置没有台词
 HUD_WORD = "審査基準"
+HUD_TAB = "選抜試験"  # 左上页签「H.I.F選抜試験」
 HUD_MAX_Y = 140  # 右上 HUD 的字中心 y 小于这个（720×1280）
 LINE_Y = (900, 1130)  # 名字条 + 台词的中心 y（720×1280）
 PASSED_CHECK_S = 5.0  # 既没台词也没 HUD 时最多看这么久，之后照常等人；有台词马上判定，不等满
@@ -240,10 +241,10 @@ def is_commu(texts) -> bool:
 
 
 def has_hud(items) -> bool:
-    """右上角有「審査基準」HUD、没有剧情底栏：培育的游戏画面，不是剧情。items：[(文字, 中心 y)]。"""
-    return not is_commu(items) and any(
-        not isinstance(it, str) and it[1] < HUD_MAX_Y and _norm(it[0]) == HUD_WORD for it in items
-    )
+    """选拔后的删卡画面：顶上有「審査基準」HUD 和「H.I.F選抜試験」页签，没有剧情底栏。items：[(文字, 中心 y)]。
+    授業 / 外出 / 本戦的 HUD 页签不同，不算（用户 12-21：凑数剧情也不跳）。"""
+    top = [_norm(it[0]) for it in items if not isinstance(it, str) and it[1] < HUD_MAX_Y]
+    return not is_commu(items) and HUD_WORD in top and any(HUD_TAB in t for t in top)
 
 
 def _line_box(items) -> bool:
@@ -255,7 +256,7 @@ def _line_box(items) -> bool:
 
 
 def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
-    """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是培育 HUD、又没有台词返回 True（突破过场，自己走完了）；
+    """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是选拔的 HUD、又没有台词返回 True（突破过场，自己走完了）；
     出了台词马上返回 False；PASSED_CHECK_S 内都看不出也返回 False。"""
     from hiro.runtime.loop import _pass_through
 
@@ -405,7 +406,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     with hold():
         passed = _scene_passes(texts, sleep, clock)
     if passed:
-        logger.info("未读剧情：没有台词、已经回到培育画面（突破过场），不暂停")
+        logger.info("未读剧情：没有台词、已经到选拔后的删卡画面（突破过场），不暂停")
         return "passed"
     _show_game(env)
     path = wait_file(env)
