@@ -341,14 +341,14 @@ def allow_skip(now: float | None = None) -> bool:
     return (time.monotonic() if now is None else now) < _allow_until[0]
 
 
-def _save_frame(snap) -> None:
+def _save_frame(snap, folder: str = "unread") -> None:
     if snap is None:
         return
     try:
         import cv2
 
         img = snap()
-        d = Path("reports/live/unread")
+        d = Path("reports/live") / folder
         d.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(d / f"{time.strftime('%Y%m%d-%H%M%S')}.png"), img)
     except Exception as e:  # noqa: BLE001

@@ -182,6 +182,50 @@ def _farm_result(rt) -> None:
             s.note(text)
 
 
+COMMU_SKIP_TAP = (225, 1200)  # 剧情底栏「SKIP」的位置（同快速判页 commu）
+COMMU_RETAP_S = 2.0  # 点过 SKIP 这么久之内不再点（剧情在收尾，第二下会落到下一页上，同 play.COMMU_RETAP_S）
+
+
+def _story(rt, f, texts: list[str], t: dict) -> bool:
+    """收尾路上插的剧情（12-21：选完照片、去本战开始页前播「親愛度 第33話」，原来当认不出的画面一直点左上角，台词被一句句点过去）：
+    照主循环点 SKIP；弹「スキップ確認：未読のコミュです」按 HIRO_UNREAD_STORY 停下等人 / 跳过。返回这一帧是不是剧情。"""
+    from hiro.runtime import scenes, unread_story
+    from hiro.vision import quick
+
+    if unread_story.is_unread_dialog(texts):
+        scenes.first_run_settings(rt, f)
+        return True
+    if not (unread_story.is_commu(texts) or quick.commu_bar(f.img)):
+        return False
+    now = rt.clock()
+    if now - t.get("skip_at", -COMMU_RETAP_S) < COMMU_RETAP_S:
+        return True
+    if scenes.commu_skip(rt, f):
+        t["skip_at"] = now
+    elif quick.commu_bar(rt.screen.shot().img):  # 底栏在，OCR 没读到「SKIP」
+        logger.info("结算：路上的剧情，按底栏位置点 SKIP")
+        rt.device.tap(*COMMU_SKIP_TAP)
+        t["skip_at"] = now
+    return True
+
+
+def _wait_photo(rt, f) -> str:
+    """等人选回忆照片（photo_pick.wait）：文字和画面用同一帧；认不出的画面另存到 reports/live/photo/。"""
+    from hiro.runtime import unread_story
+
+    last = [f]
+
+    def texts() -> list[str]:
+        last[0] = rt.screen.shot()
+        return _texts(last[0])
+
+    return photo_pick.wait(
+        texts=texts,
+        image=lambda: last[0].img,
+        snap=lambda why: unread_story._save_frame(lambda: last[0].img, "photo"),
+    )
+
+
 def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIMEOUT) -> bool:
     """培育结束后的结算画面（プロデュース完了、获得道具、升级、活动积分、回忆照片…）点回首页。返回 True：回到首页，或停在了
     开始确认页（go_home=False 时到此为止，是否开下一局由上层决定）。超时抛 ResumeBlocked。"""
@@ -214,6 +258,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             _farm_result(rt)
             return True
         texts = _texts(f)
+        if _story(rt, f, texts, t):  # 排在按文字认页之前：台词里也会有「本戦へ」「決定」这些字
+            return None
         if go_home and rr.is_home_move_confirm(texts):
             ok = next((b for b in f.texts if "OK" in b.text.upper() and b.rect.center.y > 1000), None)
             rt.device.tap(
@@ -244,6 +290,11 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             photo_progress("结算：正在保存回忆照片")
             rt.sleep(0.5)  # N163：照片在保存（转圈），等转完；通信エラー 盖上来由中断层点リトライ
             return None
+        if photo_pick.should_wait(texts):
+            photo_progress("结算：等待你选择回忆照片")
+            t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
+            _wait_photo(rt, f)  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
+            return None
         if photo_pick.is_photo_confirm(texts):
             # 先判确认框：它弹出来后上面还露着选照片页的标题，先判选照片页会一直点 (360,1157)（键间空隙，N118 11-30 Windows）
             t["settled"] = True
@@ -251,13 +302,6 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             photo_progress("结算：确认保存回忆照片")
             ok = first(f, ("決定",))
             rt.device.tap(*(ok.rect.center if ok is not None else (500, 1157)))
-            return None
-        if photo_pick.should_wait(texts):
-            photo_progress("结算：等待你选择回忆照片")
-            t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
-            photo_pick.wait(
-                texts=lambda: _texts(rt.screen.shot())
-            )  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21）
             return None
         if photo_pick.is_photo_page(texts):
             t["settled"] = True

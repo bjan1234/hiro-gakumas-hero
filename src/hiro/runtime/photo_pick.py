@@ -6,10 +6,14 @@ LIVE 演出时游戏会自动拍照，演出完是「メモリーにするフォ
 
 开关 HIRO_PHOTO_PICK：auto（缺省，和以前一样用第一张）/ stop。stop 时第一次看到选照片页：
 - 不点，写等人文件（同 hiro.runtime.unread_story.wait_file）、发系统通知；DMM 版把游戏窗口挪到屏幕正中；
-- 等你自己选、点「次へ」和「決定」。选照片页和保存确认框都连续 LEFT_POLLS 次不在 → 删掉等人文件，接着点结算画面；
+- 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
+  在保存、之后离开了选照片页 → 删掉等人文件，接着点结算画面。只是选照片页的标题没了不算（12-21：多半是点开了大图，原来 9 秒就当
+  选完了，回来后自动点了「次へ」「決定」）；标题连续 GONE_MAX_S 秒不在、又认不出是什么页才接着走，免得卡住；
+- 判错了又回到选照片页：接着等你，不自动点，也不再通知一次；
 - 删掉等人文件 = 用默认的那张，程序接着点；
-- HIRO_PHOTO_TIMEOUT_S 秒（缺省 600）没人管 → 用默认的那张接着点（不关游戏：照片不影响进度，选拔之后还要接着打本战）。
-之后 AUTO_AFTER_S 秒内再看到选照片页 / 确认框就照旧自动点，不再等第二次。
+- 画面 HIRO_PHOTO_TIMEOUT_S 秒（缺省 600）没变化（没人管）→ 用默认的那张接着点（不关游戏：照片不影响进度，选拔之后还要接着打本战）。
+  你还在换着看就一直等，最多 TIMEOUT_CAP 倍的时间。
+后两种（删文件 / 没人管）之后 AUTO_AFTER_S 秒内再看到选照片页 / 确认框就自动点，不再等第二次。
 等的时间按暂停计（pause_flag.hold），收尾超时、空转看门狗不算。
 """
 
@@ -27,11 +31,33 @@ CONFIRM_WORD = "メモリーとして保存しますか"
 # 确认框整句「選択したフォトをメモリーとして保存しますか? ※保存していないフォトは削除されます」常被 OCR 断成两行、读错字：
 # 认出任一段就算（N50，G3 第 3 轮 11-26 Windows：收尾一直点「次へ」，确认框认不出、没点「決定」，180 秒超时）
 CONFIRM_WORDS = (CONFIRM_WORD, "メモリーとして保存", "保存していないフォト")
-POLL_S = 3.0
-LEFT_POLLS = 3  # 连续这么多次（约 9 秒）两种画面都不在，才算你选完了
-AUTO_AFTER_S = 300.0  # 等完之后这么久内照旧自动点
+# 选照片页自己的别的字：标题没读到、但这些还在，仍算在选照片页
+PAGE_BUTTONS = ("アルバムに保存", "アルバム保存", "端末保存")
+# 选完照片之后会到的页面
+AFTER_WORDS = (
+    "ファン数",
+    "獲得アイテム",
+    "プロデュース完了",
+    "選抜試験突破者",
+    "開始確認",
+    "本戦へ",
+    "完了する",
+    "LOADING",
+    "TAPで次へ",
+)
+HOME_WORDS = ("ホーム", "ガシャ", "アイドル")  # 首页底栏，三个都在才算
+POLL_S = 1.5
+AFTER_POLLS = 2  # 连续这么多次认出后面的页面，算你选完了
+LEFT_POLLS = 3  # 看到过保存之后，连续这么多次离开选照片页，算你选完了
+GONE_MAX_S = (
+    60.0  # 标题连续这么久不在、又认不出是什么页：接着走（调用方在认不出的画面只点左上角空白，回到选照片页会接着等）
+)
+TIMEOUT_CAP = 5  # 一直有人在动时，最多等 HIRO_PHOTO_TIMEOUT_S 的这么多倍
+MOVED = 3.0  # 缩小后的灰度图平均差超过这个 = 画面变了（换了张照片 / 点开大图）
+AUTO_AFTER_S = 300.0  # 用默认照片之后这么久内自动点；你选完之后这么久内再等不重复通知
 
 _auto_until = [0.0]
+_quiet_until = [0.0]
 
 
 def mode(env: Mapping[str, str] | None = None) -> str:
@@ -75,16 +101,51 @@ def is_photo_confirm(texts) -> bool:
     return any(contains(t, w) for t in texts for w in CONFIRM_WORDS)
 
 
+def on_photo_page(texts) -> bool:
+    """还在选照片页（标题或它自己的保存按钮）。"""
+    from hiro.vision.textnorm import contains
+
+    return is_photo_page(texts) or any(contains(t, w) for t in texts for w in PAGE_BUTTONS)
+
+
+def is_after(texts) -> bool:
+    """选完照片之后的页面：结算 / 读取 / 剧情 / 本战开始页 / 首页。"""
+    from hiro.runtime.unread_story import is_commu
+    from hiro.vision.textnorm import contains
+
+    if on_photo_page(texts) or is_photo_confirm(texts):
+        return False
+    return (
+        is_commu(texts)
+        or any(contains(t, w) for t in texts for w in AFTER_WORDS)
+        or all(any(w in t for t in texts) for w in HOME_WORDS)
+    )
+
+
+def _moved(a, b) -> bool:
+    """两帧画面差得多不多（没有图时当没变）。"""
+    if a is None or b is None:
+        return False
+    import cv2
+
+    if a.shape != b.shape:
+        return True
+    small = [cv2.resize(cv2.cvtColor(i, cv2.COLOR_BGR2GRAY), (45, 80), interpolation=cv2.INTER_AREA) for i in (a, b)]
+    return float(cv2.absdiff(*small).mean()) > MOVED
+
+
 def should_wait(texts, env: Mapping[str, str] | None = None, now: float | None = None) -> bool:
-    """这一帧要不要停下等人：stop 模式、画面是选照片页、刚才没等过。"""
+    """这一帧要不要停下等人：stop 模式、画面是选照片页 / 保存确认框（「決定」也由你点）、不是刚说好用默认的。"""
     now = time.monotonic() if now is None else now
-    return mode(env) == "stop" and is_photo_page(texts) and now >= _auto_until[0]
+    return mode(env) == "stop" and (is_photo_page(texts) or is_photo_confirm(texts)) and now >= _auto_until[0]
 
 
 def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-         notifier: Callable[[str, str], None] | None = None, env: Mapping[str, str] | None = None) -> str:  # fmt: skip
+         notifier: Callable[[str, str], None] | None = None, env: Mapping[str, str] | None = None, image: Callable[[], object] | None = None,
+         snap: Callable[[str], None] | None = None) -> str:  # fmt: skip
     """选照片页在屏幕上、should_wait 为真时调。返回 "user"（你选完了）/ "file"（删了等人文件）/ "timeout"（没人管，用默认）。
-    返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方照旧自动点。"""
+    后两种返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方自动点；"user" 之后又看到选照片页就再等，不替你点。
+    image() 是 texts() 刚读的那一帧（判断有没有人在动）；snap(原因) 存一帧（标题不在了又认不出时，留着查）。"""
     from hiro.loop.pause_flag import hold
     from hiro.runtime import unread_story
 
@@ -95,22 +156,27 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
     unread_story._show_game(env, "选回忆照片")
     msg = (
         f"{time.strftime('%Y-%m-%d %H:%M:%S')} 到了选回忆照片页，已暂停。\n"
-        f"在游戏里选好照片、点「次へ」和「決定」，程序会自己继续；删掉这个文件 = 用默认的第一张；{limit:.0f} 秒没人管也用默认的。\n"
+        f"在游戏里选好照片、点「次へ」和「決定」，程序会自己继续；删掉这个文件 = 用默认的第一张；画面 {limit:.0f} 秒没变化也用默认的。\n"
     )
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(msg, encoding="utf-8")
     except OSError as e:
         logger.warning("写等人文件 %s 失败：%r", path, e)
-    logger.warning("选回忆照片：暂停等人自己选（%s；%.0f 秒没人管就用默认的第一张）", path, limit)
-    notifier(
-        "数字小广：选回忆照片",
-        f"已暂停，请在游戏里选照片并点「次へ」「決定」。删掉 {path.name} 或 {limit:.0f} 秒没人管就用默认的第一张。",
-    )
+    logger.warning("选回忆照片：暂停等人自己选（%s；画面 %.0f 秒没变化就用默认的第一张）", path, limit)
+    if clock() >= _quiet_until[0]:
+        notifier(
+            "数字小广：选回忆照片",
+            f"已暂停，请在游戏里选照片并点「次へ」「決定」。删掉 {path.name} 或画面 {limit:.0f} 秒没变化就用默认的第一张。",
+        )
     result = "timeout"
     with hold():
-        start, away = clock(), 0
-        while clock() - start < limit:
+        start = active = clock()
+        after = left = 0
+        gone_since: float | None = None
+        confirm = saved = False
+        last_img, last_kind = image() if image else None, "photo"
+        while clock() - active < limit and clock() - start < limit * TIMEOUT_CAP:
             sleep(POLL_S)
             if not path.exists():
                 result = "file"
@@ -121,13 +187,41 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
             except Exception as e:  # noqa: BLE001
                 logger.warning("选回忆照片：等人时截图失败：%r", e)
                 continue
-            away = away + 1 if not (is_photo_page(cur) or is_photo_confirm(cur)) else 0
-            if away >= LEFT_POLLS:
+            asking, saving, page = is_photo_confirm(cur), is_saving(cur), on_photo_page(cur)
+            kind = "confirm" if asking else "saving" if saving else "photo" if page else "other"
+            img = image() if image else None
+            if kind != last_kind or _moved(last_img, img):
+                active, last_img, last_kind = clock(), img, kind
+            if saving and confirm:
+                saved = True  # 你点了「決定」。先见过确认框才算：页面上的「アルバムに保存」也可能转圈
+            elif kind == "photo":
+                confirm = False  # 确认框点了キャンセル，回来接着选
+            confirm = confirm or asking
+            if kind != "other":
+                after = left = 0
+                gone_since = None
+                continue
+            if gone_since is None:
+                gone_since = clock()
+                logger.info("选回忆照片：选照片页的标题不在了，读到：%s", " ".join(cur)[:120])
+                if snap is not None and not is_after(cur):
+                    snap("gone")
+            left += 1
+            after = after + 1 if is_after(cur) else 0
+            if after >= AFTER_POLLS or ((saved or confirm) and left >= LEFT_POLLS):
                 result = "user"
                 logger.warning("选回忆照片：选完了，继续点结算画面")
                 break
+            if clock() - gone_since >= GONE_MAX_S:
+                result = "user"
+                logger.warning(
+                    "选回忆照片：选照片页 %.0f 秒不在、也认不出是什么页，接着走；回到选照片页会接着等", GONE_MAX_S
+                )
+                if snap is not None:
+                    snap("unknown")
+                break
         else:
-            logger.warning("选回忆照片：%.0f 秒没人管，用默认的照片继续", limit)
+            logger.warning("选回忆照片：画面 %.0f 秒没变化（没人管），用默认的照片继续", limit)
     path.unlink(missing_ok=True)
-    _auto_until[0] = clock() + AUTO_AFTER_S
+    (_quiet_until if result == "user" else _auto_until)[0] = clock() + AUTO_AFTER_S
     return result
