@@ -187,6 +187,33 @@ def test_still_browsing_after_unknown_goes_back_to_waiting(monkeypatch, game, ph
     assert set(rt.raw_device.taps) <= {finish.BLANK_TAP} and len(rt.raw_device.taps) < 10
 
 
+def test_back_on_photo_page_gets_a_full_wait_again(monkeypatch, game, photo):
+    """重新等人时只剩几秒、人关掉大图回到选照片页接着挑：重新给足时间，不能几秒后当没人管替他点「次へ」。"""
+    monkeypatch.setenv("HIRO_PHOTO_TIMEOUT_S", "60")
+
+    def big(v):
+        f = frame(CLOSE, [T("決定", 360, 1160)])
+        f.img[:] = v
+        return f
+
+    def page(v):
+        f = frame({}, PHOTO)
+        f.img[:] = v
+        return f
+
+    flip = [big(i // 3 % 2 * 90) for i in range(147)]  # 翻约 220 秒
+    still = [big(200)] * 42  # 停在一张上看 60 秒
+    again = [big(i % 2 * 90) for i in range(3)]
+    choosing = [page(i // 10 % 2 * 90) for i in range(80)]  # 回来挑 2 分钟
+    rt, _ = game([frame({}, PHOTO), *flip, *still, *again, *choosing, frame({}, START)], None)
+    photo(rt)
+    results = []
+    inner = photo_pick.wait
+    monkeypatch.setattr(photo_pick, "wait", lambda **kw: results.append(inner(**kw)) or results[-1])
+    assert finish.finish_produce_end(rt, timeout=10**5) is True
+    assert results == ["unknown", "user"] and set(rt.raw_device.taps) <= {finish.BLANK_TAP}
+
+
 @pytest.mark.parametrize(("wait_s", "at_most"), [("60", 400), ("180", 1000), ("600", 1000)])
 def test_moving_unknown_page_shares_one_limit(monkeypatch, game, photo, wait_s, at_most):
     """选完后停在会动、又认不出的结算页：几次等人共用一个上限，不会每次重新等满。"""

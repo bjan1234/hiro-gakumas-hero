@@ -225,7 +225,7 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
     return True
 
 
-def _wait_photo(rt, f, cap: float) -> str:
+def _wait_photo(rt, f, cap: float, on_page) -> str:
     """等人选回忆照片（photo_pick.wait）：文字和画面用同一帧；认不出的画面另存到 reports/live/photo/。"""
     from hiro.runtime import unread_story
 
@@ -233,7 +233,10 @@ def _wait_photo(rt, f, cap: float) -> str:
 
     def texts() -> list[str]:
         last[0] = rt.screen.shot()
-        return _texts(last[0])
+        read = _texts(last[0])
+        if photo_pick.on_photo_page(read) or photo_pick.is_photo_confirm(read):
+            on_page()
+        return read
 
     return photo_pick.wait(
         texts=texts,
@@ -264,7 +267,11 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         return None
 
     def wait_photo(f) -> None:
-        unknown = _wait_photo(rt, f, t["photo_end"] - time.monotonic()) == "unknown"
+        def on_page() -> None:  # 重新等人时又回到了选照片页：总上限从这里重新算
+            if t["rewait"]:
+                t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()
+
+        unknown = _wait_photo(rt, f, t["photo_end"] - time.monotonic(), on_page) == "unknown"
         t["hands_off"], t["hands_img"] = (rt.clock() + HANDS_OFF_S if unknown else 0.0), None
 
     def step(f):

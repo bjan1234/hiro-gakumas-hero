@@ -8,12 +8,12 @@ LIVE 演出时游戏会自动拍照，演出完是「メモリーにするフォ
 - 不点，写等人文件（同 hiro.runtime.unread_story.wait_file）、发系统通知；DMM 版把游戏窗口挪到屏幕正中；
 - 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
   在保存、之后离开了选照片页 → 删掉等人文件，接着点结算画面。只是选照片页的标题没了不算（12-21：多半是点开了大图，原来 9 秒就当
-  选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满 TIMEOUT_CAP 倍的时间）→ 返回
+  选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满 cap_s）→ 返回
   "unknown"，收尾先只点左上角空白（finish.HANDS_OFF_S 秒），免得卡住，也不去点大图上的按钮；
 - 判错了又回到选照片页：接着等你，不自动点，也不再通知一次；
 - 删掉等人文件 = 用默认的那张，程序接着点；
 - 画面 HIRO_PHOTO_TIMEOUT_S 秒（缺省 600）没变化（没人管）→ 用默认的那张接着点（不关游戏：照片不影响进度，选拔之后还要接着打本战）。
-  你还在换着看就一直等，最多 TIMEOUT_CAP 倍的时间。
+  你还在换着看就一直等，最多 cap_s（TIMEOUT_CAP 倍、封顶 CAP_MAX_S）。
 后两种（删文件 / 没人管）之后 AUTO_AFTER_S 秒内再看到选照片页 / 确认框就自动点，不再等第二次。
 等的时间按暂停计（pause_flag.hold），收尾超时、空转看门狗不算。
 """
@@ -154,7 +154,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
     调用方先别点按钮）/ "file"（删了等人文件）/ "timeout"（没人管，用默认）。
     后两种返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方自动点；前两种之后又看到选照片页就再等，不替你点。
     image() 是 texts() 刚读的那一帧（判断有没有人在动）；snap(原因) 存一帧（标题不在了又认不出时，留着查）。
-    cap：最多等多久，缺省 cap_s（重新等人时传剩下的时间）。"""
+    cap：最多等多久，缺省 cap_s（重新等人时传剩下的时间，只管认不出的画面；又看到选照片页就换回 cap_s）。"""
     from hiro.loop.pause_flag import hold
     from hiro.runtime import unread_story
 
@@ -162,7 +162,8 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
     notifier = notifier or unread_story.notify
     path = unread_story.wait_file(env)
     limit = timeout_s(env)
-    cap = cap_s(env) if cap is None else cap
+    full = cap_s(env)
+    cap = full if cap is None else cap
     unread_story._show_game(env, "选回忆照片")
     msg = (
         f"{time.strftime('%Y-%m-%d %H:%M:%S')} 到了选回忆照片页，已暂停。\n"
@@ -212,6 +213,8 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
                 saved = saved and stayed < SAVED_FORGET_POLLS  # 保存完会在这页上再停几秒才走
             confirm = confirm or asking
             if kind != "other":
+                if cap < full:  # 重新等人时只剩一点时间，人又回到选照片页接着挑：重新给足
+                    cap, start = full, clock()
                 after = left = 0
                 gone_since = None
                 continue
