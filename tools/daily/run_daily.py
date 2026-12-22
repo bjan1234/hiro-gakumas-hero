@@ -84,6 +84,10 @@ def main() -> int:
 
     parts = [part(r) for r in summary]
     outcome.result("；".join(parts))
+    if notices := outcome.said_notices():  # 每日没领满：再发一条系统通知（定时跑的时候人不在界面前，用户 12-21）
+        from hiro.runtime.unread_story import notify
+
+        notify("数字小广：日常", "；".join(notices))
     bad = [r for r in summary if not r["ok"]]
     if bad:
         outcome.stop("；".join(f"{LABEL.get(r['task'], r['task'])}出错（{r.get('error') or '?'}）" for r in bad))

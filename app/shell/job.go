@@ -269,6 +269,9 @@ func (a *App) notify(id, before string, v *plugin.JobView) {
 	default:
 		text = "「" + name + "」" + labels.State(v.State) + "。"
 	}
+	if lines := v.NoticeLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
+		text += "请留意：" + strings.Join(lines, "；") + "。" // 每日没领满（12-21）
+	}
 	if lines := v.DegradedLines(); len(lines) > 0 && (v.State == "done" || v.State == "failed") {
 		// 12-09 日志重构：没用上的功能（出牌搜索退回 uinet 等）也要在对话里看得到，原来只在日志里
 		text += fmt.Sprintf("另外有 %d 项功能没用上：%s。", len(lines), strings.Join(lines, "；"))

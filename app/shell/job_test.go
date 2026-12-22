@@ -272,6 +272,10 @@ func TestJobNoticeTexts(t *testing.T) {
 			"另外有 1 项功能没用上：出牌搜索没用上 3 次，改用 uinet：不知道这一层的考试设置（tower-6）。", ""},
 		{"tower", "failed", `"reason":"第 11 层 3 次都没过关","degraded":[{"what":"出牌搜索","fallback":"uinet","count":1}]`, `[]`,
 			"运行出错：第 11 层 3 次都没过关。另外有 1 项功能没用上：出牌搜索没用上 1 次，改用 uinet。", ""},
+		// 12-21：每日没领满（没拿到ジュエル）做完时一个字都没说
+		{"daily", "done", `"notices":["每日任务没领满：80/100"]`, `[{"seq":1,"t":1,"type":"done","text":"任务奖励：daily"}]`,
+			"请留意：每日任务没领满：80/100。", "没用上"},
+		{"daily", "failed", `"reason":"竞赛出错","notices":["每日任务没领满：80/100"]`, `[]`, "请留意：每日任务没领满：80/100。", ""},
 	}
 	for _, c := range cases {
 		call := liveCall("running")

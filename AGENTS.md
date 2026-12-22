@@ -232,7 +232,7 @@ PYTHONPATH=src python -m hiro.run_hif resume --mode qualify|main   # 续跑进�
 | `HIRO_UNREAD_STORY` / `HIRO_UNREAD_TIMEOUT_S` | 未读剧情：`skip`（缺省，照旧跳过）/ `stop`：未读确认框点キャンセル、暂停、发系统通知、写等人文件 `%LOCALAPPDATA%\hiro\waiting-for-user.txt`（`HIRO_WAIT_FILE`）；看完剧情自动继续，删掉文件 = 跳过这段继续；选拔「第N回突破!」过场没有台词、自己走到删卡，不停不通知；剧情框文字（OCR）`HIRO_UNREAD_TIMEOUT_S` 秒（缺省 60）没变 = 没人在看，关游戏并退出（码 3，之后 `resume`）。按文字判断，因为剧情画面一直在动。stop 时开局设置不打开「未読コミュでも早送り」（打开着的会关掉）。授業开场（左上页签只写「授業」）例外：点キャンセル后再点一下台词框，点完剧情就结束（进了授業三选一）= 只是提示，不暂停不通知；进了下一句照常暂停通知。`play.ps1 -UnreadStory stop`。见 `hiro/runtime/unread_story.py` |
 | `HIRO_RETRY_MAX` | 同一场考试失败后最多再挑戦几次（0–3，缺省 3 = 游戏上限）。设成小于 3 时，这一场用了几次按本局 trace 记录数：画面「あと N回」是当天全局共用、每天重置的次数，只用来判断还有没有（あと0回 就不点）。`play.ps1 -RetryMax` |
 | `HIRO_RETRY_HANDOFF` / `HIRO_RETRY_HANDOFF_TIMEOUT_S` | 考试没过线、要不要再挑戦之前停下交给人（缺省关）：发通知、DMM 窗口居中，看画面判断：`HIRO_RETRY_HANDOFF_TIMEOUT_S` 秒（缺省 60）内你点了「再挑戦」就等你亲手打完（不计时），打完回到结算页连着两拍读到「突破」就交回程序（程序随即点次へ：过线后想再刷分要在这几秒内点再挑戦）、打完离开结算页程序接着走、又没过再给 60 秒，交回程序时按新画面重新判断：你没打过就用新按钮再挑戦，你打过就重读结果（敗退才再挑戦；读不出按等你时最后读到的，也没读到就停机交给人，不点次へ；连看 3 帧读不到再挑戦按钮、又不能确认已离开结算页（读到字却没有「突破 / 敗退」）也停机交给人，那时已经在考试里就当你点了再挑戦、接着打）；没人动 = 交回程序按规则决定；你点了次へ 不打了 = 从当前画面接着走。不用删文件。用来分清是打牌还是养成的问题。`play.ps1 -RetryHandoff`。见 `hiro/runtime/retry_handoff.py` |
-| `HIRO_PHOTO_PICK` / `HIRO_PHOTO_TIMEOUT_S` | LIVE 后的选回忆照片页（「メモリーにするフォト」）：`auto`（缺省，用默认的第一张）/ `stop`：不点，发通知、写等人文件，等你自己选照片、点「次へ」「決定」，两种画面都不在了自动继续；删掉等人文件或 `HIRO_PHOTO_TIMEOUT_S` 秒（缺省 600）没人管 = 用默认的那张继续。`play.ps1 -PhotoPick stop`。见 `hiro/runtime/photo_pick.py` |
+| `HIRO_PHOTO_PICK` / `HIRO_PHOTO_TIMEOUT_S` | LIVE 后的选回忆照片页（「メモリーにするフォト」）：`auto`（缺省，用默认的第一张）/ `stop`：不点，发通知、写等人文件，等你自己选照片、点「次へ」「決定」，看到后面的页面才自动继续；删掉等人文件或画面 `HIRO_PHOTO_TIMEOUT_S` 秒（缺省 600）没变化 = 用默认的那张继续。`play.ps1 -PhotoPick stop`。见 `hiro/runtime/photo_pick.py` |
 | `HIRO_LIVE` / `HIRO_LIVE_TIMEOUT_S` | 培育结束后的 LIVE：`play`（缺省，照旧点开始、播完，照片按 `HIRO_PHOTO_PICK`）/ `watch`（我亲自看：曲目页开始前停下，像未读剧情一样发通知、写等人文件、DMM 窗口居中，你点开始看完程序接着走，照片自己选；`HIRO_LIVE_TIMEOUT_S` 秒（缺省 60）没人点开始就关游戏并退出（码 3）；删等人文件 = 这场跳过；考试结束时竖屏的「横画面で開始 / TAP TO START」提示同样停下等人，不替你点；没有曲目页、横屏后直接开播的 LIVE（12-17 H.I.F 选拔突破后）停不下来：横屏 6 秒还没见曲目页就发一次「LIVE 已经开始了」通知、窗口居中，演出不点，照片自己选）/ `pick`（跳过 LIVE，照片自己选）/ `auto`（跳过 LIVE，照片用默认）。跳过 = 点右上角 SKIP（认不到时点画面中间调出菜单，有次数上限）。`play.ps1 -Live`。见 `hiro/runtime/live_mode.py` |
 | （初星助手 / `hiro run start` 开的局） | 上面几项的等待秒数（`HIRO_RETRY_HANDOFF_TIMEOUT_S`、`HIRO_PHOTO_TIMEOUT_S`、`HIRO_LIVE_TIMEOUT_S`）和未读剧情的等待，由设置页「等待时间」统一覆盖：任务启动时 `Job.child_env()` 按 `settings.json` 的 `user_wait`（缺省 60 秒，可选 30–300 秒）写进环境（见 `hiro/cli/play_prefs.py`）。只有直接跑 `play.ps1` 或 `python -m hiro.runtime.*` 这类底层入口时，才按各自的缺省（照片 600 秒等）。 |
 | `HIRO_RETRY_GAP_MAX` | 本战 R2 没拿第 1 时重不重打：离第 1 的差距超过我方本轮分的这个比例就不重打（缺省 `0.3`，用户 11-18 定；读不到第 1 名或本轮分时按原规则重打） |
@@ -278,6 +278,7 @@ Mac 上没设 `HIRO_OCR` 时，截图测试固定按生产缺省 SIMD 跑（`tes
 - 要停下就 `outcome.stop("给人看的原因")`（或抛 `ResumeBlocked`），做成了什么用 `outcome.result(...)`；不要再手写 `print("停下：…")` / `print("结果：…")`。
 - 功能没用上、退回别的办法（搜索退回 UINet、LLM 失败走规则、按片扫描改整表…）记 `outcome.degraded(什么, 原因, fallback=改用什么, where=出处)`；
   日志里写了「改用 / 退回 / 兜底 / 照常 …」但不是功能降级的（导航退回首页、重试），在那一行末尾写 `# 不算降级`。`tests/test_outcome_entries.py` 会检查这两条。
+- 任务做完了、但有件事要用户知道（每日任务没领满）记 `outcome.notice(一句话)`：界面结束卡单独「请留意」一块，对话里也写。
 - 包装别的任务的进程（一键全收集、开局前核对）：子步骤的停下已经处理、接着往下做时调 `outcome.handled()`。
 
 ## 六、改策略的规矩

@@ -17,7 +17,7 @@ from hiro.daily import (
     presents,
 )
 from hiro.runtime import Frame, nav
-from hiro.vision.ocr import Box
+from hiro.vision.ocr import Box, Text
 from hiro.vision.ui_templates import Match, box, point
 
 import numpy as np
@@ -231,6 +231,58 @@ def test_mission_reward_claims_enabled_tab_and_pass(monkeypatch):
         < rig.taps.index(p_claim)
     )
     assert rig.taps[-1] == home_btn
+
+
+def _mission_texts(points, tasks=()):
+    """任务页的字（位置照 12-21 实机截图）：左边每日点数，下面每条任务的名字、进度。"""
+
+    def t(text, x, y):
+        return Text(text, Box(x - 30, y - 10, x + 30, y + 10))
+
+    out = [t("DAILY", 78, 214), t("Pt", 78, 232), t(points, 79, 263), t("30", 294, 256), t("100", 650, 256)]
+    for i, (name, progress) in enumerate(tasks):
+        out += [t(name, 160, 334 + 201 * i), t(progress, 444, 424 + 201 * i), t("20", 110, 459 + 201 * i)]
+    return out
+
+
+def _claim_daily(monkeypatch, texts, *, off=("Daily.MissonRewards.ButtonClaim",)):
+    from hiro import outcome
+
+    got = []
+    monkeypatch.setattr(outcome, "notice", got.append)
+    f = frame({**MISSION, "Daily.MissonRewards.ButtonClaim": (274, 1083)}, off=off)
+    f.__dict__["texts"] = texts
+    rig = Rig(monkeypatch, [f])
+    return mission_reward.check_daily(rig.rt), got
+
+
+def test_daily_points_full_says_nothing(monkeypatch):
+    assert _claim_daily(monkeypatch, _mission_texts("120/100", [("マニーを回収しよう", "1/1")])) == ("120/100", [])
+    assert _claim_daily(monkeypatch, _mission_texts("100 / 100")) == ("100/100", [])
+
+
+def test_daily_points_short_tells_the_player(monkeypatch):
+    """12-21：竞技场没开，每日只有 80 点、ジュエル没拿到，结束时一个字都没说。"""
+    tasks = [("マニーを回収しよう", "1/1"), ("コンテストに1回挑戦しよう", "0/1")]
+    points, [text] = _claim_daily(monkeypatch, _mission_texts("80/100", tasks))
+    assert points == "80/100"
+    assert "80/100" in text and "コンテストに1回挑戦しよう" in text and "マニー" not in text
+
+
+def test_daily_points_short_without_task_names_still_tells(monkeypatch):
+    _, [text] = _claim_daily(monkeypatch, _mission_texts("80/100"))
+    assert "80/100" in text
+
+
+@pytest.mark.parametrize("points", ["80", "80/10", "DAILY"])
+def test_daily_points_unreadable_tells_the_player(monkeypatch, points):
+    got, [text] = _claim_daily(monkeypatch, _mission_texts(points))
+    assert got is None and "没能确认" in text
+
+
+def test_daily_points_full_but_claim_button_still_lit(monkeypatch):
+    _, [text] = _claim_daily(monkeypatch, _mission_texts("120/100"), off=())
+    assert "没能确认" in text
 
 
 def test_claim_tab_skips_grey_button(monkeypatch):
