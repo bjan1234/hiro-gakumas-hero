@@ -107,13 +107,40 @@ def test_cancelled_confirm_then_enlarged_photo_keeps_waiting(tmp_path):
     assert r == "user" and clk.t == pytest.approx(14 * pp.POLL_S)
 
 
-def test_never_stuck_on_an_unknown_page_and_waits_again_quietly(tmp_path):
+def test_unknown_page_returns_unknown_not_user(tmp_path):
+    """认不出的画面 60 秒没动静：交回去，但说清楚「不知道是不是选完了」；回到选照片页接着等，不重复通知。"""
     r, clk, notes = _run(tmp_path, [PAGE, BIG])
-    assert r == "user" and pp.GONE_MAX_S <= clk.t <= pp.GONE_MAX_S + 3 * pp.POLL_S
+    assert r == "unknown" and pp.GONE_MAX_S <= clk.t <= pp.GONE_MAX_S + 3 * pp.POLL_S
     assert pp.should_wait(PAGE, _env(tmp_path), now=clk.t + 1)
     notes2 = []
     pp.wait(texts=lambda: OTHER, sleep=clk.sleep, clock=clk, notifier=lambda *a: notes2.append(a), env=_env(tmp_path))
     assert len(notes) == 1 and notes2 == []
+
+
+def test_browsing_enlarged_photos_is_not_unknown(tmp_path):
+    """大图开着、还在翻（画面在变）：不按 60 秒算；一直在变也不会永远等（最多一个等待上限）。"""
+    shots = [np.full((1280, 720, 3), v, np.uint8) for v in (0, 60)]
+    n = [0]
+
+    def image():
+        n[0] += 1
+        return shots[n[0] // 10 % 2]
+
+    r, clk, _ = _run(tmp_path, [PAGE, *[BIG] * 80, OTHER], image=image)
+    assert r == "user" and clk.t > 80 * pp.POLL_S
+    r, clk, _ = _run(tmp_path, [PAGE, BIG], image=image, env=_env(tmp_path, HIRO_PHOTO_TIMEOUT_S="180"))
+    assert r == "unknown" and 175 <= clk.t <= 190
+
+
+def test_page_without_its_title_still_waits(tmp_path):
+    """标题漏读、只读到页面自己的按钮：照样停下等人。"""
+    assert pp.should_wait(["端末保存", "アルバム保存", "次へ"], _env(tmp_path), now=0)
+
+
+def test_cancelled_confirm_then_straight_to_enlarged_photo(tmp_path):
+    """确认框点キャンセル后马上点开大图（中间没截到选照片页）：没见过「保存中」就不算选完。"""
+    r, clk, _ = _run(tmp_path, [PAGE, CONFIRM, *[BIG] * 10, PAGE, OTHER])
+    assert r == "user" and clk.t == pytest.approx(15 * pp.POLL_S)
 
 
 def test_timeout_counts_from_the_last_change(tmp_path):

@@ -8,7 +8,8 @@ LIVE 演出时游戏会自动拍照，演出完是「メモリーにするフォ
 - 不点，写等人文件（同 hiro.runtime.unread_story.wait_file）、发系统通知；DMM 版把游戏窗口挪到屏幕正中；
 - 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
   在保存、之后离开了选照片页 → 删掉等人文件，接着点结算画面。只是选照片页的标题没了不算（12-21：多半是点开了大图，原来 9 秒就当
-  选完了，回来后自动点了「次へ」「決定」）；标题连续 GONE_MAX_S 秒不在、又认不出是什么页才接着走，免得卡住；
+  选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满一个上限）→ 返回
+  "unknown"，收尾先只点左上角空白（finish.HANDS_OFF_S 秒），免得卡住，也不去点大图上的按钮；
 - 判错了又回到选照片页：接着等你，不自动点，也不再通知一次；
 - 删掉等人文件 = 用默认的那张，程序接着点；
 - 画面 HIRO_PHOTO_TIMEOUT_S 秒（缺省 600）没变化（没人管）→ 用默认的那张接着点（不关游戏：照片不影响进度，选拔之后还要接着打本战）。
@@ -49,9 +50,8 @@ HOME_WORDS = ("ホーム", "ガシャ", "アイドル")  # 首页底栏，三个
 POLL_S = 1.5
 AFTER_POLLS = 2  # 连续这么多次认出后面的页面，算你选完了
 LEFT_POLLS = 3  # 看到过保存之后，连续这么多次离开选照片页，算你选完了
-GONE_MAX_S = (
-    60.0  # 标题连续这么久不在、又认不出是什么页：接着走（调用方在认不出的画面只点左上角空白，回到选照片页会接着等）
-)
+GONE_MAX_S = 60.0  # 标题不在、又认不出是什么页，画面这么久没动静：返回 "unknown"
+SAVED_FORGET_POLLS = 6  # 看到过保存、却又在选照片页上待了这么多次：没真的走，当没保存过
 TIMEOUT_CAP = 5  # 一直有人在动时，最多等 HIRO_PHOTO_TIMEOUT_S 的这么多倍
 MOVED = 3.0  # 缩小后的灰度图平均差超过这个 = 画面变了（换了张照片 / 点开大图）
 AUTO_AFTER_S = 300.0  # 用默认照片之后这么久内自动点；你选完之后这么久内再等不重复通知
@@ -101,11 +101,11 @@ def is_photo_confirm(texts) -> bool:
     return any(contains(t, w) for t in texts for w in CONFIRM_WORDS)
 
 
-def on_photo_page(texts) -> bool:
-    """还在选照片页（标题或它自己的保存按钮）。"""
+def on_photo_page(texts, least: int = 1) -> bool:
+    """还在选照片页：标题，或它自己的保存按钮读到至少 least 种。"""
     from hiro.vision.textnorm import contains
 
-    return is_photo_page(texts) or any(contains(t, w) for t in texts for w in PAGE_BUTTONS)
+    return is_photo_page(texts) or sum(any(contains(t, w) for t in texts) for w in PAGE_BUTTONS) >= least
 
 
 def is_after(texts) -> bool:
@@ -137,14 +137,15 @@ def _moved(a, b) -> bool:
 def should_wait(texts, env: Mapping[str, str] | None = None, now: float | None = None) -> bool:
     """这一帧要不要停下等人：stop 模式、画面是选照片页 / 保存确认框（「決定」也由你点）、不是刚说好用默认的。"""
     now = time.monotonic() if now is None else now
-    return mode(env) == "stop" and (is_photo_page(texts) or is_photo_confirm(texts)) and now >= _auto_until[0]
+    return mode(env) == "stop" and (on_photo_page(texts) or is_photo_confirm(texts)) and now >= _auto_until[0]
 
 
 def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
          notifier: Callable[[str, str], None] | None = None, env: Mapping[str, str] | None = None, image: Callable[[], object] | None = None,
          snap: Callable[[str], None] | None = None) -> str:  # fmt: skip
-    """选照片页在屏幕上、should_wait 为真时调。返回 "user"（你选完了）/ "file"（删了等人文件）/ "timeout"（没人管，用默认）。
-    后两种返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方自动点；"user" 之后又看到选照片页就再等，不替你点。
+    """选照片页在屏幕上、should_wait 为真时调。返回 "user"（你选完了）/ "unknown"（不在选照片页了，但认不出是什么页，
+    调用方先别点按钮）/ "file"（删了等人文件）/ "timeout"（没人管，用默认）。
+    后两种返回后 AUTO_AFTER_S 秒内 should_wait 为假，调用方自动点；前两种之后又看到选照片页就再等，不替你点。
     image() 是 texts() 刚读的那一帧（判断有没有人在动）；snap(原因) 存一帧（标题不在了又认不出时，留着查）。"""
     from hiro.loop.pause_flag import hold
     from hiro.runtime import unread_story
@@ -172,7 +173,7 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
     result = "timeout"
     with hold():
         start = active = clock()
-        after = left = 0
+        after = left = stayed = 0
         gone_since: float | None = None
         confirm = saved = False
         last_img, last_kind = image() if image else None, "photo"
@@ -193,9 +194,11 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
             if kind != last_kind or _moved(last_img, img):
                 active, last_img, last_kind = clock(), img, kind
             if saving and confirm:
-                saved = True  # 你点了「決定」。先见过确认框才算：页面上的「アルバムに保存」也可能转圈
+                saved, stayed = True, 0  # 你点了「決定」。先见过确认框才算：页面上的「アルバムに保存」也可能转圈
             elif kind == "photo":
                 confirm = False  # 确认框点了キャンセル，回来接着选
+                stayed += 1
+                saved = saved and stayed < SAVED_FORGET_POLLS  # 保存完会在这页上再停几秒才走
             confirm = confirm or asking
             if kind != "other":
                 after = left = 0
@@ -208,14 +211,15 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
                     snap("gone")
             left += 1
             after = after + 1 if is_after(cur) else 0
-            if after >= AFTER_POLLS or ((saved or confirm) and left >= LEFT_POLLS):
+            if after >= AFTER_POLLS or (saved and left >= LEFT_POLLS):
                 result = "user"
                 logger.warning("选回忆照片：选完了，继续点结算画面")
                 break
-            if clock() - gone_since >= GONE_MAX_S:
-                result = "user"
+            if clock() - max(gone_since, active) >= GONE_MAX_S or clock() - gone_since >= limit:
+                result = "unknown"
                 logger.warning(
-                    "选回忆照片：选照片页 %.0f 秒不在、也认不出是什么页，接着走；回到选照片页会接着等", GONE_MAX_S
+                    "选回忆照片：选照片页 %.0f 秒不在、也认不出是什么页，先只点空白；回到选照片页会接着等",
+                    clock() - gone_since,
                 )
                 if snap is not None:
                     snap("unknown")
@@ -223,5 +227,5 @@ def wait(*, texts: Callable[[], list], sleep: Callable[[float], None] = time.sle
         else:
             logger.warning("选回忆照片：画面 %.0f 秒没变化（没人管），用默认的照片继续", limit)
     path.unlink(missing_ok=True)
-    (_quiet_until if result == "user" else _auto_until)[0] = clock() + AUTO_AFTER_S
+    (_quiet_until if result in ("user", "unknown") else _auto_until)[0] = clock() + AUTO_AFTER_S
     return result

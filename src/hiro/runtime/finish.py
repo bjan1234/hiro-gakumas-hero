@@ -183,7 +183,12 @@ def _farm_result(rt) -> None:
 
 
 COMMU_SKIP_TAP = (225, 1200)  # 剧情底栏「SKIP」的位置（同快速判页 commu）
+COMMU_BLIND_BEATS = 4  # 认出剧情、但连续这么多拍 SKIP 和底栏模板都没认出来：按固定位置点一下
+HANDS_OFF_S = 60.0  # 等人选照片、最后停在认不出的画面（多半是大图）：这么久之内只点左上角空白，不点按钮
 COMMU_RETAP_S = 2.0  # 点过 SKIP 这么久之内不再点（剧情在收尾，第二下会落到下一页上，同 play.COMMU_RETAP_S）
+
+
+OVER_STORY = ("TAPで次へ", "選抜試験突破者")  # 盖在暗掉的剧情底栏上的结算页（证书页）：不是剧情
 
 
 def _story(rt, f, texts: list[str], t: dict) -> bool:
@@ -199,17 +204,22 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
             scenes.unread_confirm(rt)
             return True
         return False
-    if not (unread_story.is_commu(texts) or quick.commu_bar(f.img)):
+    bar = quick.commu_bar(f.img)
+    if not bar and (not unread_story.is_commu(texts) or any(w in x for x in texts for w in OVER_STORY)):
+        t["blind"] = 0
         return False
     now = rt.clock()
     if now - t.get("skip_at", -COMMU_RETAP_S) < COMMU_RETAP_S:
         return True
     if scenes.commu_skip(rt, f):
-        t["skip_at"] = now
-    elif quick.commu_bar(rt.screen.shot().img):  # 底栏在，OCR 没读到「SKIP」
+        t["skip_at"], t["blind"] = now, 0
+        return True
+    t["blind"] = t.get("blind", 0) + 1
+    fresh = rt.screen.shot()  # OCR 没读到「SKIP」：重截核对还是剧情，按底栏位置点
+    if quick.commu_bar(fresh.img) or (t["blind"] >= COMMU_BLIND_BEATS and unread_story.is_commu(_texts(fresh))):
         logger.info("结算：路上的剧情，按底栏位置点 SKIP")
         rt.device.tap(*COMMU_SKIP_TAP)
-        t["skip_at"] = now
+        t["skip_at"], t["blind"] = now, 0
     return True
 
 
@@ -297,8 +307,16 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         if photo_pick.should_wait(texts):
             photo_progress("结算：等待你选择回忆照片")
             t["settled"] = True  # 人在游戏里点过结算画面（选照片），回首页要记刷回忆结果
-            _wait_photo(rt, f)  # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
+            # HIRO_PHOTO_PICK=stop：停下等人自己选照片（用户 11-21），「決定」也由人点（12-21）
+            unknown = _wait_photo(rt, f) == "unknown"
+            t["hands_off"] = rt.clock() + HANDS_OFF_S if unknown else 0.0
             return None
+        if rt.clock() < t.get("hands_off", 0.0):
+            if not photo_pick.is_after(texts):  # 可能还开着大图：下面的 ✕ / 「決定」不能替人点
+                rt.device.tap(*BLANK_TAP)
+                rt.sleep(2.0)
+                return None
+            t["hands_off"] = 0.0
         if photo_pick.is_photo_confirm(texts):
             # 先判确认框：它弹出来后上面还露着选照片页的标题，先判选照片页会一直点 (360,1157)（键间空隙，N118 11-30 Windows）
             t["settled"] = True

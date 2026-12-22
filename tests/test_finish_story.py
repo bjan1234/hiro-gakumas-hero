@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 
-from hiro.runtime import finish, scenes, unread_story
+from hiro.runtime import finish, photo_pick, scenes, unread_story
 from hiro.runtime.frame import Frame
 from hiro.vision import quick
 from hiro.vision.ocr import Box, Text
@@ -72,7 +72,6 @@ def test_line_with_a_start_page_word_is_still_story(monkeypatch, game):
 def test_unreadable_skip_uses_the_bar_template(monkeypatch, game):
     """底栏认得出、SKIP 三个字没读到：按底栏模板的位置点，不点台词。"""
     monkeypatch.setenv("HIRO_UNREAD_STORY", "stop")
-    monkeypatch.setattr(quick, "commu_bar", lambda img: True)
     rt, _ = game([frame({}, [t for t in STORY if t.text != "SKIP"])], lambda taps: [frame({}, START)])
     monkeypatch.setattr(quick, "commu_bar", lambda img: rt.screen.frame.texts != START)
     assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [finish.COMMU_SKIP_TAP]
@@ -121,3 +120,68 @@ def test_unreadable_cancel_is_retried(monkeypatch, game):
     _stop_mode(monkeypatch, flaky)
     rt, _ = game([frame({}, CONFIRM)], None)
     assert finish.finish_produce_end(rt) is True and len(calls) == 3 and rt.raw_device.taps == []
+
+
+def test_story_with_nothing_readable_to_tap_is_not_stuck(monkeypatch, game):
+    """读到「早送り」「AUTO」、没读到 SKIP，底栏模板也没认出来：几拍之后按固定位置点，不能干等到超时。"""
+    _stop_mode(monkeypatch, None)
+    rt, _ = game([frame({}, [t for t in STORY if t.text != "SKIP"])], lambda taps: [frame({}, START)])
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [finish.COMMU_SKIP_TAP]
+
+
+def test_certificate_over_a_dimmed_story_bar_is_not_story(monkeypatch, game):
+    """证书页后面透出暗掉的剧情底栏：按结算页点，不一直点 SKIP。"""
+    _stop_mode(monkeypatch, None)
+    rt, _ = game([frame({}, [T("選抜試験突破者", 360, 300), T("TAPで次へ", 360, 1100), *BAR])],
+                 lambda taps: [frame({}, START)])  # fmt: skip
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [finish.BLANK_TAP]
+
+
+CLOSE = {"Common.ButtonIconClose": (650, 100)}
+PHOTO = [T("メモリーにするフォトを選んで", 360, 445), T("次へ", 360, 1157)]
+
+
+@pytest.fixture
+def photo(monkeypatch, tmp_path):
+    for k, v in {"HIRO_PHOTO_PICK": "stop", "HIRO_NOTIFY": "0", "HIRO_WAIT_FILE": str(tmp_path / "w.txt")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("HIRO_LIVE", raising=False)
+    monkeypatch.setattr(photo_pick, "_auto_until", [0.0])
+    monkeypatch.setattr(photo_pick, "_quiet_until", [0.0])
+    monkeypatch.setattr(unread_story, "_save_frame", lambda *a: None)
+    monkeypatch.setattr(unread_story, "_show_game", lambda *a: None)
+    real = photo_pick.wait
+    monkeypatch.setattr(photo_pick.time, "monotonic", lambda: clock[0].clock())
+    clock = [None]
+
+    def use(rt):
+        clock[0] = rt
+        monkeypatch.setattr(photo_pick, "wait", lambda **kw: real(**kw, sleep=rt.sleep, clock=rt.clock))
+
+    return use
+
+
+def test_enlarged_photo_never_gets_a_button_tap(monkeypatch, game, photo):
+    """真的走一遍等人：大图开着 60 秒没动，交回收尾后也不点 ✕ / 「決定」；用户关掉大图、选完，再接着走。"""
+    big = frame(CLOSE, [T("決定", 360, 1160)])
+    rt, _ = game([frame({}, PHOTO), *[big] * 60, *[frame({}, PHOTO)] * 5, frame({}, START)], None)
+    photo(rt)
+    assert finish.finish_produce_end(rt) is True
+    assert set(rt.raw_device.taps) <= {finish.BLANK_TAP}
+
+
+def test_unknown_page_after_photo_is_not_stuck(monkeypatch, game, photo):
+    """选完后到了认不出的结算页：先只点空白，过一阵照常点按钮，不会卡到超时。"""
+    page = frame({"Common.ButtonNext": (360, 1160)}, [T("???", 360, 600)])
+    rt, _ = game([frame({}, PHOTO), page], lambda taps: [frame({}, START)] if taps[-1] == (360, 1160) else None)
+    photo(rt)
+    assert finish.finish_produce_end(rt) is True
+    assert rt.raw_device.taps[-1] == (360, 1160) and set(rt.raw_device.taps[:-1]) == {finish.BLANK_TAP}
+
+
+def test_photo_page_enters_finish_with_loose_title():
+    """实机帧标题偶尔读成「フオト」：主循环照样进结算收尾（不然就不会停下等人）。"""
+    from hiro.runtime import play
+
+    assert play._produce_finished(frame({}, [T("メモリーにするフオトを選んでください", 360, 443)]))
+    assert play._produce_finished(frame({}, [T("端末保存", 439, 1060), T("アルバム保存", 594, 1060)]))

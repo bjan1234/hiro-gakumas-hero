@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from hiro.daily import (
     TASKS,
@@ -283,6 +284,57 @@ def test_daily_points_unreadable_tells_the_player(monkeypatch, points):
 def test_daily_points_full_but_claim_button_still_lit(monkeypatch):
     _, [text] = _claim_daily(monkeypatch, _mission_texts("120/100"), off=())
     assert "没能确认" in text
+
+
+def test_weekly_page_is_not_read_as_daily(monkeypatch):
+    """周任务页的点数最高档也是 100：没切到每日页签时不能当成每日领满了。"""
+    texts = [t for t in _mission_texts("100/100") if t.text != "DAILY"] + [Text("WEEKLY", Box(48, 204, 108, 224))]
+    got, [text] = _claim_daily(monkeypatch, texts)
+    assert got is None and "没能确认" in text
+
+
+def test_daily_short_is_told_even_if_listing_tasks_breaks(monkeypatch):
+    """翻列表找任务名时超时 / 截图失败：没领满这件事照样要说。"""
+
+    def boom(rt):
+        raise RuntimeError("截图失败")
+
+    monkeypatch.setattr(mission_reward, "_unfinished_tasks", boom)
+    points, [text] = _claim_daily(monkeypatch, _mission_texts("80/100"))
+    assert points == "80/100" and "80/100" in text
+    monkeypatch.setattr(mission_reward, "_unfinished_tasks", lambda rt: (_ for _ in ()).throw(common.TaskTimeout("x")))
+    from hiro import outcome
+
+    got = []
+    monkeypatch.setattr(outcome, "notice", got.append)
+    f = frame({**MISSION, "Daily.MissonRewards.ButtonClaim": (274, 1083)}, off={"Daily.MissonRewards.ButtonClaim"})
+    f.__dict__["texts"] = _mission_texts("80/100")
+    with pytest.raises(common.TaskTimeout):
+        mission_reward.check_daily(Rig(monkeypatch, [f]).rt)
+    assert len(got) == 1 and "80/100" in got[0]
+
+
+@pytest.mark.parametrize(
+    ("names", "checked", "want"), [(["mission_reward"], False, 1), (["mission_reward"], True, 0), (["shop"], False, 0)]
+)
+def test_run_daily_tells_when_the_check_never_ran(monkeypatch, names, checked, want):
+    """任务奖励出错 / 前面停下没轮到：每日没核对过，也要提醒；只跑别的项时不提。"""
+    import importlib.util
+
+    from hiro import outcome
+
+    spec = importlib.util.spec_from_file_location(
+        "run_daily_t", Path(__file__).resolve().parents[1] / "tools" / "daily" / "run_daily.py"
+    )
+    rd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rd)
+    outcome._reset_for_tests()
+    sent = []
+    monkeypatch.setattr("hiro.runtime.unread_story.notify", lambda t, b: sent.append(b))
+    monkeypatch.setattr(mission_reward, "_checked", [checked])
+    rd.tell_notices(names)
+    assert len(sent) == want and all("每日" in b for b in sent)
+    outcome._reset_for_tests()
 
 
 def test_claim_tab_skips_grey_button(monkeypatch):
