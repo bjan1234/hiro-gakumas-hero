@@ -88,3 +88,36 @@ def test_real_story_frame():
         pytest.skip("需要实机截图 pages/finish-story-dmm-20261221.jpg")
     f = Frame(cv2.imread(str(path)), 0.0)
     assert unread_story.is_commu([t.text for t in f.texts]) and quick.commu_bar(f.img)
+
+
+def _stop_mode(monkeypatch, handle):
+    monkeypatch.setenv("HIRO_UNREAD_STORY", "stop")
+    monkeypatch.setattr(unread_story, "handle", handle)
+
+
+def test_dialog_without_its_title_still_waits(monkeypatch, game):
+    """确认框的标题没读到、正文读到了：照样停下等人，不点「決定」。"""
+
+    def handle(*, cancel, **kw):
+        cancel()
+        return "left"
+
+    _stop_mode(monkeypatch, handle)
+    rt, _ = game([frame({}, CONFIRM[1:])], lambda taps: [frame({}, START)])
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [(212, 1162)]
+
+
+def test_unreadable_cancel_is_retried(monkeypatch, game):
+    """「キャンセル」一时没读到：不直接停掉这一局，下一拍再试，期间一下都不点。"""
+    calls = []
+
+    def flaky(**kw):
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("未读剧情确认框上没找到「キャンセル」")
+        rt.screen.shot = lambda: frame({}, START)
+        return "left"
+
+    _stop_mode(monkeypatch, flaky)
+    rt, _ = game([frame({}, CONFIRM)], None)
+    assert finish.finish_produce_end(rt) is True and len(calls) == 3 and rt.raw_device.taps == []

@@ -193,8 +193,12 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
     from hiro.vision import quick
 
     if unread_story.is_unread_dialog(texts):
-        scenes.first_run_settings(rt, f)
-        return True
+        if scenes.first_run_settings(rt, f):
+            return True
+        if unread_story.stopping():  # 标题「スキップ確認」没读到、正文读到了：照样停下等人
+            scenes.unread_confirm(rt)
+            return True
+        return False
     if not (unread_story.is_commu(texts) or quick.commu_bar(f.img)):
         return False
     now = rt.clock()
