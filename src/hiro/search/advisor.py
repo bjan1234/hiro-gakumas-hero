@@ -52,6 +52,8 @@ def worlds_note(r: dict) -> str:
     n, planned = len(r.get("worlds") or []), r.get("planned")
     if planned is None:  # 旧 Rust 包：按时间停，没有这几项
         return f"{n} 个世界"
+    if not planned:
+        return "只有一个动作可选，没搜"
     note = f"{n}/{planned} 个世界"
     if r["stop"] == "decided":
         note += "，领先已翻不了、提前停"

@@ -54,5 +54,9 @@ def test_note_says_how_many_worlds_were_really_searched(voted, completed, stop, 
     assert all(x in note for x in has) and not any(x in note for x in no)
 
 
+def test_note_when_nothing_to_search():
+    assert "没搜" in sa.worlds_note({"worlds": [], "planned": 0, "completed": 0, "stop": "done"})
+
+
 def test_note_for_old_package():
     assert sa.worlds_note({"worlds": [()] * 8}) == "8 个世界"
