@@ -397,6 +397,11 @@ def _overlay_screen(obs: dict, screen: dict, state) -> dict:
     for k, attr in (("aggressive", "motivation"), ("review", "impression")):
         if getattr(state, attr, None) is not None:
             screen_kinds[k] = int(getattr(state, attr))
+    shown = getattr(state, "stance", None) or {}
+    if shown.get("type") is not None or shown.get("step") is not None:
+        obs["stance"] = list(screen["stance"])
+    if shown.get("full_power_point") is not None:
+        screen_kinds["full_power_point"] = int(shown["full_power_point"])
     if screen_kinds:
         obs["status"] = [x for x in obs["status"] if x[0] not in screen_kinds] + [
             [k, float(v), -1] for k, v in screen_kinds.items() if v
