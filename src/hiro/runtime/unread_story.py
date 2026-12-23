@@ -318,8 +318,13 @@ TOAST_PS = (
 )
 
 
+# 标题、正文当参数传，不拼进脚本：AppleScript 的字符串只认双引号，拼的话还要转义（CodeRabbit #661）
+MAC_NOTIFY = ("on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run")
+
+
 def notify(title: str, body: str) -> None:
-    """系统通知，尽力而为（失败只记日志）：Windows 发 Toast（TOAST_PS），macOS 用 osascript（没实测）。HIRO_NOTIFY=0 关掉。"""
+    """系统通知，尽力而为（失败只记日志）：Windows 发 Toast（TOAST_PS），macOS 用 osascript（MAC_NOTIFY，没实测）。
+    HIRO_NOTIFY=0 关掉。"""
     if os.environ.get("HIRO_NOTIFY") == "0":
         return
     try:
@@ -328,7 +333,7 @@ def notify(title: str, body: str) -> None:
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", TOAST_PS], env=env,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
         elif sys.platform == "darwin":
-            subprocess.Popen(["osascript", "-e", f"display notification {body!r} with title {title!r}"])
+            subprocess.Popen(["osascript", *(x for line in MAC_NOTIFY for x in ("-e", line)), title, body])
     except Exception as e:  # noqa: BLE001
         logger.warning("发通知失败：%r", e)
 

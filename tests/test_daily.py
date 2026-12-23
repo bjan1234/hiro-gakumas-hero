@@ -268,6 +268,7 @@ def test_daily_points_short_tells_the_player(monkeypatch):
     points, [text] = _claim_daily(monkeypatch, _mission_texts("80/100", tasks))
     assert points == "80/100"
     assert "80/100" in text and "コンテストに1回挑戦しよう" in text and "マニー" not in text
+    assert "钻石" in text and "ジュエル" not in text  # 界面文案用中文术语，只有读到的任务名留原文
 
 
 def test_daily_points_short_without_task_names_still_tells(monkeypatch):

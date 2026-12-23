@@ -306,6 +306,57 @@ func TestJobNoticeTexts(t *testing.T) {
 	}
 }
 
+// 任务在一轮里读完状态、还没读事件时结束（CodeRabbit #661）：状态是旧的、没有「请留意」。原来照旧状态发了通知就记成已通知，之后不补。
+// 现在再读一次状态；补读失败或还没更新到结束时，这轮先不算结束，下一轮再说。
+func TestJobEndingBetweenReadsKeepsNotices(t *testing.T) {
+	const running = `{"current":{"id":"j7","kind":"daily","state":"running","summary":"日常","started_at":1},"recent":[]}`
+	const done = `{"current":null,"recent":[{"id":"j7","kind":"daily","state":"done","summary":"日常","started_at":1,"notices":["每日任务没领满：80/100"]}]}`
+	bad := hiroapi.Result{}
+	for name, reread := range map[string][]hiroapi.Result{
+		"补读到了":   {ok(done)},
+		"补读失败一次": {bad, ok(done)},
+		"还没更新":   {ok(running), ok(running), ok(done)},
+	} {
+		call := liveCall("running")
+		call.resp["run status"] = ok(running)
+		a, run := newTestApp(newMem(), call, nil, nil)
+		a.NewThread()
+		ownJob(a, "j7")
+		a.PollJobs()
+		run.Drain()
+		ended := false
+		left := reread
+		call.hook = func(args []string) {
+			switch {
+			case args[0] == "run" && args[1] == "events" && !ended: // 第一次状态已经读完，任务这时结束
+				ended = true
+				call.resp["run events"] = ok(`{"state":"done","events":[{"seq":1,"t":3,"type":"done","text":"任务奖励：daily"}]}`)
+			case args[0] == "run" && args[1] == "status" && ended:
+				call.resp["run status"] = left[0]
+				if len(left) > 1 {
+					left = left[1:]
+				}
+			}
+		}
+		for i := 0; i < 5; i++ {
+			a.PollJobs()
+			run.Drain()
+		}
+		var got []string
+		for _, m := range a.Current().Messages {
+			if strings.Contains(m.Text, "已完成") {
+				got = append(got, m.Text)
+			}
+		}
+		if len(got) != 1 || !strings.Contains(got[0], "请留意：每日任务没领满：80/100。") {
+			t.Errorf("%s：%q", name, got)
+		}
+		if v := a.Job("j7"); !v.Final || v.State != "done" || a.LiveJob() != "" {
+			t.Errorf("%s：没收尾 %+v", name, v)
+		}
+	}
+}
+
 // 11-25 review：命令行等外部发起的任务不进对话（原来 26 条通知全塞进一个「新对话」），只在「后台任务」里看
 func TestExternalJobNotPostedToChat(t *testing.T) {
 	call := liveCall("running")

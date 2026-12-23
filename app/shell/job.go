@@ -53,6 +53,27 @@ type eventsData struct {
 	Events     []plugin.JobEvent `json:"events"`
 }
 
+// maxEndHeld：状态一直跟不上时最多等这么多轮，之后照手里有的收尾，不会一直不通知。
+const maxEndHeld = 5
+
+// staleEnds 是事件说已经结束、状态却没读到或还写着在跑的任务。状态里没有的（太旧、排不进最近列表）不算。
+func staleEnds(got map[string]eventsData, st statusData, stErr error) map[string]bool {
+	live := map[string]bool{}
+	for _, j := range st.Recent {
+		live[j.ID] = plugin.LiveStates[j.State]
+	}
+	if st.Current != nil {
+		live[st.Current.ID] = plugin.LiveStates[st.Current.State]
+	}
+	out := map[string]bool{}
+	for id, ev := range got {
+		if ev.State != "" && !plugin.LiveStates[ev.State] && (stErr != nil || live[id]) {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 // PollJobs 读一轮任务状态（后台读，回界面线程改）。上一轮没回来时不重叠。
 func (a *App) PollJobs() {
 	if a.polling {
@@ -98,6 +119,15 @@ func (a *App) PollJobs() {
 			}
 			read(st.Current.ID, next)
 		}
+		// 任务在上面两次读取之间结束：手里的状态是旧的（没有提醒、降级、出错原因），再读一次；还是旧的就记进 stale（CodeRabbit #661）
+		stale := staleEnds(got, st, stErr)
+		if len(stale) > 0 {
+			var again statusData
+			if call(a.ctx, []string{"run", "status"}).Decode(&again) == nil {
+				st, stErr = again, nil
+				stale = staleEnds(got, st, stErr)
+			}
+		}
 		return func() {
 			a.polling = false
 			if stErr == nil { // 首页的「上一局」「最近」：读失败时留着上次的
@@ -134,6 +164,14 @@ func (a *App) PollJobs() {
 				}
 			}
 			for id, ev := range got {
+				if stale[id] && a.endHeld[id] < maxEndHeld { // 这轮先不算结束（事件也不收），下一轮连状态一起再读
+					if a.endHeld == nil {
+						a.endHeld = map[string]int{}
+					}
+					a.endHeld[id]++
+					continue
+				}
+				delete(a.endHeld, id)
 				v := a.Job(id)
 				last := -1
 				if n := len(v.Events); n > 0 {

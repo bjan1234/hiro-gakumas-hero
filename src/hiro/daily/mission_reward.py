@@ -165,7 +165,7 @@ def check_daily(rt) -> str | None:
             logger.warning("找没完成的每日任务名出错，跳过：%r", e)
         finally:  # 超时打断也要先把「没领满」说出来
             more = f"。没完成的有：{'、'.join(tasks)}" if tasks else ""
-            outcome.notice(f"每日任务没领满：点数 {text}，{DAILY_GOAL} 点的ジュエル没拿到{more}")
+            outcome.notice(f"每日任务没领满：点数 {text}，{DAILY_GOAL} 点的钻石没拿到{more}")
     elif not claimed:
         outcome.notice(f"每日点数够了（{text}），但没能确认奖励都领了，请打开游戏的任务页看一下")
     return text
