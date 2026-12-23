@@ -251,3 +251,85 @@ def test_uiobs_unknown_plan_follows_the_screen(plan, caplog):
     a, b, c = _run([(1, None), (1, _r("Preservation", 2, 6)), (1, None)], plan=plan)
     assert a["stance"] == [None, 0] and b["stance"] == c["stance"] == ["Preservation", 2]
     assert _fp(c)[0][1] == 6 and sum("架势" in r.message for r in caplog.records) == 1
+
+
+# ---------------------------------------------------------------- 独立审查提出的几种情况
+def test_live_path_does_not_pass_stale_stance():
+    """主循环合并时 None 不清空旧值；实机从 screen_fields 取数，只收本帧读到的，整项没读到（气泡盖住）时 BattleState 里就是 None。"""
+    from hiro.brain.state import ExamMemory
+    from hiro.contracts import GameState
+    from hiro.defaults.exam_state import screen_fields, screen_state
+    from hiro.loop.reduce import reduce
+    from hiro.vision.observe import observation
+
+    class _Session:
+        def __init__(self):
+            self.state, self.seq = GameState(), 0
+
+        def observe(self, *, scene, area, img, fields):
+            self.seq += 1
+            obs = observation(self.seq, time.time(), scene, fields, area=area)
+            self.state = reduce(self.state, obs)
+            return obs
+
+    session, mem = _Session(), ExamMemory("r1")
+    t = ScreenTracker([("p_card-a", 0)], trend=("Vo", "Da", "Vi"))
+    out = []
+    for remaining, read in ((5, _r("FullPower", 1, 13)), (5, None), (4, None)):
+        raw = {"remaining_turns": remaining, "stance": read, "statuses": [], "status": {}, "hand": [], "drinks": []}
+        st = screen_state(mem, None, screen_fields(raw, session))
+        assert st.stance == read
+        t.observe(st, mem)
+        out.append(from_screen(st, mem, ["skip"], t, exam_fields("r1", idol=None, plan=4))[0]["stance"])
+    assert session.state.exam["stance"]["type"] == "FullPower"  # 合并后的状态确实留着旧值
+    assert out == [["FullPower", 1], ["FullPower", 1], [None, 0]]
+
+
+def test_unread_points_are_logged(caplog):
+    caplog.set_level("INFO")
+    a, b = _run([(1, _r("Preservation", 1, 6)), (1, _r("Concentration", 1, None))])
+    assert _fp(a)[0][1] == _fp(b)[0][1] == 6
+    assert sum("全力値没读到" in r.message for r in caplog.records) == 1
+
+
+def test_unread_icon_drops_the_first_slot():
+    """有全力値那一条、架势图标没读到：第一格不能留着状态栏配的卡牌效果（会被当成持续效果记上）。"""
+    entries = [{"slot": 0, "kind": "enchant", "name": "あのときの約束"}, {"slot": 1, "kind": "status", "key": "x"}]
+    unread = {"type": None, "step": None, "full_power_point": 5, "key": None, "score": None}
+    assert stance.merge_slot(entries, unread) == entries[1:]
+
+
+@pytest.mark.parametrize(
+    "plan, read, engine, want, points",
+    [
+        (4, _r("Concentration", None, 7), ["Concentration", 2], ["Concentration", 2], 7),  # 段数没读到：留引擎的
+        (4, _r("Concentration", None, 7), ["Preservation", 2], ["Concentration", 1], 7),
+        (4, _r("Preservation", 2, None), [None, 0], ["Preservation", 2], 3),
+        (4, _r(None, 0, 0), ["FullPower", 1], [None, 0], None),
+        (4, None, ["FullPower", 1], ["FullPower", 1], 3),
+        (2, _r("FullPower", 1, 9), [None, 0], [None, 0], 3),  # センス 上读错：不写
+    ],
+)
+def test_overlay_on_engine_state(plan, read, engine, want, points):
+    from hiro.bench_bridge.advisor import _overlay_screen
+
+    t = ScreenTracker([], trend=("Vo", "Da", "Vi"))
+    st, mem = _St(read), _Mem(1)
+    t.observe(st, mem)
+    screen = from_screen(st, mem, ["skip"], t, exam_fields("r1", idol=None, plan=plan))[0]
+    eng = {**screen, "stance": engine, "status": [["full_power_point", 3.0, -1]]}
+    got = _overlay_screen(eng, screen, st)
+    assert got["stance"] == want
+    assert _fp(got) == ([["full_power_point", float(points), -1]] if points else [])
+
+
+def test_region_cache_rereads_changed_points():
+    from hiro.vision.region_cache import RegionCache, cached
+
+    cache, (x1, y1, x2, y2) = RegionCache(), stance.REGION
+    got = []
+    for points in (5, 5, 6):
+        img = _screen("examfullpower", None, points)
+        r = cached(cache, "stance", img[y1:y2, x1:x2], lambda img=img: stance.read_stance(img))
+        got.append(r["full_power_point"])
+    assert got == [5, 5, 6]

@@ -452,7 +452,10 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
     # 只有 アノマリー 有架势和全力値。流派不知道时（偶像之路的 plan 是 0）看画面：本场读到过就是
     if plan == ANOMALY or (plan not in (SENSE, LOGIC) and (shown or tracker.last_stance)):
         stance = tracker.stance(shown, turn)
-        points = tracker.num("full_power_point", (shown or {}).get("full_power_point"))
+        read = (shown or {}).get("full_power_point")
+        points = tracker.num("full_power_point", read)
+        if read is None:
+            logger.info("全力値没读到，按 %s（本场上一次的读数，没有就是 0）", points)
         if points and not any(x[0] == "full_power_point" for x in status):
             status.append(["full_power_point", float(points), INF])
     obs = {
