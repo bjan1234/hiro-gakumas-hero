@@ -438,6 +438,7 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
         elif kind in ("skip", "end"):
             lg.append(["end"])
     base = [h[1][1] for h in tracker.hand] if len(tracker.hand) == sum(1 for c in state.hand if c.card_id) else None
+    # 故意不含全力値：卡可能带「全力値消費 -1」的特别指导，考试画面上看不出来，按原价排除会丢掉打得出的牌
     have = {k: v for k, v, _ in _status_rows(state)}
     hand = []
     for i, c in enumerate(x for x in state.hand if x.card_id):
