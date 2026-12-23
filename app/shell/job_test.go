@@ -357,6 +357,62 @@ func TestJobEndingBetweenReadsKeepsNotices(t *testing.T) {
 	}
 }
 
+// 状态一直跟不上（读失败，或一直写着在跑）：等够上限照手里有的收尾，只通知一次、只收尾一次，之后不再变回「运行中」。
+func TestJobEndWithoutFreshStatusStillFinishes(t *testing.T) {
+	for _, bad := range []bool{true, false} {
+		for _, state := range []string{"done", "failed", "stopped"} {
+			var ended []string
+			reg := viewReg()
+			reg.Add(&plugin.Plugin{ID: "e", Name: "e", OnJobEnd: func(_ plugin.Host, id string, v *plugin.JobView) { ended = append(ended, v.State) }})
+			call := liveCall("running")
+			a, run := newTestApp(newMem(), call, nil, reg)
+			a.NewThread()
+			ownJob(a, "j7")
+			a.PollJobs()
+			run.Drain()
+			call.resp["run events"] = ok(`{"state":"` + state + `","events":[]}`)
+			if bad {
+				call.resp["run status"] = hiroapi.Result{}
+			}
+			for i := 0; i < 3*maxEndHeld; i++ {
+				a.PollJobs()
+				run.Drain()
+				v := a.Job("j7")
+				if i < maxEndHeld && v.Final {
+					t.Fatalf("%v/%s：第 %d 轮就收尾了，没等状态", bad, state, i)
+				}
+				if i > maxEndHeld && (!v.Final || v.State != state) {
+					t.Fatalf("%v/%s：第 %d 轮 %+v", bad, state, i, v)
+				}
+			}
+			n := 0
+			for _, m := range a.Current().Messages {
+				if strings.HasPrefix(m.Text, "「初 · 月村手毬」") {
+					n++
+				}
+			}
+			if n != 1 || len(ended) != 1 {
+				t.Errorf("%v/%s：通知 %d 次、收尾 %v", bad, state, n, ended)
+			}
+		}
+	}
+}
+
+// 状态读失败时打开早就结束的任务：不用通知，不等，第一轮就显示。
+func TestOldJobShowsEvenWhenStatusFails(t *testing.T) {
+	call := &fakeCall{resp: map[string]hiroapi.Result{
+		"run status": {},
+		"run events": ok(`{"state":"done","events":[{"seq":0,"t":1,"type":"done","text":"完成"}]}`),
+	}}
+	a, run := newTestApp(newMem(), call, nil, nil)
+	a.Job("old")
+	a.PollJobs()
+	run.Drain()
+	if v := a.Job("old"); !v.Final || len(v.Events) != 1 {
+		t.Errorf("%+v", v)
+	}
+}
+
 // 11-25 review：命令行等外部发起的任务不进对话（原来 26 条通知全塞进一个「新对话」），只在「后台任务」里看
 func TestExternalJobNotPostedToChat(t *testing.T) {
 	call := liveCall("running")

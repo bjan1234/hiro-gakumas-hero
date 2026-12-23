@@ -53,8 +53,9 @@ type eventsData struct {
 	Events     []plugin.JobEvent `json:"events"`
 }
 
-// maxEndHeld：状态一直跟不上时最多等这么多轮，之后照手里有的收尾，不会一直不通知。
-const maxEndHeld = 5
+// maxEndHeld：状态一直跟不上时最多等这么多轮（一般每秒一轮；窗口隐藏时 5 秒一轮，命令行回得慢时更久），之后照手里有的收尾——宁可通知里少提醒，也不能一直不通知；
+// 状态恢复后「运行状态」页照样看得到提醒。
+const maxEndHeld = 30
 
 // staleEnds 是事件说已经结束、状态却没读到或还写着在跑的任务。状态里没有的（太旧、排不进最近列表）不算。
 func staleEnds(got map[string]eventsData, st statusData, stErr error) map[string]bool {
@@ -164,7 +165,8 @@ func (a *App) PollJobs() {
 				}
 			}
 			for id, ev := range got {
-				if stale[id] && a.endHeld[id] < maxEndHeld { // 这轮先不算结束（事件也不收），下一轮连状态一起再读
+				// 只等刚才还在跑、要发结束通知的；早就结束的（翻旧任务）、已经收尾的不等
+				if w := a.Job(id); stale[id] && !w.Final && a.wasLive(id, before[id]) && a.endHeld[id] < maxEndHeld { // 这轮先不算结束（事件也不收），下一轮连状态一起再读
 					if a.endHeld == nil {
 						a.endHeld = map[string]int{}
 					}
