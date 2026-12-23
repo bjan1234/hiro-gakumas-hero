@@ -41,8 +41,9 @@ def main_search_rounds() -> set[str]:
 
 
 # 每步搜索预算：worlds 种牌序 × 每种 playouts 次续打，seconds 只是上限（慢电脑到时间就用已搜的），threads 0 = CPU 核数 − 1。
-# 牌序数不跟线程数走，不然核少的电脑打得更差。次数按 12-22 / 12-23 离线整局定：加深单种牌序几乎没用，原来的 15 秒大多白等
-BUDGET = {"seconds": 10.0, "worlds": 32, "playouts": 900, "threads": 0}
+# 牌序数不跟线程数走，不然核少的电脑打得更差。次数 = 原来 8 种牌序搜 15 秒在 9700X 上的量（约 90 万次）。
+# 不要只凭「搜得快」调小：12-23 离线 24 局配对，32×900 / 64×900 比它低 13% / 12%（区间不含 0），64×1250 低 7%（区间含 0）
+BUDGET = {"seconds": 20.0, "worlds": 8, "playouts": 112_500, "threads": 0}
 OLD_BUDGET = {"seconds": 15.0, "worlds": 8, "threads": 0}  # 旧 Rust 包没有 playouts：只能按时间停
 
 

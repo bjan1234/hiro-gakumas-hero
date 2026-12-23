@@ -224,11 +224,11 @@ def _fake_adv(monkeypatch, rs):
 
 
 def test_main_round_searches_by_playouts(monkeypatch):
-    """本战按推演次数停：牌序数固定（不跟线程数走）、每种牌序有次数、10 秒只作上限；提前停时票数按实际投了票的算。"""
+    """本战按推演次数停：牌序数固定（不跟线程数走）、每种牌序有次数、20 秒只作上限；提前停时票数按实际投了票的算。"""
     rs = _FakeSearch(planned=32, completed=20, stop="decided")
     a = _fake_adv(monkeypatch, rs)
     state, legal = _screen(_game())
     d = a.decide(state, SimpleNamespace(turn=1), None, legal)
     (kw,) = rs.calls
-    assert kw["worlds"] >= 32 and kw["playouts"] >= 900 and kw["seconds"] == 10.0 and kw["threads"] == 0
+    assert (kw["worlds"], kw["playouts"], kw["seconds"], kw["threads"]) == (8, 112_500, 20.0, 0)
     assert d.source == "search" and "20/32" in d.reason and "提前" in d.reason

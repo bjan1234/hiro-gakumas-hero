@@ -210,6 +210,15 @@ def test_time_limit_covers_every_world_and_says_so(capped, rx):
     assert r["best"] is not None and not any(w[3] for w in r["worlds"])
 
 
+@pytest.mark.parametrize("threads", [3, 4])
+def test_time_limit_splits_evenly_when_worlds_outnumber_threads(capped, rx, threads):
+    """4 核电脑搜 8 种牌序撞上时间上限：不能前几种搜满、后几种只搜一点（实测最多 / 最少约 1.2～1.7 倍）。"""
+    r = capped(rx, 0, [], worlds=8, seconds=2.0, threads=threads, seed=5, playouts=112_500, early_stop=False)
+    n = [w[2] for w in r["worlds"]]
+    assert len(n) == 8 and max(n) < 8 * min(n)
+    assert (r["planned"], r["completed"], r["stop"]) == (8, 0, "time")
+
+
 def test_without_cap_still_uses_the_whole_time(capped, rx):
     """老调用（不给 playouts）照旧：用满时间，每种牌序都投票，不提前停。"""
     t = time.monotonic()

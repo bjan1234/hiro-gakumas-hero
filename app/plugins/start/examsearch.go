@@ -12,7 +12,7 @@ import (
 	"github.com/matto49/hiro-gakumas-hero/app/plugin"
 )
 
-// 开局页「考试出牌」（11-27 用户）：按场次选快速（UINet，每步不到 1 秒）还是搜索（GNRPA，每步约 5 秒；H.I.F 本战按推演次数停，一般 3 秒内、最多 10 秒）。
+// 开局页「考试出牌」（11-27 用户）：按场次选快速（UINet，每步不到 1 秒）还是搜索（GNRPA，每步约 5 秒；H.I.F 本战按推演次数停，约 15 秒、最多 20 秒）。
 // 发起时总是带 --exam-search（选了搜索的场次，逗号分隔；都快速写 none），工具层按家族变成 HIRO_EXAM_SEARCH_*。
 // 每种模式上次怎么选的记在 HIRO_HOME/start-prefs.json，下次打开照旧。
 
@@ -143,7 +143,7 @@ func (ss *searchState) draw(c *ui.Context, h plugin.Host, groups []string) {
 	note := "快速：<1s/步；搜索：更准但约 5s/步，异常自动回退快速。"
 	for _, group := range groups {
 		if group == "hif-m" {
-			note = "快速：<1s/步；搜索：本战一般 3s/步内、最多 10s（旧引擎包约 15s；多占约 600MB 内存），异常自动回退快速。"
+			note = "快速：<1s/步；搜索：本战约 15s/步、最多 20s（多占约 600MB 内存），异常自动回退快速。"
 		}
 		if group == "nia" {
 			note += " N.I.A 搜索仍在验证中，默认快速。"
