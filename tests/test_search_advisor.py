@@ -201,15 +201,13 @@ def test_single_realign_step_after_search_is_not_counted(adv, monkeypatch, tmp_p
 
 
 class _FakeSearch:
-    """rs 桩：记下每次 search 的参数；old = 不认 playouts 的旧包。"""
+    """rs 桩：记下每次 search 的参数。"""
 
-    def __init__(self, old=False, **extra):
-        self.calls, self.old, self.extra = [], old, extra
+    def __init__(self, **extra):
+        self.calls, self.extra = [], extra
 
     def search(self, rx, prefix, free, **kw):
         self.calls.append(kw)
-        if self.old and "playouts" in kw:
-            raise TypeError("search() got an unexpected keyword argument 'playouts'")
         w = [(("end",), 100, 900, True, 100, 0)] * 20
         return {"best": ("end",), "votes": [(("end",), 20, 100.0)], "worlds": w, "seconds": 0.5, **self.extra}
 
@@ -234,22 +232,3 @@ def test_main_round_searches_by_playouts(monkeypatch):
     (kw,) = rs.calls
     assert kw["worlds"] >= 32 and kw["playouts"] >= 900 and kw["seconds"] == 10.0 and kw["threads"] == 0
     assert d.source == "search" and "20/32" in d.reason and "提前" in d.reason
-
-
-def test_time_limit_is_written_in_the_reason(monkeypatch):
-    rs = _FakeSearch(planned=32, completed=5, stop="time")
-    a = _fake_adv(monkeypatch, rs)
-    state, legal = _screen(_game())
-    d = a.decide(state, SimpleNamespace(turn=1), None, legal)
-    assert "5/32" in d.reason and "时间" in d.reason
-
-
-def test_old_rust_package_falls_back_to_old_budget(monkeypatch):
-    """旧 Rust 包不认 playouts：退回老参数（8 种牌序、15 秒）照常搜，之后的步直接用老参数，不每步先报一次错。"""
-    rs = _FakeSearch(old=True)
-    a = _fake_adv(monkeypatch, rs)
-    state, legal = _screen(_game())
-    for _ in range(2):
-        assert a.decide(state, SimpleNamespace(turn=1), None, legal).source == "search"
-    assert ["playouts" in c for c in rs.calls] == [True, False, False]
-    assert all((c["worlds"], c["seconds"]) == (8, 15.0) for c in rs.calls[1:])

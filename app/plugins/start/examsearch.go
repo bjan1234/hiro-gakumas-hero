@@ -143,7 +143,7 @@ func (ss *searchState) draw(c *ui.Context, h plugin.Host, groups []string) {
 	note := "快速：<1s/步；搜索：更准但约 5s/步，异常自动回退快速。"
 	for _, group := range groups {
 		if group == "hif-m" {
-			note = "快速：<1s/步；搜索：本战一般 3s/步内、最多 10s（多占约 600MB 内存），异常自动回退快速。"
+			note = "快速：<1s/步；搜索：本战一般 3s/步内、最多 10s（旧引擎包约 15s；多占约 600MB 内存），异常自动回退快速。"
 		}
 		if group == "nia" {
 			note += " N.I.A 搜索仍在验证中，默认快速。"

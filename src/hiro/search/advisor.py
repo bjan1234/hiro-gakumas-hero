@@ -46,6 +46,19 @@ BUDGET = {"seconds": 10.0, "worlds": 32, "playouts": 900, "threads": 0}
 OLD_BUDGET = {"seconds": 15.0, "worlds": 8, "threads": 0}  # 旧 Rust 包没有 playouts：只能按时间停
 
 
+def worlds_note(r: dict) -> str:
+    """这一步搜了几种牌序、为什么停。被时间截断、没搜够次数的要写出来，不能看着像全部搜完。"""
+    n, planned = len(r.get("worlds") or []), r.get("planned")
+    if planned is None:  # 旧 Rust 包：按时间停，没有这几项
+        return f"{n} 个世界"
+    note = f"{n}/{planned} 个世界"
+    if r["stop"] == "decided":
+        note += "，领先已翻不了、提前停"
+    if r["completed"] < n:
+        note += f"，时间不够、搜够次数的只有 {r['completed']} 个"
+    return note
+
+
 def budget() -> dict:
     return dict(BUDGET)
 
@@ -242,12 +255,7 @@ class SearchAdvisor(BenchAdvisor):
             if ca is not None:
                 cands.append(Candidate(ca, note=f"{w}：{n} 票，平均终局 {mean:,.0f}", expected=mean))
         ws = r.get("worlds") or []
-        note = f"{len(ws)} 个世界"
-        if r.get("stop") == "decided":
-            note = f"{len(ws)}/{r['planned']} 个世界，领先已翻不了、提前停"
-        elif r.get("stop") == "time" and not self.old_rs:
-            note += f"，到时间、搜够次数的 {r['completed']}/{r['planned']}"
-        reason = (f"GNRPA 搜索（{note}、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
+        reason = (f"GNRPA 搜索（{worlds_note(r)}、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
                   f"{r['votes'][0][1]}/{len(ws)} 票，平均终局 {r['votes'][0][2]:,.0f}")  # fmt: skip
         return Decision(action=action, reason=reason, source="search", confidence=r["votes"][0][1] / max(1, len(ws)), candidates=cands,
                         seconds=time.monotonic() - t0, decider="battle")  # fmt: skip

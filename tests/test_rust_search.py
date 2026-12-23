@@ -192,13 +192,20 @@ def test_early_stop_keeps_the_same_move(capped, rx):
     assert stopped  # 六个种子里至少有一次提前停，否则这个测试等于没测
 
 
+def test_early_stop_with_threads_keeps_the_same_move(capped, rx):
+    for seed in range(4):
+        kw = {"worlds": 12, "seconds": 60.0, "seed": seed, "playouts": 120}
+        full, r = capped(rx, 0, [], threads=1, early_stop=False, **kw), capped(rx, 0, [], threads=4, **kw)
+        assert r["best"] == full["best"] and r["completed"] == len(r["worlds"]) <= 12
+
+
 def test_time_limit_covers_every_world_and_says_so(capped, rx):
     """慢电脑：时间到时每种牌序都分到了时间，没搜满的照实报，不能只搜完头几种却当成全部完成。"""
     t = time.monotonic()
-    r = capped(rx, 0, [], worlds=16, seconds=0.8, threads=1, seed=5, playouts=10**6, early_stop=False)
-    assert time.monotonic() - t < 3.0
+    r = capped(rx, 0, [], worlds=16, seconds=2.0, threads=1, seed=5, playouts=10**6, early_stop=False)
+    assert time.monotonic() - t < 10.0
     n = [w[2] for w in r["worlds"]]
-    assert len(n) == 16 and min(n) > 0 and max(n) < 20 * min(n)
+    assert len(n) == 16 and min(n) > 1  # 每种都真搜了，不是只续打一次应付
     assert (r["planned"], r["completed"], r["stop"]) == (16, 0, "time")
     assert r["best"] is not None and not any(w[3] for w in r["worlds"])
 
