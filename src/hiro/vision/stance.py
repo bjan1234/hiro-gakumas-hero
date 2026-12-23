@@ -180,12 +180,16 @@ def read_stance(img: MatLike) -> dict | None:
 
 
 def merge_slot(statuses: list[dict], stance: dict | None) -> list[dict]:
-    """状态栏第一格换成架势的读数（状态栏自己把 強気 认成卡牌效果、全力 的数值读成 0）。架势没读到时原样返回。"""
-    if stance is None or stance["key"] is None:
+    """状态栏第一格换成架势的读数（状态栏自己把 強気 认成卡牌效果、全力 的数值读成 0）。不是 アノマリー 时原样返回；
+    是 アノマリー 但图标没读到时去掉这一格：留着状态栏配的卡牌效果会被当成持续效果记上。"""
+    if stance is None:
         return statuses
+    rest = [e for e in statuses if e.get("slot") != 0]
+    if stance["key"] is None:
+        return rest
     etype, name = EFFECT_TYPE[stance["key"]]
     entry = {"slot": 0, "kind": "status", "key": stance["key"], "type": etype, "name": name,
              "score": stance["score"], "value": stance["step"], "unit": None}  # fmt: skip
     if stance["type"] is None:
         entry["inactive"] = True
-    return [entry, *(e for e in statuses if e.get("slot") != 0)]
+    return [entry, *rest]

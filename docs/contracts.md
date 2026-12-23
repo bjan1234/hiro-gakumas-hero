@@ -55,7 +55,7 @@ HIF_EXAM 的 `hand[]`：卡面相关定卡，相关分 < 0.7 时 OCR 卡名栏�
 `field_meta.hand` 置信度 0 并写明原因。`pitem_charges` 是 P 道具图标右上角的剩余次数；H.I.F 考试画面没有山札张数，`deck_count` 恒为 None
 （旧版 `deck_count` 读的其实是 `pitem_charges`）。
 HIF_EXAM 的 `stance`（只有 アノマリー，别的流派为 None）：`{type, step, full_power_point}`。`type` 是 `Concentration` / `Preservation` / `OverPreservation` / `FullPower`；
-没有架势是 `type=None, step=0`，架势这一帧没读到（动画盖住）是 `type=None, step=None`；段数、全力値没把握时单独为 None。
+没有架势是 `type=None, step=0`，架势这一帧没读到（动画盖住）是 `type=None, step=None`，连全力値那一条也被盖住时整项为 None；段数、全力値没把握时单独为 None。
 HIF_EXAM 的 `motivation` / `impression`：状态栏读到槽位且每个蓝底槽都认出图标时，没有该图标记 0（note 说明）；否则读不到为 None。
 
 ## GameState
