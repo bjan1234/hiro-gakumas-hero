@@ -4,13 +4,15 @@
 //!   互换，所以属性的总配额不变）；手牌、弃牌、除外、状态、附魔、分数等可见部分不动。
 //! - `gnrpa`：Generalized Nested Rollout Policy Adaptation（Cazenave 2020，在 NRPA（Rosin 2011）上加了偏置 β），按论文自己写，
 //!   不来自任何现成实现。策略是「动作编码 → 权重」表，续打时按 softmax(w/τ + β) 抽动作；每层迭代后按本层最好路线调整权重。
-//! - `search`：W 个世界并行各跑 GNRPA（线程池，到时间就停），每个世界取最好路线的第一手投票，平票比平均终局分。
+//! - `search`：W 个世界由线程轮流领取、各跑 GNRPA，每个世界取最好路线的第一手投票，平票比平均终局分。
+//!   给了 `playouts`（每个世界的续打次数）就按次数停，时间只作上限，领先的动作翻不了时提前停；不给就把时间用满。
 //!
 //! 搜索只在随机补全出来的世界里进行，不读种子、不读存档的隐藏信息（项目规矩）。
 
 use crate::exam::{Action, Exam};
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// 画面看不到、要重排的部分（Python 侧建起点时给）。
@@ -159,13 +161,17 @@ pub struct Params {
     pub greedy: f64,
     /// 初始策略（跨步热启动：上一步各世界最好路线学到的权重，按动作编码；空 = 从零开始）。每个世界第一轮从它起，之后的轮从零起。
     pub prior: std::sync::Arc<Policy>,
+    /// 每个世界最多续打几次（0 = 不限，用满时间）
+    pub playouts: u64,
+    /// 只在 playouts > 0 时起作用：领先的动作，剩下的世界全投第二名也追不上时就停
+    pub early_stop: bool,
     /// 终局目标（缺省 = 分数）
     pub obj: Objective,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { level: 2, iterations: 60, alpha: 1.0, temperature: 1.0, end_bias: -1.0, max_steps: 600, greedy: 0.0, prior: Default::default(), obj: Objective::default() }
+        Params { level: 2, iterations: 60, alpha: 1.0, temperature: 1.0, end_bias: -1.0, max_steps: 600, greedy: 0.0, prior: Default::default(), playouts: 0, early_stop: true, obj: Objective::default() }
     }
 }
 
@@ -205,11 +211,24 @@ pub struct Line {
 
 pub type Policy = FxHashMap<u64, f64>;
 
-/// 一个世界里跨续打共用的东西：续打次数、眼前得分增量的缓存（按动作编码）。
+/// 一个世界里跨续打共用的东西：续打次数和上限、「不用再搜了」的信号、眼前得分增量的缓存（按动作编码）。
 #[derive(Default)]
 pub struct Run {
     pub playouts: u64,
+    /// 续打次数上限（0 = 不限）
+    cap: u64,
+    /// 别的线程已经定下结果：这个世界不用搜完
+    stop: Option<Arc<AtomicBool>>,
     gain: FxHashMap<u64, f64>,
+}
+
+impl Run {
+    fn capped(&self) -> bool {
+        self.cap > 0 && self.playouts >= self.cap
+    }
+    fn over(&self, deadline: Instant) -> bool {
+        self.capped() || self.stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed)) || Instant::now() >= deadline
+    }
 }
 
 fn gain(ex: &Exam, a: Action, c: u64, run: &mut Run) -> f64 {
@@ -306,7 +325,7 @@ fn adapt(pol: &Policy, best: &Line, p: &Params) -> Policy {
     out
 }
 
-/// 嵌套搜索；到 deadline 就返回目前最好的路线。
+/// 嵌套搜索；次数用完 / 到 deadline 就返回目前最好的路线（至少续打一次）。
 pub fn gnrpa(root: &Exam, level: u32, pol: &Policy, p: &Params, rng: &mut Rng, deadline: Instant, run: &mut Run) -> Line {
     if level == 0 {
         run.playouts += 1;
@@ -319,7 +338,7 @@ pub fn gnrpa(root: &Exam, level: u32, pol: &Policy, p: &Params, rng: &mut Rng, d
         if r.score >= best.score {
             best = r;
         }
-        if Instant::now() >= deadline {
+        if run.over(deadline) {
             break;
         }
         pol = adapt(&pol, &best, p);
@@ -338,8 +357,16 @@ pub struct WorldResult {
     pub playouts: u64,
     /// 这个世界最好路线调出来的权重（从零 adapt 一次；search 平均成下一步的 prior）
     pub policy: Policy,
-    /// 顶层至少跑完了一整轮（false = 第一轮就被时间截断，路线没充分搜）
+    /// 搜够了：有次数上限时 = 次数用完；没有时 = 顶层至少跑完了一整轮（false = 被时间截断，路线没充分搜）
     pub complete: bool,
+}
+
+/// 搜索为什么停：Done = 每个世界都搜够次数；Decided = 领先的动作已经翻不了；Time = 到时间（没给次数时总是它）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Done,
+    Decided,
+    Time,
 }
 
 /// 搜索总结果：各第一手的票数和平均终局分，按（票数，平均分）从高到低。
@@ -347,19 +374,23 @@ pub struct WorldResult {
 pub struct SearchResult {
     pub best: Option<Action>,
     pub votes: Vec<(Action, usize, f64)>,
+    /// 投了票的世界（提前停时比 planned 少；被时间截断的也在里面，complete = false）
     pub worlds: Vec<WorldResult>,
+    /// 计划搜几个世界（没有决定可做、没搜时 = 0）
+    pub planned: usize,
+    pub stop: Stop,
     pub elapsed: Duration,
     /// 各世界 policy 的平均（下一步热启动用）
     pub policy: Policy,
 }
 
-fn run_world(w: Exam, p: &Params, seed: u64, deadline: Instant) -> WorldResult {
+fn run_world(w: Exam, p: &Params, seed: u64, deadline: Instant, stop: Option<Arc<AtomicBool>>) -> WorldResult {
     let mut rng = Rng::new(seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
-    let mut n = Run::default();
-    // 顶层跑完一轮还有时间：从空策略重新跑一轮（换随机数），留最好的路线（预算用满，不提前交卷）
+    let mut n = Run { cap: p.playouts, stop, ..Default::default() };
+    // 顶层跑完一轮还有预算：从空策略重新跑一轮（换随机数），留最好的路线（预算用满，不提前交卷）
     let mut best = gnrpa(&w, p.level, &p.prior, p, &mut rng, deadline, &mut n);
     let mut rounds = 1;
-    while Instant::now() < deadline {
+    while !n.over(deadline) {
         let r = gnrpa(&w, p.level, &Policy::default(), p, &mut rng, deadline, &mut n);
         if r.score > best.score {
             best = r;
@@ -367,7 +398,8 @@ fn run_world(w: Exam, p: &Params, seed: u64, deadline: Instant) -> WorldResult {
         rounds += 1;
     }
     let policy = adapt(&Policy::default(), &best, p);
-    WorldResult { first: best.first, score: best.score, raw: best.raw, stars: best.stars, playouts: n.playouts, policy, complete: rounds > 1 }
+    let complete = if p.playouts > 0 { n.capped() } else { rounds > 1 };
+    WorldResult { first: best.first, score: best.score, raw: best.raw, stars: best.stars, playouts: n.playouts, policy, complete }
 }
 
 /// 把一个线程要跑的世界换成只属于这个线程的副本：主数据深拷一份，局面导出后用这份主数据导入（往返无损，2026-11-24 对拍
@@ -378,7 +410,32 @@ pub fn thread_local_worlds(chunk: Vec<(usize, Exam)>) -> Vec<(usize, Exam)> {
     chunk.into_iter().map(|(i, w)| (i, crate::io::import(m.clone(), &crate::io::export(&w)))).collect()
 }
 
-/// W 个世界并行各跑 GNRPA，第一手投票。threads = 0 时用「CPU 核数 − 1」（至少 1）。
+/// 各第一手的（票数，平均目标值），按票数、平均从高到低。
+fn tally<'a>(worlds: impl Iterator<Item = &'a WorldResult>) -> Vec<(Action, usize, f64)> {
+    let mut out: Vec<(Action, usize, f64)> = vec![];
+    for w in worlds {
+        if let Some(a) = w.first {
+            match out.iter_mut().find(|(b, _, _)| *b == a) {
+                Some(t) => {
+                    t.2 = (t.2 * t.1 as f64 + w.score as f64) / (t.1 + 1) as f64;
+                    t.1 += 1;
+                }
+                None => out.push((a, 1, w.score as f64)),
+            }
+        }
+    }
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)));
+    out
+}
+
+/// 剩下 left 个世界全投第二名，领先的动作也还是票数第一（追平要比平均分，不算定了）。
+fn decided(votes: &[(Action, usize, f64)], left: usize) -> bool {
+    let n = |k: usize| votes.get(k).map_or(0, |t| t.1);
+    n(0) > n(1) + left
+}
+
+/// W 个世界由线程轮流领取、各跑 GNRPA，第一手投票。threads = 0 时用「CPU 核数 − 1」（至少 1）。
+/// 每个世界的结果只和局面、种子、次数有关，和哪个线程领到无关：没被时间截断时，几个线程搜出来都一样。
 /// 局面已经结束 / 没有决定可做时 best = None；一个世界都没出第一手时 best = None（Python 退回 UINet）。
 pub fn search(ex: &Exam, hidden: &Hidden, worlds: usize, seconds: f64, threads: usize, seed: u64, p: &Params) -> SearchResult {
     let t0 = Instant::now();
@@ -387,63 +444,65 @@ pub fn search(ex: &Exam, hidden: &Hidden, worlds: usize, seconds: f64, threads: 
     root.advance();
     if root.ended || root.legal_actions().len() <= 1 {
         let only = if root.ended { None } else { root.legal_actions().first().copied() };
-        return SearchResult { best: only, votes: only.map(|a| vec![(a, 0, 0.0)]).unwrap_or_default(), worlds: vec![], elapsed: t0.elapsed(), policy: Policy::default() };
+        return SearchResult { best: only, votes: only.map(|a| vec![(a, 0, 0.0)]).unwrap_or_default(), worlds: vec![], planned: 0, stop: Stop::Done, elapsed: t0.elapsed(), policy: Policy::default() };
     }
     let threads = if threads == 0 {
         std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1)
     } else {
         threads
     };
-    let jobs: Vec<(usize, Exam)> = (0..worlds.max(1)).map(|i| (i, sample_world(&root, hidden, seed.wrapping_add(i as u64 * 7_919)))).collect();
-    let mut results: Vec<Option<WorldResult>> = vec![None; jobs.len()];
-    let chunks: Vec<Vec<(usize, Exam)>> = {
-        let mut c: Vec<Vec<(usize, Exam)>> = (0..threads.min(jobs.len())).map(|_| vec![]).collect();
-        let n = c.len();
-        for (k, j) in jobs.into_iter().enumerate() {
-            c[k % n].push(j);
-        }
-        c
-    };
+    let planned = worlds.max(1);
+    let threads = threads.min(planned);
+    let jobs: Vec<(usize, Exam)> = (0..planned).map(|i| (i, sample_world(&root, hidden, seed.wrapping_add(i as u64 * 7_919)))).collect();
+    let queue = Mutex::new(jobs.into_iter());
+    let results: Mutex<Vec<Option<WorldResult>>> = Mutex::new(vec![None; planned]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let early = p.playouts > 0 && p.early_stop;
     std::thread::scope(|s| {
-        let hs: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| {
+        let hs: Vec<_> = (0..threads)
+            .map(|_| {
                 let p = p.clone();
+                let (queue, results, stop) = (&queue, &results, &stop);
                 s.spawn(move || {
-                    // 一个线程负责几个世界：剩余时间平分给还没跑的世界
-                    let n = chunk.len();
-                    let mut out = vec![];
-                    let chunk = thread_local_worlds(chunk);
-                    for (k, (i, w)) in chunk.into_iter().enumerate() {
+                    let mut master = None;
+                    while !stop.load(Ordering::Relaxed) {
+                        let (i, w, waiting) = {
+                            let mut q = queue.lock().unwrap();
+                            let waiting = q.len(); // 还没人领的世界（含这一个）
+                            let Some((i, w)) = q.next() else { break };
+                            (i, w, waiting)
+                        };
+                        let m = master.get_or_insert_with(|| Arc::new(w.m.deep_copy()));
+                        let w = crate::io::import(m.clone(), &crate::io::export(&w));
+                        // 剩余时间按「这个线程大约还要领几个」平分：时间不够时每个世界都搜得浅一些，不会只搜完头几个
                         let now = Instant::now();
-                        let left = deadline.saturating_duration_since(now);
-                        let dl = now + left / (n - k) as u32;
-                        out.push((i, run_world(w, &p, seed ^ (i as u64) << 20, dl)));
+                        let dl = now + deadline.saturating_duration_since(now) / waiting.div_ceil(threads) as u32;
+                        let r = run_world(w, &p, seed ^ (i as u64) << 20, dl, early.then(|| stop.clone()));
+                        let mut rs = results.lock().unwrap();
+                        if stop.load(Ordering::Relaxed) && !r.complete {
+                            break; // 结果已经定了，这个世界没搜完：不算票
+                        }
+                        rs[i] = Some(r);
+                        if early && decided(&tally(rs.iter().flatten()), rs.iter().filter(|r| r.is_none()).count()) {
+                            stop.store(true, Ordering::Relaxed);
+                        }
                     }
-                    out
                 })
             })
             .collect();
         for h in hs {
-            for (i, r) in h.join().expect("搜索线程 panic") {
-                results[i] = Some(r);
-            }
+            h.join().expect("搜索线程 panic");
         }
     });
-    let worlds: Vec<WorldResult> = results.into_iter().flatten().collect();
-    let mut tally: Vec<(Action, usize, f64)> = vec![];
-    for w in &worlds {
-        if let Some(a) = w.first {
-            match tally.iter_mut().find(|(b, _, _)| *b == a) {
-                Some(t) => {
-                    t.2 = (t.2 * t.1 as f64 + w.score as f64) / (t.1 + 1) as f64;
-                    t.1 += 1;
-                }
-                None => tally.push((a, 1, w.score as f64)),
-            }
-        }
-    }
-    tally.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)));
+    let worlds: Vec<WorldResult> = results.into_inner().unwrap().into_iter().flatten().collect();
+    let votes = tally(worlds.iter());
+    let stop = if worlds.len() < planned {
+        Stop::Decided
+    } else if p.playouts > 0 && worlds.iter().all(|w| w.complete) {
+        Stop::Done
+    } else {
+        Stop::Time
+    };
     let mut policy = Policy::default();
     let nw = worlds.len().max(1) as f64;
     for w in &worlds {
@@ -451,7 +510,7 @@ pub fn search(ex: &Exam, hidden: &Hidden, worlds: usize, seconds: f64, threads: 
             *policy.entry(*c).or_insert(0.0) += v / nw;
         }
     }
-    SearchResult { best: tally.first().map(|t| t.0), votes: tally, worlds, elapsed: t0.elapsed(), policy }
+    SearchResult { best: votes.first().map(|t| t.0), votes, worlds, planned, stop, elapsed: t0.elapsed(), policy }
 }
 
 
@@ -484,7 +543,7 @@ pub fn plan_many(exams: Vec<Exam>, seconds: f64, threads: usize, seed: u64, p: &
                             let w = if ex.ended {
                                 WorldResult { first: None, score: p.obj.value(&ex), raw: ex.score, stars: p.obj.stars(&ex), playouts: 0, policy: Policy::default(), complete: true }
                             } else {
-                                run_world(ex, &p, seed ^ ((i as u64) << 24), Instant::now() + Duration::from_secs_f64(seconds.max(0.0)))
+                                run_world(ex, &p, seed ^ ((i as u64) << 24), Instant::now() + Duration::from_secs_f64(seconds.max(0.0)), None)
                             };
                             (i, (w.score, w.raw, w.stars))
                         })

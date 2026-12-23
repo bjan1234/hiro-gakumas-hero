@@ -33,7 +33,7 @@
 ## 约束
 
 - 实战机：Windows DMM（hiro-w4），Rust 后端用预编译包（scripts/engine_rs.py）。线程数可配，缺省「CPU 核数 − 1」。
-- 时间：每步搜索 15 秒（`HIRO_EXAM_SEARCH_S`，缺省 15）。实战每局考试约 150 步，比现在多约 35 分钟，用户接受。
+- （12-23 起本战改成按推演次数停，见文末「12-23」）时间：每步搜索 15 秒（`HIRO_EXAM_SEARCH_S`，缺省 15）。实战每局考试约 150 步，比现在多约 35 分钟，用户接受。
 - 引擎：`vendor/gakumas-player/gakumas_exam_rs`（约 6,700 行，已有 clone / step / legal_actions / advance / 导入导出局面）。
   Python 版 `gakumas_exam` 仍是参照实现；这一期不删（任务 ② 原范围里「规则只留 Rust」指策略和续打，Python 规则引擎的去留另议）。
 - 开源仓库全量测试必须保持 0 失败；行为变化按项目惯例要有开关。用户已定这次默认开（同 bench 中转层的做法），开关用来回退。

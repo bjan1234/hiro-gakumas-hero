@@ -147,3 +147,65 @@ def test_new_card_for_generated_cards(rs, rx):
     assert rx.card_info(g)[0] == "p_card-00-acc-0_002" and g in rx.zone("hand")
     with pytest.raises(KeyError):
         rx.new_card("p_card-nope", 0)
+
+
+# ---------------------------------------------------------------- 按推演次数停（每种牌序 playouts 次、线程轮流领牌序）
+@pytest.fixture()
+def capped(rs):
+    if "playouts" not in (rs.search.__text_signature__ or ""):
+        pytest.skip("Rust 后端没有 playouts（按推演次数停；预编译包是旧版本）")
+    return rs.search
+
+
+def test_playout_cap_stops_long_before_time_limit(capped, rx):
+    t = time.monotonic()
+    r = capped(rx, 0, [], worlds=6, seconds=60.0, threads=3, seed=3, playouts=200, early_stop=False)
+    assert time.monotonic() - t < 20.0  # 不等时间上限
+    assert [w[2] for w in r["worlds"]] == [200] * 6 and all(w[3] for w in r["worlds"])
+    assert (r["planned"], r["completed"], r["stop"]) == (6, 6, "done")
+
+
+def test_playout_cap_result_does_not_depend_on_threads(capped, rx):
+    """牌序由线程轮流领：几个线程搜出来都一样（只差耗时）。"""
+    kw = {"worlds": 7, "seconds": 60.0, "seed": 11, "playouts": 150, "early_stop": False}
+    a, b = (capped(rx, 0, [], threads=n, **kw) for n in (1, 4))
+    assert a["worlds"] == b["worlds"] and a["votes"] == b["votes"] and a["best"] == b["best"]
+
+
+def test_early_stop_keeps_the_same_move(capped, rx):
+    """领先的动作剩下的牌序全投第二名也翻不了才停：选出的动作和全部跑完一样，单线程时正好停在最早能定的那一种。"""
+    stopped = 0
+    for seed in range(6):
+        kw = {"worlds": 12, "seconds": 60.0, "threads": 1, "seed": seed, "playouts": 120}
+        full, r = capped(rx, 0, [], early_stop=False, **kw), capped(rx, 0, [], **kw)
+        assert r["best"] == full["best"]
+        need, c = 12, Counter()
+        for i, w in enumerate(full["worlds"], 1):
+            c[w[0]] += 1
+            top = [n for _, n in c.most_common(2)] + [0]
+            if top[0] - top[1] > 12 - i:
+                need = i
+                break
+        assert len(r["worlds"]) == need == r["completed"] and r["planned"] == 12
+        assert r["stop"] == ("decided" if need < 12 else "done")
+        stopped += need < 12
+    assert stopped  # 六个种子里至少有一次提前停，否则这个测试等于没测
+
+
+def test_time_limit_covers_every_world_and_says_so(capped, rx):
+    """慢电脑：时间到时每种牌序都分到了时间，没搜满的照实报，不能只搜完头几种却当成全部完成。"""
+    t = time.monotonic()
+    r = capped(rx, 0, [], worlds=16, seconds=0.8, threads=1, seed=5, playouts=10**6, early_stop=False)
+    assert time.monotonic() - t < 3.0
+    n = [w[2] for w in r["worlds"]]
+    assert len(n) == 16 and min(n) > 0 and max(n) < 20 * min(n)
+    assert (r["planned"], r["completed"], r["stop"]) == (16, 0, "time")
+    assert r["best"] is not None and not any(w[3] for w in r["worlds"])
+
+
+def test_without_cap_still_uses_the_whole_time(capped, rx):
+    """老调用（不给 playouts）照旧：用满时间，每种牌序都投票，不提前停。"""
+    t = time.monotonic()
+    r = capped(rx, 0, [], worlds=3, seconds=0.6, threads=2, seed=3)
+    assert 0.55 < time.monotonic() - t < 2.0
+    assert len(r["worlds"]) == 3 and r["stop"] == "time" and r["planned"] == 3

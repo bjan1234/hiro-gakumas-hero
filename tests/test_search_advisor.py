@@ -198,3 +198,58 @@ def test_single_realign_step_after_search_is_not_counted(adv, monkeypatch, tmp_p
         adv.decide(s, mem, None, legal)
     [d] = outcome.read(tmp_path / "outcome.jsonl").degraded
     assert d["count"] == 3
+
+
+class _FakeSearch:
+    """rs 桩：记下每次 search 的参数；old = 不认 playouts 的旧包。"""
+
+    def __init__(self, old=False, **extra):
+        self.calls, self.old, self.extra = [], old, extra
+
+    def search(self, rx, prefix, free, **kw):
+        self.calls.append(kw)
+        if self.old and "playouts" in kw:
+            raise TypeError("search() got an unexpected keyword argument 'playouts'")
+        w = [(("end",), 100, 900, True, 100, 0)] * 20
+        return {"best": ("end",), "votes": [(("end",), 20, 100.0)], "worlds": w, "seconds": 0.5, **self.extra}
+
+
+def _fake_adv(monkeypatch, rs):
+    from hiro.brain.state import CAMPUS_HIRO
+    from hiro.search import advisor as sa
+
+    monkeypatch.setenv("HIRO_BENCH_ADVISOR", "0")
+    monkeypatch.setattr(sa, "_rs", lambda: rs)
+    a = sa.SearchAdvisor(CAMPUS_HIRO, None)
+    a.on_round_start(1, {"exam": "r2", "idol": "i_card-shro-3-007", "deck": [list(c) for c in DECK]})
+    return a
+
+
+def test_main_round_searches_by_playouts(monkeypatch):
+    """本战按推演次数停：牌序数固定（不跟线程数走）、每种牌序有次数、10 秒只作上限；提前停时票数按实际投了票的算。"""
+    rs = _FakeSearch(planned=32, completed=20, stop="decided")
+    a = _fake_adv(monkeypatch, rs)
+    state, legal = _screen(_game())
+    d = a.decide(state, SimpleNamespace(turn=1), None, legal)
+    (kw,) = rs.calls
+    assert kw["worlds"] >= 32 and kw["playouts"] >= 900 and kw["seconds"] == 10.0 and kw["threads"] == 0
+    assert d.source == "search" and "20/32" in d.reason and "提前" in d.reason
+
+
+def test_time_limit_is_written_in_the_reason(monkeypatch):
+    rs = _FakeSearch(planned=32, completed=5, stop="time")
+    a = _fake_adv(monkeypatch, rs)
+    state, legal = _screen(_game())
+    d = a.decide(state, SimpleNamespace(turn=1), None, legal)
+    assert "5/32" in d.reason and "时间" in d.reason
+
+
+def test_old_rust_package_falls_back_to_old_budget(monkeypatch):
+    """旧 Rust 包不认 playouts：退回老参数（8 种牌序、15 秒）照常搜，之后的步直接用老参数，不每步先报一次错。"""
+    rs = _FakeSearch(old=True)
+    a = _fake_adv(monkeypatch, rs)
+    state, legal = _screen(_game())
+    for _ in range(2):
+        assert a.decide(state, SimpleNamespace(turn=1), None, legal).source == "search"
+    assert ["playouts" in c for c in rs.calls] == [True, False, False]
+    assert all((c["worlds"], c["seconds"]) == (8, 15.0) for c in rs.calls[1:])

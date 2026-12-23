@@ -7,7 +7,8 @@
 一场里连续 3 步核不上，这场剩下的步都退回（日志写明）。
 
 缺省出招插件（用户 11-14：「我们允许切换」）；换回 bench 中转层用插件选择 HIRO_EXAM_ADVISOR=hiro.bench_bridge.advisor:BenchAdvisor。
-每步 15 秒、8 个世界、CPU 核数 − 1 个线程（BUDGET，不设开关）。
+每步固定几种牌序（世界）、每种固定续打几次，领先的动作翻不了就停，时间只作上限；CPU 核数 − 1 个线程轮流领牌序（BUDGET，不设开关）。
+Rust 包是不认 playouts 的旧版时用老预算（OLD_BUDGET：8 种牌序、15 秒）。
 只在有合成模板的本战 R1 / R2 搜（选拔考试没有跟踪，走 UINet）。不读种子、不读存档的隐藏信息。
 """
 
@@ -39,7 +40,10 @@ def main_search_rounds() -> set[str]:
     return round_set("HIRO_EXAM_SEARCH_MAIN", MAIN_ROUNDS, True)
 
 
-BUDGET = {"seconds": 15.0, "worlds": 8, "threads": 0}  # 每步搜索预算（threads 0 = CPU 核数 − 1）
+# 每步搜索预算：worlds 种牌序 × 每种 playouts 次续打，seconds 只是上限（慢电脑到时间就用已搜的），threads 0 = CPU 核数 − 1。
+# 牌序数不跟线程数走，不然核少的电脑打得更差。次数按 12-22 / 12-23 离线整局定：加深单种牌序几乎没用，原来的 15 秒大多白等
+BUDGET = {"seconds": 10.0, "worlds": 32, "playouts": 900, "threads": 0}
+OLD_BUDGET = {"seconds": 15.0, "worlds": 8, "threads": 0}  # 旧 Rust 包没有 playouts：只能按时间停
 
 
 def budget() -> dict:
@@ -125,6 +129,7 @@ class SearchAdvisor(BenchAdvisor):
         self.round_degraded = False  # 这场记过降级没有（一步都没搜成时，结束补记一条）
         self.unaligned = 0  # 搜过之后连着几步没对齐（1 步是审查日程改回合属性的正常重新对齐，2 步起才算跟踪丢了）
         self.search_stats = {"search": 0, "fallback": 0}
+        self.old_rs = False  # Rust 包不认 playouts（第一次搜索时发现），之后直接用老预算
         if self.rs is None:
             logger.warning("考试出牌搜索不可用（%s），用 bench 中转层", NO_RS)
 
@@ -170,6 +175,19 @@ class SearchAdvisor(BenchAdvisor):
         d.warnings = list(d.warnings) + [f"搜索没用上，退回 bench 中转层：{why}"]
         return d
 
+    def _search(self, rs, rx, free: list[int], seed: int) -> dict:
+        """按 BUDGET 搜一步；Rust 包是不认 playouts 的旧版时改用老预算（按时间停），照常搜。"""
+        if not self.old_rs:
+            try:
+                return rs.search(rx, 0, free, seed=seed, **budget())
+            except TypeError as e:
+                if "playouts" not in str(e):
+                    raise
+                self.old_rs = True
+                logger.warning("Rust 后端是旧版本，不能按推演次数停（%s），改用老预算：%d 种牌序、每步 %.0f 秒", e,  # 不算降级：照常搜，只是每步慢
+                               OLD_BUDGET["worlds"], OLD_BUDGET["seconds"])  # fmt: skip
+        return rs.search(rx, 0, free, seed=seed, **OLD_BUDGET)
+
     def decide(self, state: Any, memory: Any, previews, legal: list[Action]) -> Decision:
         own = getattr(self, "round_algo", None)
         if own is not None and own is not getattr(self, "algo", None):
@@ -191,7 +209,6 @@ class SearchAdvisor(BenchAdvisor):
                 self.off_why = f"连续 {self.misses} 步和画面核不上，这场剩下的步不搜（最后一次：{why}）"
             return self._back(state, memory, previews, legal, why)
         self.misses = 0
-        b = budget()
         t0 = time.monotonic()
         try:
             seed = (
@@ -200,9 +217,7 @@ class SearchAdvisor(BenchAdvisor):
             )
             sched = self._schedule()
             start, free = apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
-            r = self.rs.search(
-                start, 0, free, worlds=b["worlds"], seconds=b["seconds"], threads=b["threads"], seed=seed
-            )
+            r = self._search(self.rs, start, free, seed)
         except Exception as e:  # noqa: BLE001
             return self._back(state, memory, previews, legal, f"搜索出错：{type(e).__name__}: {e}")
         best = r.get("best")
@@ -227,7 +242,12 @@ class SearchAdvisor(BenchAdvisor):
             if ca is not None:
                 cands.append(Candidate(ca, note=f"{w}：{n} 票，平均终局 {mean:,.0f}", expected=mean))
         ws = r.get("worlds") or []
-        reason = (f"GNRPA 搜索（{len(ws)} 个世界、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
+        note = f"{len(ws)} 个世界"
+        if r.get("stop") == "decided":
+            note = f"{len(ws)}/{r['planned']} 个世界，领先已翻不了、提前停"
+        elif r.get("stop") == "time" and not self.old_rs:
+            note += f"，到时间、搜够次数的 {r['completed']}/{r['planned']}"
+        reason = (f"GNRPA 搜索（{note}、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
                   f"{r['votes'][0][1]}/{len(ws)} 票，平均终局 {r['votes'][0][2]:,.0f}")  # fmt: skip
         return Decision(action=action, reason=reason, source="search", confidence=r["votes"][0][1] / max(1, len(ws)), candidates=cands,
                         seconds=time.monotonic() - t0, decider="battle")  # fmt: skip
