@@ -1,0 +1,199 @@
+"""12-23 秦谷美铃 H.I.F 本战轮间（job 20261223-223353-f6a0，12-15 的 20261215-212633-043b 一样）：刷新货架后买 特製ハツボシエキス，
+「交換確認」弹出后点了一次「交換」没生效（框还在往上弹），12 秒后判失败、框留在画面上；主循环没有这个框的处理，180 秒停机，
+续跑又停在同一个框上。现在：框还在就核对商品后重点；点不掉 / 核对不上就取消；主循环碰到残留的框先点「キャンセル」，再重看货架。"""
+
+from types import SimpleNamespace as NS
+
+from hiro.contracts import Action, ActionKind
+from hiro.produce import interval, shop
+from hiro.runtime import interrupts
+from hiro.vision import deck
+from hiro.vision.ocr import Box, Text
+
+import cv2
+import numpy as np
+import pytest
+from test_runtime import frame as fake_frame
+from test_runtime import runtime
+
+pytestmark = pytest.mark.synthetic
+
+REAL_CONFIRM_KIND = deck.confirm_kind  # 下面的自动替身会换掉它
+CENTER = [437, 754]
+ITEM = {"index": 6, "kind": "drink", "drink_id": "pdrink_want", "name": "特製ハツボシエキス", "price": 100,
+        "purchased": False, "center": CENTER}  # fmt: skip
+SAME = {"kind": "exchange", "item": {"kind": "drink", "drink_id": "pdrink_want", "name": "特製ハツボシエキス"}}
+OTHER = {"kind": "exchange", "item": {"kind": "drink", "drink_id": "pdrink_other", "name": "別の"}}
+UNREAD = {"kind": "exchange", "item": None}
+
+
+def _fill(img, roi, sat, val, hue=12):
+    x, y, w, h = roi
+    img[y : y + h, x : x + w] = cv2.cvtColor(np.full((1, 1, 3), (hue, sat, val), np.uint8), cv2.COLOR_HSV2BGR)[0, 0]
+
+
+def _screens():
+    idle = np.zeros((1280, 720, 3), np.uint8)
+    _fill(idle, (0, 1040, 720, 200), 128, 178)
+    _fill(idle, shop.END_PILL, 10, 225)
+    picked = idle.copy()
+    _fill(picked, shop.EXCHANGE_BTN, 200, 240)
+    x, y = CENTER[0] - shop.CELL // 2, CENTER[1] - shop.CELL // 2
+    _fill(picked, (x - 14, y - 14, shop.CELL + 28, shop.CELL + 28), 220, 250, hue=15)
+    confirm = np.zeros((1280, 720, 3), np.uint8)
+    _fill(confirm, shop.CONFIRM_BTN, 200, 240)
+    _fill(confirm, shop.CANCEL_PILL, 0, 233)
+    return {
+        "idle": idle,
+        "picked": picked,
+        "confirm": confirm,
+        "anim": np.full((1280, 720, 3), 90, np.uint8),
+        "done": idle,
+    }
+
+
+class FakeShop:
+    """idle →(点格子) picked →(交換する) confirm →(交換) anim →(跳过) done。lost：「交換」前几下点了没反应；
+    lost_cancel：「キャンセル」前几下没反应。"""
+
+    def __init__(self, lost=0, lost_cancel=0, start="idle"):
+        self.state, self.lost, self.lost_cancel, self.t = start, lost, lost_cancel, 0.0
+        self.imgs, self.taps, self.confirms, self.cancels = _screens(), [], [], []
+
+    def shoot(self):
+        return self.imgs[self.state]
+
+    def click(self, x, y):
+        self.taps.append((x, y))
+        if self.state == "idle" and (x, y) == tuple(CENTER):
+            self.state = "picked"
+        elif self.state == "picked" and (x, y) == shop.EXCHANGE_TAP:
+            self.state = "confirm"
+        elif self.state == "confirm" and x > 360:
+            self.confirms.append(self.t)
+            if len(self.confirms) > self.lost:
+                self.state = "anim"
+        elif self.state == "confirm":
+            self.cancels.append(self.t)
+            if len(self.cancels) > self.lost_cancel:
+                self.state = "idle"
+        elif self.state == "anim" and (x, y) == shop.SKIP_TAP:
+            self.state = "done"
+
+    def sleep(self, s):
+        self.t += s
+
+
+@pytest.fixture(autouse=True)
+def _exchange_title(monkeypatch):
+    """标题模板对合成图没用：合成的确认框就当「交換確認」。"""
+    monkeypatch.setattr("hiro.vision.deck.confirm_kind", lambda img: "exchange" if shop.cancel_visible(img) else None)
+
+
+def _buy(fake, reads=SAME, where="interval"):
+    """reads：确认框依次读到什么（用完重复最后一个）。"""
+    q = list(reads) if isinstance(reads, list) else [reads]
+    reader = lambda img: q.pop(0) if len(q) > 1 else q[0]  # noqa: E731
+    kw = {"shoot": fake.shoot, "click": fake.click, "clock": lambda: fake.t, "sleep": fake.sleep, "ocr": lambda img: [],
+          "purchased": lambda img, center: fake.state == "done", "calib": False}  # fmt: skip
+    if where == "interval":
+        act = Action(ActionKind.INTERVAL_BUY, {"index": 6})
+        return interval.execute_interval(act, {"interval": {"drinks": [ITEM]}}, confirm_reader=reader, **kw)
+    mp = pytest.MonkeyPatch()
+    with mp.context() as m:
+        m.setattr("hiro.vision.deck.read_confirm_dialog", reader)
+        return shop.execute_shop(Action(ActionKind.SHOP_BUY, {"index": 6}), {"shelf": [ITEM]}, **kw)
+
+
+@pytest.mark.parametrize("where", ["interval", "consult"])
+@pytest.mark.parametrize("lost", [1, 2, 3])
+def test_lost_confirm_tap_is_retapped(lost, where):
+    fake = FakeShop(lost=lost)
+    res = _buy(fake, where=where)
+    assert res.ok and fake.state == "done"
+    assert len(fake.confirms) == lost + 1 and not fake.cancels
+    assert all(b - a >= 2.5 for a, b in zip(fake.confirms, fake.confirms[1:]))  # 有时 3 秒才响应：不连点
+
+
+def test_working_tap_is_not_repeated():
+    fake = FakeShop()
+    assert _buy(fake).ok and len(fake.confirms) == 1
+
+
+@pytest.mark.parametrize("later", [OTHER, UNREAD, None])
+def test_never_retaps_unverified_item(later):
+    """重点之前商品对不上 / 读不出 / 框认不出：一下都不多点，取消掉、报失败。"""
+    fake = FakeShop(lost=9)
+    res = _buy(fake, [SAME, later])
+    assert not res.ok and len(fake.confirms) == 1
+    assert fake.cancels and fake.state == "idle"
+
+
+def test_unread_once_then_readable_is_retapped():
+    fake = FakeShop(lost=1)
+    assert _buy(fake, [SAME, UNREAD, SAME]).ok and len(fake.confirms) == 2
+
+
+def test_dialog_that_never_closes_is_cancelled():
+    """怎么点都没反应：限几次，取消框再报失败，不把框留给后面。"""
+    fake = FakeShop(lost=99)
+    res = _buy(fake)
+    assert not res.ok and "交換確認" in res.error
+    assert len(fake.confirms) == 1 + shop.CONFIRM_RETAPS and fake.state == "idle"
+
+
+@pytest.mark.parametrize("where", ["interval", "consult"])
+def test_stale_dialog_is_cancelled_before_next_action(where):
+    """框还挂着就来了下一步：先取消，再从头买（核对的是这一次要买的）。"""
+    fake = FakeShop(start="confirm", lost_cancel=1)
+    assert _buy(fake, where=where).ok
+    assert len(fake.cancels) == 2 and len(fake.confirms) == 1
+
+
+# ---------------------------------------------------------------- 主循环：续跑停在残留的框上
+
+
+def _t(text, x, y):
+    return Text(text, Box(x - 40, y - 15, x + 40, y + 15))
+
+
+BUTTONS = [_t("キャンセル", 240, 1160), _t("交換", 523, 1160)]
+STALE = [_t("交換確認", 121, 617), _t("Pポイントを使用して交換しますか?", 244, 698), *BUTTONS]
+DAILY = [_t("交換確認", 121, 617), _t("マニーを使用して交換しますか?", 244, 698), *BUTTONS]
+EXCHANGE = {"kind": "exchange", "title": "交換確認", "danger": False}
+
+
+def test_main_loop_cancels_stale_exchange_dialog(monkeypatch):
+    monkeypatch.setattr("hiro.runtime.guard.word_at", lambda f, x, y: "キャンセル")
+    rt, clock = runtime([fake_frame()])
+    f = fake_frame(texts=STALE, dialog=EXCHANGE)
+    assert "キャンセル" in interrupts.check(f, rt)
+    assert rt.raw_device.taps == [(240, 1160)]
+    assert interrupts.check(f, rt) is not None and len(rt.raw_device.taps) == 1  # 刚点过：等框关
+    clock.sleep(4)
+    interrupts.check(f, rt)
+    assert rt.raw_device.taps == [(240, 1160)] * 2  # 没点上：再点
+
+
+@pytest.mark.parametrize("texts", [DAILY, BUTTONS])
+def test_other_exchange_dialogs_are_left_alone(texts):
+    """日常商店的「交換確認」（マニー）用同一套中断层：不能替它取消。读不到「Pポイント」也不动。"""
+    rt, _ = runtime([fake_frame()])
+    assert interrupts.check(fake_frame(texts=texts, dialog=EXCHANGE), rt) is None
+    assert rt.raw_device.taps == []
+
+
+def test_other_dialog_kinds_untouched():
+    rt, _ = runtime([fake_frame()])
+    f = NS(has_dialog=True, dialog={"kind": "other"}, texts=STALE)
+    assert interrupts.exchange_confirm(f, rt) is None and rt.raw_device.taps == []
+
+
+@pytest.mark.parametrize(
+    "title, want", [("exchange", "exchange"), ("delete", None), ("refresh_confirm", None), (None, None)]
+)
+def test_confirm_kind_falls_back_to_title_text(monkeypatch, title, want):
+    """DMM 小窗口放大后标题模板只有 0.64–0.65，过不了 0.75：读标题条的字。"""
+    monkeypatch.setattr("hiro.vision.deck._match_white_tpl", lambda *a: 0.64)
+    monkeypatch.setattr("hiro.vision.pages.read_dialog", lambda img: title and {"kind": title})
+    assert REAL_CONFIRM_KIND(np.zeros((1280, 720, 3), np.uint8)) == want

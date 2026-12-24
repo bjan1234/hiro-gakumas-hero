@@ -367,6 +367,7 @@ def execute_interval(
         return shop._reroll(r, "interval", interval.get("refresh"))
     if (comm := shop.clear_comm_error(r)) is not None:
         return comm
+    shop.cancel_exchange_dialog(r)
     stale = _clear_recover_dialog(r, accept=is_recover)
     if stale is not None and is_recover:  # 想回体力、正好停在它的确认框上：点了「回復する」就是这一步
         return r.result(bool(stale), None if stale else "「体力回復確認」点了「回復する」没关掉", page_after=PAGE)

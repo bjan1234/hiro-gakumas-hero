@@ -752,10 +752,15 @@ def _match_white_tpl(img: MatLike, name: str, box: tuple[int, int, int, int]) ->
 
 
 def confirm_kind(img: MatLike) -> str | None:
-    """交換確認 → exchange，スキルカード削除 → delete，都不是 → None。"""
+    """交換確認 → exchange，スキルカード削除 → delete，都不是 → None。模板分不够再读标题条的字（只补「交換確認」）：
+    DMM 小窗口放大后「交換確認」只有 0.64–0.65（12-23 本战轮间），只看模板的话买东西前的商品核对从来没生效过。"""
     scores = {k: _match_white_tpl(img, t, CONFIRM_STRIP) for k, t in CONFIRM_KINDS.items()}
     kind, score = max(scores.items(), key=lambda kv: kv[1])
-    return kind if score >= CONFIRM_MIN else None
+    if score >= CONFIRM_MIN:
+        return kind
+    from hiro.vision.pages import read_dialog
+
+    return "exchange" if (read_dialog(img) or {}).get("kind") == "exchange" else None
 
 
 @cache

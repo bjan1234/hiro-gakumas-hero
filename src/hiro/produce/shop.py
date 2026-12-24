@@ -53,6 +53,8 @@ LIT_TIMEOUT = 3.0  # 点商品后等「交換する」变亮
 DIALOG_TIMEOUT = 3.0  # 点「交換する」后等确认弹窗
 SETTLE_TIMEOUT = 12.0  # 确认后等获得动画结束、回到相談
 SKIP_EVERY = 1.0
+CONFIRM_RETAP_EVERY = 3.0  # 点「交換」后框还在，隔这么久再点（DMM 有时 3 秒才响应，不连点）
+CONFIRM_RETAPS = 3  # 最多重点几次；还不行就取消
 P_BAND = (300, 90, 460, 140)  # 顶部 P 点数字（x1, y1, x2, y2），实测 270 / 116 / 370 / 420 都读得出
 CELL_CHANGED_MIN = 20.0  # 买到的格子盖上「交換済」：与购买前帧差 43；没动的格子 0
 END_CONFIRM_TEXTS = ("決定", "本戦へ", "はい", "OK")  # 本戦へ：轮间「インターバル終了確認」
@@ -149,6 +151,41 @@ def _read_dialog(img):
     return read_confirm_dialog(img)
 
 
+def dialog_unverified(item: dict, dialog: dict | None) -> str | None:
+    """重点「交換」之前的核对，比第一次点严：要正面认出是「交換確認」、读出的商品就是要买的。没问题返回 None，否则返回说明。"""
+    if (dialog or {}).get("kind") != "exchange":
+        return "没认出「交換確認」"
+    if why := dialog_mismatch(item, dialog):
+        return why
+    got = (dialog or {}).get("item") or {}
+    if any(item.get(key) and not got.get(key) for key in ("card_id", "drink_id")):
+        return "没读出确认框里的商品"
+    return None
+
+
+def confirm_shown(img: np.ndarray) -> bool:
+    """购买确认框还开着：左下白色「キャンセル」和右下亮着的橙色确认键都在。"""
+    return cancel_visible(img) and orange_lit(img, CONFIRM_BTN)
+
+
+def cancel_exchange_dialog(r: Run) -> bool | None:
+    """残留的「交換確認」：点「キャンセル」，没关掉隔 CONFIRM_RETAP_EVERY 秒再点一次。不点「交換」：不知道是不是现在要买的。
+    返回 None = 没有这个框；True / False = 是否已关掉。"""
+    from hiro.vision.deck import confirm_kind
+
+    img = r.shoot()
+    if not cancel_visible(img) or confirm_kind(img) != "exchange":
+        return None
+    r.snap(img, "stale-exchange-dialog")
+    logger.warning("画面上残留「交換確認」：点「キャンセル」")
+    for _ in range(2):
+        r.tap(CANCEL_TAP)
+        ok, _ = r.until(lambda im: not cancel_visible(im), CONFIRM_RETAP_EVERY, min_checks=2)
+        if ok:
+            return True
+    return False
+
+
 def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> ExecutionResult:
     index, center = item["index"], item.get("center")
     if not center:
@@ -179,6 +216,32 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     r.tap(CONFIRM_TAP)
     last_skip = [r.clock()]
     evidence: list[str] = []
+    # tapped：上一次点「交換」的时刻；checked：上一次点 / 核对的时刻；stuck：框点不掉 / 核对不上，不再等
+    st = {"tapped": r.clock(), "checked": r.clock(), "checks": 0, "stuck": None, "why": None}
+
+    def retap(im):
+        """「交換」点了没生效（12-23 本战轮间：框还在往上弹就点了，P 没扣、框一直挂着，180 秒停机；12-15 同样）：
+        框还在就核对商品再点。框还开着说明还没成交，重点不会买两次。"""
+        if r.clock() - st["checked"] < CONFIRM_RETAP_EVERY or not confirm_shown(im):
+            return
+        if st["checks"] >= CONFIRM_RETAPS:
+            st["stuck"] = st["why"] or "点「交換」没反应"
+            return
+        st["checks"] += 1
+        st["checked"] = r.clock()
+        if confirm_reader is not None:
+            dialog = confirm_reader(im)
+            st["why"] = dialog_unverified(item, dialog)
+            if dialog_mismatch(item, dialog):  # 明确是别的商品：不用再读
+                st["stuck"] = st["why"]
+            if st["why"]:
+                return
+            if not confirm_shown(r.shoot()):  # 读字要时间，这期间框可能已经关了
+                return
+        r.snap(im, "confirm-retap")
+        r.tap(CONFIRM_TAP)
+        st["tapped"] = st["checked"] = r.clock()
+        logger.warning("%s：点「交換」后框还在，核对过商品，重点第 %d 次", r.label, st["checks"])
 
     def skip(im):
         if r.clock() - last_skip[0] >= SKIP_EVERY and not cancel_visible(im) and not consult_idle(im):
@@ -187,9 +250,15 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
             r.tap(SKIP_TAP)
             last_skip[0] = r.clock()
 
+    def tick(im):
+        retap(im)
+        skip(im)
+
     skip_start = last_skip[0]
 
     def done(im):
+        if st["stuck"]:
+            return True
         if not consult_idle(im):
             return False
         if ev := bought(before, im, center, p_before, purchased, r.ocr):
@@ -198,9 +267,16 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
         return False
 
     # 弹窗关掉到获得动画开始之间可能有一两帧像相談主画面，所以「回到相談」和「已换到」放在同一个条件里等
-    ok, img = r.until(done, SETTLE_TIMEOUT, tick=skip)
+    ok, img = r.until(done, SETTLE_TIMEOUT, tick=tick)
+    while not ok and (left := SETTLE_TIMEOUT - (r.clock() - st["tapped"])) > 0:  # 重点过：从最后一次点算起
+        ok, img = r.until(done, left, tick=tick)
     r.snap(img, "back")
-    if not ok:
+    if st["stuck"] or not ok:
+        closed = cancel_exchange_dialog(r)  # 别把框留给后面：主循环不认识它
+        if st["stuck"] or closed is not None:
+            why = st["stuck"] or "没等到成交"
+            tail = "没关掉" if closed is False else "已取消"
+            return r.result(False, f"货架第 {index} 格：「交換確認」还开着（{why}），{tail}", page_after=None)
         if consult_idle(img):
             return r.result(False, f"回到相談后货架第 {index} 格没有「交換済」，P 点没减少，格子也没变化")
         return r.result(False, f"确认交換后 {SETTLE_TIMEOUT:.0f}s 内没回到相談主画面", page_after=None)
@@ -532,6 +608,7 @@ def execute_shop(
         return comm
     if action.kind is not ActionKind.REROLL:
         cancel_reroll_dialog(r)  # 「相談リフレッシュ確認」挂着：取消，同轮间
+    cancel_exchange_dialog(r)
     if action.kind is ActionKind.SHOP_END:
         return _end(r)
     if action.kind is ActionKind.REROLL:  # args {"scope": "consult"}：相談左下「リフレッシュ」（あと N回）
