@@ -55,6 +55,7 @@ SETTLE_TIMEOUT = 12.0  # 确认后等获得动画结束、回到相談
 SKIP_EVERY = 1.0
 CONFIRM_RETAP_EVERY = 3.0  # 点「交換」后框还在，隔这么久再点（DMM 有时 3 秒才响应，不连点）
 CONFIRM_RETAPS = 3  # 最多重点几次；还不行就取消
+CONFIRM_LAST_WAIT = 5.0  # 最后一次点完多等一会儿再放弃：3–4 秒才响应的也算上
 P_BAND = (300, 90, 460, 140)  # 顶部 P 点数字（x1, y1, x2, y2），实测 270 / 116 / 370 / 420 都读得出
 CELL_CHANGED_MIN = 20.0  # 买到的格子盖上「交換済」：与购买前帧差 43；没动的格子 0
 END_CONFIRM_TEXTS = ("決定", "本戦へ", "はい", "OK")  # 本戦へ：轮间「インターバル終了確認」
@@ -238,7 +239,8 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     def retap(im):
         """「交換」点了没生效（12-23 本战轮间：框还在往上弹就点了，P 没扣、框一直挂着，180 秒停机；12-15 同样）：
         框还在就核对商品再点。框还开着说明还没成交，重点不会买两次。"""
-        if r.clock() - st["checked"] < CONFIRM_RETAP_EVERY or not confirm_shown(im):
+        gap = CONFIRM_LAST_WAIT if st["checks"] >= CONFIRM_RETAPS else CONFIRM_RETAP_EVERY
+        if r.clock() - st["checked"] < gap or not confirm_shown(im):
             return
         if st["checks"] >= CONFIRM_RETAPS:
             st["stuck"] = st["why"] or "点「交換」没反应"
