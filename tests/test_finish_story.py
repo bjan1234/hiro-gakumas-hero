@@ -269,11 +269,11 @@ OK_XY, CANCEL_XY, NEXT_XY = (523, 1160), (212, 1160), (360, 1160)
 
 
 def _regen_dialog(
-    *, cancel="キャンセル", title="メモリー再生成", body="ジュエルを50個使用して再生成しますか", ok="決定"
+    *, cancel="キャンセル", title="メモリー再生成", body="ジュエルを50個使用して再生成しますか", ok="決定", behind=True
 ):
-    """再生成确认框：没有实机截图，按同类框的位置拟的；详情页上半截还透在后面，「次へ」那一行被盖住。"""
+    """再生成确认框：没有实机截图，按同类框的位置拟的。behind：详情页上半截还透在后面（False = 字全被盖住）。"""
     rows = [(title, 150, 700), (body, 360, 900), (cancel, *CANCEL_XY), (ok, *OK_XY)]
-    return [DETAIL[0], *(T(t, x, y) for t, x, y in rows if t)]
+    return [*([DETAIL[0]] if behind else []), *(T(t, x, y) for t, x, y in rows if t)]
 
 
 @pytest.mark.parametrize(
@@ -284,6 +284,12 @@ def _regen_dialog(
         _regen_dialog(cancel="キヤンセル"),
         _regen_dialog(ok="再生成する"),
         _regen_dialog(ok=""),
+        _regen_dialog(ok="→決定"),
+        # 框把详情页的字全盖住，标题也没读到 / 读歪
+        _regen_dialog(behind=False),
+        _regen_dialog(behind=False, title="", body="チケットを1枚使用します"),
+        _regen_dialog(behind=False, title="メモリー再生戌", body="チケットを1枚使用します"),
+        _regen_dialog(behind=False, title="再生成確認", body=""),
     ],
 )
 @pytest.mark.parametrize("before", [[PHOTO], [PHOTO, DETAIL], [PHOTO, DETAIL, DETAIL]])
@@ -301,7 +307,16 @@ def test_regen_dialog_opened_by_the_player_is_never_confirmed(monkeypatch, game,
     assert OK_XY not in taps and CANCEL_XY in taps and taps[-1] == NEXT_XY
 
 
-@pytest.mark.parametrize("dialog", [_regen_dialog(cancel=""), _regen_dialog(cancel="", title="", body="")])
+@pytest.mark.parametrize(
+    "dialog",
+    [
+        _regen_dialog(cancel=""),
+        _regen_dialog(cancel="", title="", body=""),
+        _regen_dialog(cancel="", behind=False),
+        _regen_dialog(cancel="", behind=False, title="再生成確認", body=""),
+        _regen_dialog(cancel="", behind=False, title="", body="メモリー再生成チケットを使用しますか"),
+    ],
+)
 def test_regen_dialog_without_readable_cancel_stops(monkeypatch, game, dialog):
     """「キャンセル」读不到：一下都不点，超时停机交给人。"""
     monkeypatch.delenv("HIRO_FARM", raising=False)
@@ -324,3 +339,50 @@ def test_detail_page_goes_on_quickly(monkeypatch, game, photo):
     rt, _ = game([frame({}, PHOTO), frame({}, DETAIL)], lambda taps: [frame({}, START)])
     photo(rt)
     assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [NEXT_XY]
+
+
+@pytest.mark.parametrize("behind", [True, False])
+def test_dialog_with_nothing_readable_after_detail_page(monkeypatch, game, photo, behind):
+    """框刚弹出、字还没读到，只有「決定」的模板命中：到过详情页就不点。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    popping = frame({"Produce.SaveMemoPic.ButtonConfirm": OK_XY}, [DETAIL[0]] if behind else [])
+    rt, _ = game([frame({}, PHOTO), frame({}, DETAIL), frame({}, DETAIL), popping], None)
+    photo(rt)
+    with pytest.raises(Exception, match="没完成"):
+        finish.finish_produce_end(rt, timeout=60)
+    assert OK_XY not in rt.raw_device.taps
+
+
+def test_player_confirms_regen_then_finish_goes_on(monkeypatch, game, photo):
+    """人自己确认了再生成（框偶尔漏读一帧）：出新结果后照常点「次へ」，后面别的确认框照常处理。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    assist = [T("アシストモード設定確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+    done = [T("プロデュース完了", 360, 300), T("完了する", 360, 1150)]
+    d = _regen_dialog()
+    frames = [PHOTO, DETAIL, DETAIL, *[d] * 5, [], *[d] * 5, [], [*DETAIL, T("再生成しました", 360, 300)]]
+
+    def on_tap(taps):
+        return {NEXT_XY: [frame({}, done)], (360, 1150): [frame({}, assist)], OK_XY: [frame({}, START)]}.get(taps[-1])
+
+    rt, _ = game([frame({}, x) for x in frames], on_tap)
+    photo(rt)
+    assert finish.finish_produce_end(rt) is True
+    assert [xy for xy in rt.raw_device.taps if xy != finish.BLANK_TAP] == [NEXT_XY, (360, 1150), OK_XY]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        [
+            T("獲得アイテム", 360, 200),
+            T("ジュエル", 360, 500),
+            T("強化に使用するアイテム", 360, 600),
+            T("OK", 360, 1160),
+        ],
+        [DETAIL[0], T("アチーブメント達成", 360, 700), T("OK", 360, 1160)],
+    ],
+)
+def test_ok_only_notice_is_not_a_regen_dialog(monkeypatch, game, page):
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    rt, _ = game([frame({}, page)], lambda taps: [frame({}, START)])
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [(360, 1160)]

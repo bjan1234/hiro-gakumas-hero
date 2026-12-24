@@ -632,26 +632,41 @@ def is_detail_page(texts) -> bool:
     return any(contains(t, w) for t in texts for w in DETAIL_WORDS)
 
 
-def open_regen_dialog(boxes) -> tuple[bool, tuple[int, int] | None]:
+CONFIRM_BUTTONS = ("決定", "はい", "再生成する")  # 会真的确认的按钮（「OK」多半只是关通知）
+_ARROWS = re.compile(r"^[→＞>›»➡︎]+")  # 按钮左边的图标读成的箭头
+
+
+def has_confirm_button(texts) -> bool:
+    return any(_ARROWS.sub("", t.replace(" ", "")) in CONFIRM_BUTTONS for t in texts)
+
+
+def open_regen_dialog(boxes, guarded: bool = False) -> tuple[bool, tuple[int, int] | None]:
     """不管刷没刷回忆：画面上是不是开着再生成 / 花钻石的确认框 → (是不是, 「キャンセル」的位置，没读到 None)。
-    人在回忆详情页自己点「再生成」弹出来的框，收尾的通用分支会点「決定」（12-24 审查）。比 regen_step 的判据宽：
-    详情页上盖着带确认按钮的框，标题没读到也算。领奖页上的「メモリー再生成チケット」不算。"""
+    人在回忆详情页自己点「再生成」弹出来的框，收尾的通用分支会点「決定」（12-24 审查）。
+    guarded：到过回忆生成 / 详情页、还没认出下一页。这时有确认按钮或「キャンセル」就算，不管标题和正文读成什么（框可能把详情页的字全盖住）。
+    领奖页上的「メモリー再生成チケット」+「OK」不算。"""
     from hiro.vision.textnorm import contains
 
-    texts = [_txt(b) for b in boxes]
+    texts = [_ARROWS.sub("", _txt(b)) for b in boxes]
     cancel = next((b for b in boxes if contains(_txt(b), "キャンセル")), None)
-    if cancel is not None and _is_regen_dialog(boxes, texts, cancel):
-        return True, (int(cancel.rect.center.x), int(cancel.rect.center.y))
-    button, detail = any(t in DIALOG_BUTTONS for t in texts), is_detail_page(texts)
+    pos = (int(cancel.rect.center.x), int(cancel.rect.center.y)) if cancel is not None else None
+    confirm, near = has_confirm_button(texts), guarded or is_detail_page(texts)
+    if cancel is None and not confirm and "再生成" in texts and "次へ" in texts:
+        return False, None  # 干净的详情页（「再生成しました」之类的提示不算框）
     title = any(
-        "再生成" in t and len(t) >= 6 and "可能" not in t and "チケット" not in t and not re.search(r"あと\d+回", t)
+        "再生成" in t
+        and t not in ("再生成", "再生成する")
+        and "可能" not in t
+        and "しました" not in t
+        and not re.search(r"あと\d+回", t)
+        and (confirm or "チケット" not in t)
         for t in texts
     )
-    paid = button and _is_jewel(texts) and any("使用" in t or "消費" in t for t in texts)
-    found = (
-        paid or (detail and (button or title)) or (title and any(t in ("決定", "はい", "再生成する") for t in texts))
-    )
-    return found, (int(cancel.rect.center.x), int(cancel.rect.center.y)) if found and cancel is not None else None
+    if (cancel is not None and _is_regen_dialog(boxes, texts, cancel)) or (title and (confirm or near)):
+        return True, pos
+    if near and (confirm or cancel is not None or ("OK" in texts and _is_jewel(texts))):
+        return True, pos
+    return confirm and _is_jewel(texts) and any("使用" in t or "消費" in t for t in texts), pos
 
 
 DIALOG_X_PAD = (

@@ -226,27 +226,48 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
 
 
 REGEN_DIALOG_WAIT_S = 60.0  # 人自己点开的「再生成」确认框：等人处理这么久，还在就点「キャンセル」
+REGEN_HOLD_MAX_S = 600.0  # 反复开着框时，不计入收尾超时的等待总共最多这么久
+REGEN_CANCEL_GAP_S = 3.0  # 框还在淡出时别连点：「キャンセル」底下就是详情页的「再生成」
+REGEN_GONE_FRAMES = 3  # 连续这么多帧没有框才算关了（OCR 会漏读一两帧）
 
 
-def _regen_dialog(rt, f, t) -> bool:
+def _regen_dialog(rt, f, texts, t) -> bool:
     """人在回忆详情页点了「再生成」：框里的「決定」可能花钻石 / 用券，绝不替人点。先等人处理，太久没动才点「キャンセル」；
-    「キャンセル」读不到就一下都不点（收尾超时停机，交给人）。返回 True = 这一帧归这里管。"""
+    「キャンセル」读不到就一下都不点（收尾超时停机，交给人）。返回 True = 这一帧归这里管。
+    t["guard"]：到过回忆生成 / 详情页、还没认出下一页，这段时间确认按钮一律不点。"""
     from hiro.brain import farm
+    from hiro.loop.pause_flag import hold
 
-    found, cancel = farm.open_regen_dialog(f.texts)
+    if photo_pick.is_memory_result(texts):
+        t["guard"] = True
+    elif any("アシストモード" in s for s in texts) or (
+        photo_pick.is_after(texts) and not farm.has_confirm_button(texts) and not any("キャンセル" in s for s in texts)
+    ):
+        t["guard"] = False
+    found, cancel = farm.open_regen_dialog(f.texts, bool(t.get("guard")))
+    if found and photo_pick.is_photo_confirm(texts):
+        found = False  # 照片保存确认框，另有处理
     if not found:
-        t.pop("regen_since", None)
+        t["regen_gone"] = t.get("regen_gone", 0) + 1
+        if t["regen_gone"] >= REGEN_GONE_FRAMES:
+            t.pop("regen_wait", None)
         return False
-    if "regen_since" not in t:
-        t["regen_since"] = rt.clock()
+    t["regen_gone"] = 0
+    if "regen_wait" not in t:
+        t["regen_wait"] = 0.0
         logger.warning(
             "结算：开着再生成 / 钻石确认框，不点「決定」；%.0f 秒没人处理就点「キャンセル」", REGEN_DIALOG_WAIT_S
         )
-    if cancel is not None and rt.clock() - t["regen_since"] >= REGEN_DIALOG_WAIT_S:
+    if t["regen_wait"] < REGEN_DIALOG_WAIT_S and t.get("regen_held", 0.0) < REGEN_HOLD_MAX_S:
+        with hold():  # 等人的时间不算收尾超时；hold 时 rt.clock 不走，自己数秒
+            rt.sleep(1.0)
+        t["regen_wait"] += 1.0
+        t["regen_held"] = t.get("regen_held", 0.0) + 1.0
+        return True
+    if cancel is not None and rt.clock() - t.get("regen_cancel", -REGEN_CANCEL_GAP_S) >= REGEN_CANCEL_GAP_S:
         logger.warning("结算：再生成 / 钻石确认框没人处理，点「キャンセル」")
         rt.device.tap(*cancel)
-        rt.sleep(1.0)
-        return True
+        t["regen_cancel"] = rt.clock()
     rt.sleep(0.5)
     return True
 
@@ -297,7 +318,13 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             if t["rewait"]:
                 t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()
 
-        unknown = _wait_photo(rt, f, t["photo_end"] - time.monotonic(), on_page) == "unknown"
+        how = _wait_photo(rt, f, t["photo_end"] - time.monotonic(), on_page)
+        unknown = how == "unknown"
+        if how in (
+            "user",
+            "unknown",
+        ):  # 人选完了 / 不知道到了哪页：可能正开着「再生成」的框，认出下一页之前不点确认按钮
+            t["guard"] = True
         t["hands_off"], t["hands_img"] = (rt.clock() + HANDS_OFF_S if unknown else 0.0), None
 
     def step(f):
@@ -340,7 +367,7 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             rt.device.tap(*xy)  # 刷回忆：回忆不是目标就再生成一次（确认框有钻石 / 不是免费一律取消）
             rt.sleep(1.0)
             return None
-        if _regen_dialog(rt, f, t):
+        if _regen_dialog(rt, f, texts, t):
             return None
         if photo_pick.is_saving(texts):
             photo_progress("结算：正在保存回忆照片")
@@ -394,8 +421,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         t["settled"] = True  # 往下都是结算画面的点法（结算按钮、奖励、空白）；上面 go_home 那几支只是导航
         for name in ("InProduce.End.ButtonGenerate", "Produce.SaveMemoPic.ButtonConfirm", "Common.ButtonIconClose",
                      "InProduce.ButtonNextNoIcon", "Common.ButtonNext"):  # fmt: skip
-            if name == "Produce.SaveMemoPic.ButtonConfirm" and farm.is_detail_page(texts):
-                continue  # 详情页自己没有「決定」：命中的是盖着的框（字还没读到的再生成确认框）
+            if name == "Produce.SaveMemoPic.ButtonConfirm" and (t.get("guard") or farm.is_detail_page(texts)):
+                continue  # 这几页自己没有「決定」：命中的是盖着的框（字还没读到的再生成确认框）
             if (m := nav.find(f, name)) is not None:
                 nav.tap_match(rt, m)
                 return None
