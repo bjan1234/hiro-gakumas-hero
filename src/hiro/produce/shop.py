@@ -183,14 +183,23 @@ def confirm_shown(img: np.ndarray) -> bool:
     return cancel_visible(img) and orange_lit(img, CONFIRM_BTN)
 
 
+CANCEL_TEXT_REGION = (90, 1110, 350, 1210)  # 左下按钮上的字
+
+
 def cancel_exchange_dialog(r: Run, *, own: bool = False) -> bool | None:
     """残留的「交換確認」：点「キャンセル」，没关掉隔 CONFIRM_RETAP_EVERY 秒再点一次。不点「交換」：不知道是不是现在要买的。
-    own：框是这一步自己点「交換する」弹出来的，不用再认标题（标题认不出时核对过不了，也得能取消）。
+    own：框是这一步自己点「交換する」弹出来的，不用再认标题（标题认不出时核对过不了，也得能取消）；
+    但要读到左边按钮就是「キャンセル」才点：通信エラー 同一位置是「タイトルへ」，点了会退出这一局。
     返回 None = 没有这个框；True / False = 是否已关掉。"""
     from hiro.vision.deck import confirm_kind
 
     img = r.shoot()
-    if not cancel_visible(img) or not (own or confirm_kind(img, by_title=True) == "exchange"):
+    if not cancel_visible(img):
+        return None
+    if own:
+        if find_text(r.ocr(img), ("キャンセル",), region=CANCEL_TEXT_REGION) is None:
+            return None
+    elif confirm_kind(img, by_title=True) != "exchange":
         return None
     r.snap(img, "cancel-exchange-dialog")
     logger.warning("「交換確認」%s：点「キャンセル」", "买不成" if own else "残留在画面上")
@@ -293,13 +302,19 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
         ok, img = r.until(done, left, tick=tick)
     r.snap(img, "back")
     if not evidence:
+        if (
+            comm := clear_comm_error(r)
+        ) is not None:  # 点「交換」要联网：弹的是通信エラー 就按它的规矩办，不当确认框取消
+            return comm
         closed = cancel_exchange_dialog(r, own=True)  # 别把框留给后面
         why = st["stuck"] or st["why"] or "没等到成交"
         if closed is False:
             return r.result(False, f"货架第 {index} 格：「交換確認」还开着（{why}），没关掉", page_after=None)
+        if closed is None and cancel_visible(img := r.shoot()):  # 有框，但读不到「キャンセル」：不认识，不点
+            return r.result(False, f"货架第 {index} 格：点「交換」后画面上有认不出的框（{why}），没点", page_after=None)
         if closed or st["stuck"]:
             # 框关了，但最后一下「交換」可能刚好晚生效（DMM 有时 3–4 秒才响应）：回到货架再看买没买到。
-            # 点过取消时格子可能还选中着，画面变了不算数，只认「交換済」/ P 减少
+            # 点过取消时格子可能还选中着，画面变了不算数，只认「交換済」/ P 正好少了标价（少读一位不算）
             back_at: list[float] = []  # 这一段连续看到货架的起点
 
             def settled(im):
@@ -309,7 +324,7 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
                 p = read_p(im, r.ocr)
                 if purchased(im, center):
                     evidence.append("交換済")
-                elif p_before is not None and p is not None and p < p_before:
+                elif p_before is not None and p is not None and item.get("price") and p_before - p == item["price"]:
                     evidence.append(f"P {p_before}→{p}")
                 back_at[:] = back_at or [r.clock()]
                 return bool(evidence) or r.clock() - back_at[0] >= CANCELLED_WATCH

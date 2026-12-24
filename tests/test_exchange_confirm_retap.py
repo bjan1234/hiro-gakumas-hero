@@ -62,6 +62,11 @@ class FakeShop:
         self.keep, self.late, self.due = keep, late, None
         self.imgs, self.taps, self.confirms, self.cancels = _screens(), [], [], []
 
+    left_button = "キャンセル"
+
+    def ocr(self, img):
+        return [(self.left_button, 1.0, (175, 1145, 305, 1175))] if self.state == "confirm" else []
+
     def shoot(self):
         if self.due is not None and self.t >= self.due and self.state == "confirm":
             self.state = "anim"
@@ -100,7 +105,7 @@ def _buy(fake, reads=SAME, where="interval"):
     """reads：确认框依次读到什么（用完重复最后一个）。"""
     q = list(reads) if isinstance(reads, list) else [reads]
     reader = lambda img: q.pop(0) if len(q) > 1 else q[0]  # noqa: E731
-    kw = {"shoot": fake.shoot, "click": fake.click, "clock": lambda: fake.t, "sleep": fake.sleep, "ocr": lambda img: [],
+    kw = {"shoot": fake.shoot, "click": fake.click, "clock": lambda: fake.t, "sleep": fake.sleep, "ocr": fake.ocr,
           "purchased": lambda img, center: fake.state == "done", "calib": False}  # fmt: skip
     if where == "interval":
         act = Action(ActionKind.INTERVAL_BUY, {"index": 6})
@@ -278,6 +283,40 @@ def test_consult_end_retaps_when_cell_still_selected():
         calib=False,
     )
     assert res.ok and fake.ends == 2 and fake.t < 2 * shop.END_TIMEOUT
+
+
+@pytest.mark.parametrize("left", ["タイトルへ", "Xタイトルへ", ""])
+def test_other_two_button_dialog_left_button_is_never_tapped(monkeypatch, left):
+    """点「交換」后弹的是别的框（通信エラー：左「タイトルへ」右「リトライ」）：左边一下都不能点，点了会退出这一局。"""
+    monkeypatch.setattr("hiro.vision.deck.confirm_kind", lambda img, **k: None)
+    fake = FakeShop(lost=99)
+    fake.left_button = left
+    res = _buy(fake, [SAME, None])
+    assert not res.ok and not fake.cancels and len(fake.confirms) == 1
+
+
+def test_comm_error_after_exchange_goes_to_its_own_handler(monkeypatch):
+    fake = FakeShop(lost=99)
+    fake.left_button = "タイトルへ"
+    handled = []
+
+    def handle(r):
+        if not fake.confirms:
+            return None
+        handled.append(1)
+        return r.result(False, "通信エラー：已点リトライ，重新观测")
+
+    monkeypatch.setattr(shop, "clear_comm_error", handle)
+    res = _buy(fake, [SAME, None])
+    assert not res.ok and "リトライ" in res.error and handled and not fake.cancels
+
+
+@pytest.mark.parametrize("after, ok", [(50, False), (505, False), (405, True)])
+def test_misread_p_after_cancel_is_not_a_purchase(monkeypatch, after, ok):
+    """真取消以后 P 少读一位（505 → 50）不能当成买到：没买的卡会记进牌组。正好少了标价才算。"""
+    fake = FakeShop(lost=99)
+    monkeypatch.setattr(shop, "read_p", lambda img, ocr: after if fake.cancels else 505)
+    assert _buy(fake).ok is ok
 
 
 def test_first_mismatch_cancel_is_confirmed():
