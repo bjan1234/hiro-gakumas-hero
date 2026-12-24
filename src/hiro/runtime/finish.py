@@ -251,6 +251,7 @@ def _regen_dialog(rt, f, texts, t) -> bool:
         t["regen_gone"] = t.get("regen_gone", 0) + 1
         if t["regen_gone"] >= REGEN_GONE_FRAMES:
             t.pop("regen_wait", None)
+            t.pop("regen_beat", None)
         return False
     t["regen_gone"] = 0
     if "regen_wait" not in t:
@@ -259,9 +260,10 @@ def _regen_dialog(rt, f, texts, t) -> bool:
             "结算：开着再生成 / 钻石确认框，不点「決定」；%.0f 秒没人处理就点「キャンセル」", REGEN_DIALOG_WAIT_S
         )
     if t["regen_wait"] < REGEN_DIALOG_WAIT_S and t.get("regen_held", 0.0) < REGEN_HOLD_MAX_S:
-        with hold():  # 等人的时间不算收尾超时；hold 时 rt.clock 不走，自己数秒
+        t["regen_wait"] += 1.0 + rt.clock() - t.get("regen_beat", rt.clock())  # 加上截图、认字的时间
+        with hold():  # 等人的时间不算收尾超时；hold 时 rt.clock 不走，这 1 秒自己加
             rt.sleep(1.0)
-        t["regen_wait"] += 1.0
+        t["regen_beat"] = rt.clock()
         t["regen_held"] = t.get("regen_held", 0.0) + 1.0
         return True
     if cancel is not None and rt.clock() - t.get("regen_cancel", -REGEN_CANCEL_GAP_S) >= REGEN_CANCEL_GAP_S:

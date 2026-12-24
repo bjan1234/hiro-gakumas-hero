@@ -664,9 +664,12 @@ def open_regen_dialog(boxes, guarded: bool = False) -> tuple[bool, tuple[int, in
     )
     if (cancel is not None and _is_regen_dialog(boxes, texts, cancel)) or (title and (confirm or near)):
         return True, pos
-    if near and (confirm or cancel is not None or ("OK" in texts and _is_jewel(texts))):
+    spend = any("使用" in t or "消費" in t for t in texts)
+    # 只有「OK」的：送ジュエル的通知照常点，写着使用 / 消費的才算
+    if near and (confirm or cancel is not None or ("OK" in texts and _is_jewel(texts) and spend)):
         return True, pos
-    return confirm and _is_jewel(texts) and any("使用" in t or "消費" in t for t in texts), pos
+    ticket = any("チケット" in t and ("使用" in t or "消費" in t) for t in texts)
+    return confirm and (ticket or (_is_jewel(texts) and spend)), pos
 
 
 DIALOG_X_PAD = (

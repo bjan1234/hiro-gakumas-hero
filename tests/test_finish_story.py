@@ -380,9 +380,52 @@ def test_player_confirms_regen_then_finish_goes_on(monkeypatch, game, photo):
             T("OK", 360, 1160),
         ],
         [DETAIL[0], T("アチーブメント達成", 360, 700), T("OK", 360, 1160)],
+        [DETAIL[0], T("ミッション達成", 360, 500), T("ジュエル×50", 360, 700), T("OK", 360, 1160)],
     ],
 )
 def test_ok_only_notice_is_not_a_regen_dialog(monkeypatch, game, page):
     monkeypatch.delenv("HIRO_FARM", raising=False)
     rt, _ = game([frame({}, page)], lambda taps: [frame({}, START)])
     assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [(360, 1160)]
+
+
+ASSIST = [T("アシストモード設定確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+OTHER_DIALOG = [T("確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+
+
+@pytest.mark.parametrize("mode", ["stop", "auto"])
+@pytest.mark.parametrize(
+    "then, last",
+    [
+        ([ASSIST], OK_XY),  # 详情页之后直接弹アシストモード的框
+        ([[T("NOW LOADING...", 600, 1240)], OTHER_DIALOG], OK_XY),  # 认出了下一页：后面的确认框照常点
+        (
+            [[T("ミッション達成", 360, 500), T("ジュエル×50", 360, 700), T("OK", 360, 1160)]],
+            NEXT_XY,
+        ),  # 送ジュエル的通知
+    ],
+)
+def test_guard_ends_after_detail_page(monkeypatch, game, photo, mode, then, last):
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    step = []
+
+    def on_tap(taps):
+        if taps[-1] == NEXT_XY and not step:
+            step.append(1)
+            return [frame({}, x) for x in then]
+        return [frame({}, START)] if taps[-1] == last else None
+
+    rt, _ = game([frame({}, x) for x in ([PHOTO] if mode == "stop" else []) + [DETAIL] * 3], on_tap)
+    photo(rt)
+    monkeypatch.setenv("HIRO_PHOTO_PICK", mode)
+    assert finish.finish_produce_end(rt) is True
+    assert [xy for xy in rt.raw_device.taps if xy != finish.BLANK_TAP] == [NEXT_XY, last]
+
+
+def test_ticket_dialog_already_open_at_start(monkeypatch, game):
+    """续跑时框已经开着，详情页的字和标题都没读到：写着用チケット就不点「決定」。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    dialog = _regen_dialog(behind=False, title="", body="チケットを1枚使用します")
+    rt, now = game([frame({}, dialog)], lambda taps: [frame({}, START)])
+    assert finish.finish_produce_end(rt) is True
+    assert rt.raw_device.taps == [CANCEL_XY] and 58 <= now["now"] <= 66  # 说好等 60 秒
