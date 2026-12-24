@@ -225,6 +225,32 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
     return True
 
 
+REGEN_DIALOG_WAIT_S = 60.0  # 人自己点开的「再生成」确认框：等人处理这么久，还在就点「キャンセル」
+
+
+def _regen_dialog(rt, f, t) -> bool:
+    """人在回忆详情页点了「再生成」：框里的「決定」可能花钻石 / 用券，绝不替人点。先等人处理，太久没动才点「キャンセル」；
+    「キャンセル」读不到就一下都不点（收尾超时停机，交给人）。返回 True = 这一帧归这里管。"""
+    from hiro.brain import farm
+
+    found, cancel = farm.open_regen_dialog(f.texts)
+    if not found:
+        t.pop("regen_since", None)
+        return False
+    if "regen_since" not in t:
+        t["regen_since"] = rt.clock()
+        logger.warning(
+            "结算：开着再生成 / 钻石确认框，不点「決定」；%.0f 秒没人处理就点「キャンセル」", REGEN_DIALOG_WAIT_S
+        )
+    if cancel is not None and rt.clock() - t["regen_since"] >= REGEN_DIALOG_WAIT_S:
+        logger.warning("结算：再生成 / 钻石确认框没人处理，点「キャンセル」")
+        rt.device.tap(*cancel)
+        rt.sleep(1.0)
+        return True
+    rt.sleep(0.5)
+    return True
+
+
 def _wait_photo(rt, f, cap: float, on_page) -> str:
     """等人选回忆照片（photo_pick.wait）：文字和画面用同一帧；认不出的画面另存到 reports/live/photo/。"""
     from hiro.runtime import unread_story
@@ -314,6 +340,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             rt.device.tap(*xy)  # 刷回忆：回忆不是目标就再生成一次（确认框有钻石 / 不是免费一律取消）
             rt.sleep(1.0)
             return None
+        if _regen_dialog(rt, f, t):
+            return None
         if photo_pick.is_saving(texts):
             photo_progress("结算：正在保存回忆照片")
             rt.sleep(0.5)  # N163：照片在保存（转圈），等转完；通信エラー 盖上来由中断层点リトライ
@@ -366,6 +394,8 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
         t["settled"] = True  # 往下都是结算画面的点法（结算按钮、奖励、空白）；上面 go_home 那几支只是导航
         for name in ("InProduce.End.ButtonGenerate", "Produce.SaveMemoPic.ButtonConfirm", "Common.ButtonIconClose",
                      "InProduce.ButtonNextNoIcon", "Common.ButtonNext"):  # fmt: skip
+            if name == "Produce.SaveMemoPic.ButtonConfirm" and farm.is_detail_page(texts):
+                continue  # 详情页自己没有「決定」：命中的是盖着的框（字还没读到的再生成确认框）
             if (m := nav.find(f, name)) is not None:
                 nav.tap_match(rt, m)
                 return None

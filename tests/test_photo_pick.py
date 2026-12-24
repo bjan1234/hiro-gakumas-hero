@@ -97,7 +97,7 @@ def test_page_after_is_enough_without_seeing_the_save(tmp_path, after):
     assert r == "user" and clk.t == pytest.approx(3 * pp.POLL_S)
 
 
-# 12-23 实机两帧的读数（job 20261223-234458-2c36，reports/live/photo/20261223-235420.png、-235555.png）
+# 12-23 实机两帧的读数（job 20261223-234458-2c36，23:54:20 和 23:55:55）
 GENERATE = ["MEMORY", "理局", "生成"]
 RESULT = ["開始時", "メモリー変換", "Campus mode!!", "プロデュース履歴", "秦谷美鈴", "獲得可能スキルカード", "あと1回可能",
           "次へ", "再生成", "メモリーー覧"]  # fmt: skip
@@ -117,6 +117,10 @@ def test_memory_pages_after_pick_are_enough(tmp_path, after):
     "texts",
     [
         [*RESULT, "再生成しますか?", "キャンセル", "決定"],  # 你自己点了再生成：框里的「決定」要由你点
+        [*RESULT, "キヤンセル"],  # 读歪一个字也算有框
+        [t for t in RESULT if t != "次へ"],  # 「次へ」没露出来：可能有框盖着
+        ["メモリー変換", "メモリー再生成", "次へ"],  # 框标题不是「再生成」按钮
+        ["再編成", "メモリー一覧", "次へ"],
         ["メモリー一覧"],  # 只有一个词
         ["MEMORY", "理局"],  # 「生成」还没出来
         ["このメモリーを生成"],  # 不是单独的「生成」按钮

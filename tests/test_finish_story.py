@@ -261,3 +261,66 @@ def test_photo_page_enters_finish_with_loose_title():
 
     assert play._produce_finished(frame({}, [T("メモリーにするフオトを選んでください", 360, 443)]))
     assert play._produce_finished(frame({}, [T("端末保存", 439, 1060), T("アルバム保存", 594, 1060)]))
+
+
+DETAIL = [T("メモリー変換", 110, 442), T("獲得可能スキルカード", 160, 685), T("あと1回可能", 85, 1115),
+          T("再生成", 130, 1160), T("次へ", 360, 1160), T("メモリーー覧", 590, 1160)]  # fmt: skip
+OK_XY, CANCEL_XY, NEXT_XY = (523, 1160), (212, 1160), (360, 1160)
+
+
+def _regen_dialog(
+    *, cancel="キャンセル", title="メモリー再生成", body="ジュエルを50個使用して再生成しますか", ok="決定"
+):
+    """再生成确认框：没有实机截图，按同类框的位置拟的；详情页上半截还透在后面，「次へ」那一行被盖住。"""
+    rows = [(title, 150, 700), (body, 360, 900), (cancel, *CANCEL_XY), (ok, *OK_XY)]
+    return [DETAIL[0], *(T(t, x, y) for t, x, y in rows if t)]
+
+
+@pytest.mark.parametrize(
+    "dialog",
+    [
+        _regen_dialog(),
+        _regen_dialog(body="メモリー再生成チケットを1枚使用します"),
+        _regen_dialog(cancel="キヤンセル"),
+        _regen_dialog(ok="再生成する"),
+        _regen_dialog(ok=""),
+    ],
+)
+@pytest.mark.parametrize("before", [[PHOTO], [PHOTO, DETAIL], [PHOTO, DETAIL, DETAIL]])
+def test_regen_dialog_opened_by_the_player_is_never_confirmed(monkeypatch, game, photo, before, dialog):
+    """人在详情页自己点了「再生成」：框里的「決定」可能花钻石，程序不点；一直没人管才点「キャンセル」，再照常走。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+
+    def on_tap(taps):
+        return {OK_XY: [frame({}, START)], NEXT_XY: [frame({}, START)], CANCEL_XY: [frame({}, DETAIL)]}.get(taps[-1])
+
+    rt, _ = game([frame({}, x) for x in [*before, dialog]], on_tap)
+    photo(rt)
+    assert finish.finish_produce_end(rt, timeout=400) is True
+    taps = rt.raw_device.taps
+    assert OK_XY not in taps and CANCEL_XY in taps and taps[-1] == NEXT_XY
+
+
+@pytest.mark.parametrize("dialog", [_regen_dialog(cancel=""), _regen_dialog(cancel="", title="", body="")])
+def test_regen_dialog_without_readable_cancel_stops(monkeypatch, game, dialog):
+    """「キャンセル」读不到：一下都不点，超时停机交给人。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    rt, _ = game([frame({}, dialog)], lambda taps: [frame({}, START)])
+    with pytest.raises(Exception, match="没完成"):
+        finish.finish_produce_end(rt, timeout=100)
+    assert rt.raw_device.taps == []
+
+
+def test_reward_page_with_regen_ticket_is_not_a_dialog(monkeypatch, game):
+    """领到「メモリー再生成チケット」的奖励页照常点 OK，不当成确认框卡住。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    page = [T("獲得アイテム", 360, 200), T("メモリー再生成チケット", 360, 600), T("OK", 360, 1160)]
+    rt, _ = game([frame({}, page)], lambda taps: [frame({}, START)])
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [(360, 1160)]
+
+
+def test_detail_page_goes_on_quickly(monkeypatch, game, photo):
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    rt, _ = game([frame({}, PHOTO), frame({}, DETAIL)], lambda taps: [frame({}, START)])
+    photo(rt)
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [NEXT_XY]

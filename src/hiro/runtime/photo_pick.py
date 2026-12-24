@@ -6,7 +6,7 @@ LIVE 演出时游戏会自动拍照，演出完是「メモリーにするフォ
 
 开关 HIRO_PHOTO_PICK：auto（缺省，和以前一样用第一张）/ stop。stop 时第一次看到选照片页：
 - 不点，写等人文件（同 hiro.runtime.unread_story.wait_file）、发系统通知；DMM 版把游戏窗口挪到屏幕正中；
-- 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
+- 等你自己选、点「次へ」和「決定」，期间一下都不点。看到后面的页面（回忆生成 / 详情 / 结算 / 剧情 / 读取 / 本战开始页 / 首页），或看到你点完「決定」
   在保存、之后离开了选照片页 → 删掉等人文件，接着点结算画面。只是选照片页的标题没了不算（12-21：多半是点开了大图，原来 9 秒就当
   选完了，回来后自动点了「次へ」「決定」）。标题不在、又认不出是什么页，画面 GONE_MAX_S 秒没动静（或一共等满 cap_s）→ 返回
   "unknown"，收尾先只点左上角空白（finish.HANDS_OFF_S 秒），免得卡住，也不去点大图上的按钮；
@@ -46,8 +46,6 @@ AFTER_WORDS = (
     "LOADING",
     "TAPで次へ",
 )
-# 回忆详情页（「再生成」「次へ」那页）自己的字，读到两个才算
-RESULT_WORDS = ("メモリー変換", "再生成", "メモリー一覧")
 HOME_WORDS = ("ホーム", "ガシャ", "アイドル")  # 首页底栏，三个都在才算
 POLL_S = 1.5
 AFTER_POLLS = 2  # 连续这么多次认出后面的页面，算你选完了
@@ -118,16 +116,19 @@ def on_photo_page(texts, least: int = 1) -> bool:
 
 
 def is_memory_result(texts) -> bool:
-    """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页。有「キャンセル」不算：人点了「再生成」，确认框要由人点。
+    """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页（它自己的按钮至少两个，加「次へ」）。
+    盖着确认框不算（人点了「再生成」，要由人处理）：读到「キャンセル」，或「次へ」被盖住读不到。
     12-23 不认识这两页，「保存中」又一闪没截到，白等了约 2 分半。"""
+    from hiro.brain.farm import DETAIL_WORDS
     from hiro.vision.textnorm import contains
 
     read = [t.replace(" ", "") for t in texts]
-    if any("キャンセル" in t for t in read):
+    if any(contains(t, "キャンセル") for t in read):
         return False
     if "生成" in read and any("MEMORY" in t.upper() for t in read):
         return True
-    return sum(any(contains(t, w, 1) for t in read) for w in RESULT_WORDS) >= 2
+    own = [any(contains(t, w) for t in read) for w in DETAIL_WORDS] + ["再生成" in read]
+    return "次へ" in read and sum(own) >= 2
 
 
 def is_after(texts) -> bool:

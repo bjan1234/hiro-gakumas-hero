@@ -622,6 +622,38 @@ def _is_regen_dialog_no_cancel(texts: list[str]) -> bool:
     )
 
 
+DETAIL_WORDS = ("メモリー変換", "メモリー一覧")  # 回忆详情页上别的页没有的字
+
+
+def is_detail_page(texts) -> bool:
+    """回忆详情页（或盖在它上面的框）：读到它自己的按钮。"""
+    from hiro.vision.textnorm import contains
+
+    return any(contains(t, w) for t in texts for w in DETAIL_WORDS)
+
+
+def open_regen_dialog(boxes) -> tuple[bool, tuple[int, int] | None]:
+    """不管刷没刷回忆：画面上是不是开着再生成 / 花钻石的确认框 → (是不是, 「キャンセル」的位置，没读到 None)。
+    人在回忆详情页自己点「再生成」弹出来的框，收尾的通用分支会点「決定」（12-24 审查）。比 regen_step 的判据宽：
+    详情页上盖着带确认按钮的框，标题没读到也算。领奖页上的「メモリー再生成チケット」不算。"""
+    from hiro.vision.textnorm import contains
+
+    texts = [_txt(b) for b in boxes]
+    cancel = next((b for b in boxes if contains(_txt(b), "キャンセル")), None)
+    if cancel is not None and _is_regen_dialog(boxes, texts, cancel):
+        return True, (int(cancel.rect.center.x), int(cancel.rect.center.y))
+    button, detail = any(t in DIALOG_BUTTONS for t in texts), is_detail_page(texts)
+    title = any(
+        "再生成" in t and len(t) >= 6 and "可能" not in t and "チケット" not in t and not re.search(r"あと\d+回", t)
+        for t in texts
+    )
+    paid = button and _is_jewel(texts) and any("使用" in t or "消費" in t for t in texts)
+    found = (
+        paid or (detail and (button or title)) or (title and any(t in ("決定", "はい", "再生成する") for t in texts))
+    )
+    return found, (int(cancel.rect.center.x), int(cancel.rect.center.y)) if found and cancel is not None else None
+
+
 DIALOG_X_PAD = (
     160  # 确认框左右边界：キャンセル与确认按钮的 x 范围往外扩这么多（720 宽：按钮约 x 218 / 500，框约 x 60–660）
 )
