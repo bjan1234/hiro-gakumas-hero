@@ -295,6 +295,28 @@ def test_other_two_button_dialog_left_button_is_never_tapped(monkeypatch, left):
     assert not res.ok and not fake.cancels and len(fake.confirms) == 1
 
 
+@pytest.mark.parametrize("path", ["stuck", "mismatch", "stale"])
+def test_second_cancel_tap_rechecks_button(path):
+    """第一下「キャンセル」没生效、框换成通信エラー（左「タイトルへ」）：第二下不能照点同一位置。"""
+
+    class Swap(FakeShop):
+        def click(self, x, y):
+            super().click(x, y)
+            if self.cancels:
+                self.left_button = "タイトルへ"
+
+    fake = Swap(lost=99, lost_cancel=99, start="confirm" if path == "stale" else "idle")
+    res = _buy(fake, OTHER if path == "mismatch" else SAME)
+    assert not res.ok and len(fake.cancels) == 1
+
+
+def test_first_mismatch_without_readable_cancel_says_not_tapped():
+    fake = FakeShop()
+    fake.left_button = ""
+    res = _buy(fake, OTHER)
+    assert not res.ok and "没点" in res.error and not fake.cancels and not fake.confirms
+
+
 def test_comm_error_after_exchange_goes_to_its_own_handler(monkeypatch):
     fake = FakeShop(lost=99)
     fake.left_button = "タイトルへ"

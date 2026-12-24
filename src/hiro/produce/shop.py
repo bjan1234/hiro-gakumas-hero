@@ -189,21 +189,26 @@ CANCEL_TEXT_REGION = (90, 1110, 350, 1210)  # 左下按钮上的字
 def cancel_exchange_dialog(r: Run, *, own: bool = False) -> bool | None:
     """残留的「交換確認」：点「キャンセル」，没关掉隔 CONFIRM_RETAP_EVERY 秒再点一次。不点「交換」：不知道是不是现在要买的。
     own：框是这一步自己点「交換する」弹出来的，不用再认标题（标题认不出时核对过不了，也得能取消）；
-    但要读到左边按钮就是「キャンセル」才点：通信エラー 同一位置是「タイトルへ」，点了会退出这一局。
+    每一下都要读到左边按钮就是「キャンセル」才点：通信エラー 同一位置是「タイトルへ」，点了会退出这一局。
     返回 None = 没有这个框；True / False = 是否已关掉。"""
     from hiro.vision.deck import confirm_kind
 
     img = r.shoot()
     if not cancel_visible(img):
         return None
-    if own:
-        if find_text(r.ocr(img), ("キャンセル",), region=CANCEL_TEXT_REGION) is None:
-            return None
-    elif confirm_kind(img, by_title=True) != "exchange":
+    if not own and confirm_kind(img, by_title=True) != "exchange":
+        return None
+
+    def readable(im) -> bool:
+        return find_text(r.ocr(im), ("キャンセル",), region=CANCEL_TEXT_REGION) is not None
+
+    if not readable(img):
         return None
     r.snap(img, "cancel-exchange-dialog")
     logger.warning("「交換確認」%s：点「キャンセル」", "买不成" if own else "残留在画面上")
-    for _ in range(2):
+    for i in range(2):
+        if i and not readable(r.shoot()):  # 第一下之后框可能换成了通信エラー
+            return False
         r.tap(CANCEL_TAP)
         ok, _ = r.until(lambda im: not cancel_visible(im), CONFIRM_RETAP_EVERY, min_checks=2)
         if ok:
@@ -240,7 +245,8 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     if confirm_reader is not None and (item.get("card_id") or item.get("drink_id")):  # noqa: SIM102
         if why := dialog_mismatch(item, confirm_reader(img)):
             closed = cancel_exchange_dialog(r, own=True)
-            return r.result(False, f"货架第 {index} 格：{why}，{'没关掉' if closed is False else '已取消'}")
+            tail = "没读到「キャンセル」，没点" if closed is None else "已取消" if closed else "没关掉"
+            return r.result(False, f"货架第 {index} 格：{why}，{tail}")
     r.tap(CONFIRM_TAP)
     last_skip = [r.clock()]
     evidence: list[str] = []
