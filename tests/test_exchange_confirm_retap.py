@@ -54,13 +54,17 @@ def _screens():
 
 class FakeShop:
     """idle →(点格子) picked →(交換する) confirm →(交換) anim →(跳过) done。lost：「交換」前几下点了没反应；
-    lost_cancel：「キャンセル」前几下没反应。"""
+    lost_cancel：「キャンセル」前几下没反应；
+    keep：取消后格子还选中着；late：最后生效的那下「交換」过这么多秒才响应。"""
 
-    def __init__(self, lost=0, lost_cancel=0, start="idle"):
+    def __init__(self, lost=0, lost_cancel=0, start="idle", keep=False, late=0.0):
         self.state, self.lost, self.lost_cancel, self.t = start, lost, lost_cancel, 0.0
+        self.keep, self.late, self.due = keep, late, None
         self.imgs, self.taps, self.confirms, self.cancels = _screens(), [], [], []
 
     def shoot(self):
+        if self.due is not None and self.t >= self.due and self.state == "confirm":
+            self.state = "anim"
         return self.imgs[self.state]
 
     def click(self, x, y):
@@ -71,12 +75,12 @@ class FakeShop:
             self.state = "confirm"
         elif self.state == "confirm" and x > 360:
             self.confirms.append(self.t)
-            if len(self.confirms) > self.lost:
-                self.state = "anim"
+            if len(self.confirms) > self.lost and self.due is None:
+                self.due = self.t + self.late
         elif self.state == "confirm":
             self.cancels.append(self.t)
             if len(self.cancels) > self.lost_cancel:
-                self.state = "idle"
+                self.state = "picked" if self.keep else "idle"
         elif self.state == "anim" and (x, y) == shop.SKIP_TAP:
             self.state = "done"
 
@@ -87,7 +91,9 @@ class FakeShop:
 @pytest.fixture(autouse=True)
 def _exchange_title(monkeypatch):
     """标题模板对合成图没用：合成的确认框就当「交換確認」。"""
-    monkeypatch.setattr("hiro.vision.deck.confirm_kind", lambda img: "exchange" if shop.cancel_visible(img) else None)
+    monkeypatch.setattr(
+        "hiro.vision.deck.confirm_kind", lambda img, **k: "exchange" if shop.cancel_visible(img) else None
+    )
 
 
 def _buy(fake, reads=SAME, where="interval"):
@@ -101,7 +107,7 @@ def _buy(fake, reads=SAME, where="interval"):
         return interval.execute_interval(act, {"interval": {"drinks": [ITEM]}}, confirm_reader=reader, **kw)
     mp = pytest.MonkeyPatch()
     with mp.context() as m:
-        m.setattr("hiro.vision.deck.read_confirm_dialog", reader)
+        m.setattr("hiro.vision.deck.read_confirm_dialog", lambda img, **k: reader(img))
         return shop.execute_shop(Action(ActionKind.SHOP_BUY, {"index": 6}), {"shelf": [ITEM]}, **kw)
 
 
@@ -196,4 +202,37 @@ def test_confirm_kind_falls_back_to_title_text(monkeypatch, title, want):
     """DMM 小窗口放大后标题模板只有 0.64–0.65，过不了 0.75：读标题条的字。"""
     monkeypatch.setattr("hiro.vision.deck._match_white_tpl", lambda *a: 0.64)
     monkeypatch.setattr("hiro.vision.pages.read_dialog", lambda img: title and {"kind": title})
-    assert REAL_CONFIRM_KIND(np.zeros((1280, 720, 3), np.uint8)) == want
+    assert REAL_CONFIRM_KIND(np.zeros((1280, 720, 3), np.uint8), by_title=True) == want
+    assert REAL_CONFIRM_KIND(np.zeros((1280, 720, 3), np.uint8)) is None  # 状态识别不走：看到框就会往牌组里记卡
+
+
+@pytest.mark.parametrize("where", ["interval", "consult"])
+def test_buys_when_cell_stays_selected_after_cancel(where):
+    """取消后格子还选中、「交換する」还亮：轮间不能卡在「主画面没出现」，也不再点格子（可能取消选中）。"""
+    fake = FakeShop(start="confirm", keep=True)
+    assert _buy(fake, where=where).ok and tuple(CENTER) not in fake.taps
+
+
+@pytest.mark.parametrize("late", [2.9, 3.05, 3.3, 5.0, 8.0])
+@pytest.mark.parametrize("lost", [0, 2, 3])
+def test_late_response_is_not_reported_as_failure(lost, late):
+    """「交換」晚几秒才生效：框自己关了、买到了，就是成功。"""
+    fake = FakeShop(lost=lost, late=late)
+    res = _buy(fake)
+    assert res.ok == (fake.state == "done") and not (res.ok and fake.cancels)
+    if late < 4:
+        assert res.ok
+
+
+def test_first_mismatch_cancel_is_confirmed():
+    """第一次核对就不符：取消那一下也会丢，要看着框关掉。"""
+    fake = FakeShop(lost_cancel=1)
+    res = _buy(fake, OTHER)
+    assert not res.ok and "已取消" in res.error and not fake.confirms
+    assert fake.state == "idle" and len(fake.cancels) == 2
+
+
+def test_cancel_that_never_works_is_reported():
+    fake = FakeShop(lost=99, lost_cancel=99)
+    res = _buy(fake)
+    assert not res.ok and "没关掉" in res.error

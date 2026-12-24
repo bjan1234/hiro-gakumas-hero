@@ -70,6 +70,19 @@ def consult_idle(img: np.ndarray) -> bool:
             and end_sat <= END_SAT_MAX and END_VAL[0] <= end_val <= END_VAL[1] and not cancel_visible(img))  # fmt: skip
 
 
+def shelf_shown(img: np.ndarray) -> bool:
+    """商店主画面，有没有选中商品都算（没有弹窗 / 动画盖着）：取消「交換確認」后格子可能还选中、「交換する」还亮着，consult_idle 不认。"""
+    if consult_idle(img):
+        return True
+    end_sat, end_val = button_sv(img, END_PILL)
+    return (
+        end_sat <= END_SAT_MAX
+        and END_VAL[0] <= end_val <= END_VAL[1]
+        and orange_lit(img, EXCHANGE_BTN)
+        and not cancel_visible(img)
+    )
+
+
 def cancel_visible(img: np.ndarray) -> bool:
     sat, val = button_sv(img, CANCEL_PILL)
     return sat <= PILL_SAT_MAX and val >= PILL_VAL_MIN
@@ -148,7 +161,7 @@ def dialog_mismatch(item: dict, dialog: dict | None) -> str | None:
 def _read_dialog(img):
     from hiro.vision.deck import read_confirm_dialog
 
-    return read_confirm_dialog(img)
+    return read_confirm_dialog(img, by_title=True)
 
 
 def dialog_unverified(item: dict, dialog: dict | None) -> str | None:
@@ -174,7 +187,7 @@ def cancel_exchange_dialog(r: Run) -> bool | None:
     from hiro.vision.deck import confirm_kind
 
     img = r.shoot()
-    if not cancel_visible(img) or confirm_kind(img) != "exchange":
+    if not cancel_visible(img) or confirm_kind(img, by_title=True) != "exchange":
         return None
     r.snap(img, "stale-exchange-dialog")
     logger.warning("画面上残留「交換確認」：点「キャンセル」")
@@ -196,7 +209,10 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
     r.snap(before, "open")
     p_before = read_p(before, r.ocr)
     base_val = button_sv(before, EXCHANGE_BTN)[1]
-    r.tap(center)
+    if not (
+        selected(before, center) and orange_lit(before, EXCHANGE_BTN)
+    ):  # 取消过确认框、还选中着：不再点（可能会取消选中）
+        r.tap(center)
     w = r.wait(
         before, done=lambda im: selected(im, center) and orange_lit(im, EXCHANGE_BTN, base_val), timeout=LIT_TIMEOUT
     )
@@ -211,8 +227,8 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
         return r.result(False, f"点「交換する」后 {DIALOG_TIMEOUT:.0f}s 内没出现「交換確認」弹窗")
     if confirm_reader is not None and (item.get("card_id") or item.get("drink_id")):  # noqa: SIM102
         if why := dialog_mismatch(item, confirm_reader(img)):
-            r.tap(CANCEL_TAP)
-            return r.result(False, f"货架第 {index} 格：{why}，已取消")
+            closed = cancel_exchange_dialog(r)
+            return r.result(False, f"货架第 {index} 格：{why}，{'没关掉' if closed is False else '已取消'}")
     r.tap(CONFIRM_TAP)
     last_skip = [r.clock()]
     evidence: list[str] = []
@@ -244,7 +260,7 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
         logger.warning("%s：点「交換」后框还在，核对过商品，重点第 %d 次", r.label, st["checks"])
 
     def skip(im):
-        if r.clock() - last_skip[0] >= SKIP_EVERY and not cancel_visible(im) and not consult_idle(im):
+        if r.clock() - last_skip[0] >= SKIP_EVERY and not cancel_visible(im) and not shelf_shown(im):
             if not evidence and last_skip[0] == skip_start:  # 第一次跳过获得动画前存一帧
                 r.snap(im, "acquire")
             r.tap(SKIP_TAP)
@@ -256,9 +272,7 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
 
     skip_start = last_skip[0]
 
-    def done(im):
-        if st["stuck"]:
-            return True
+    def dealt(im):
         if not consult_idle(im):
             return False
         if ev := bought(before, im, center, p_before, purchased, r.ocr):
@@ -266,17 +280,32 @@ def _buy(r: Run, item: dict, purchased, confirm_reader=_read_dialog) -> Executio
             return True
         return False
 
+    def done(im):
+        return dealt(im) or bool(st["stuck"])
+
     # 弹窗关掉到获得动画开始之间可能有一两帧像相談主画面，所以「回到相談」和「已换到」放在同一个条件里等
     ok, img = r.until(done, SETTLE_TIMEOUT, tick=tick)
     while not ok and (left := SETTLE_TIMEOUT - (r.clock() - st["tapped"])) > 0:  # 重点过：从最后一次点算起
         ok, img = r.until(done, left, tick=tick)
     r.snap(img, "back")
-    if st["stuck"] or not ok:
-        closed = cancel_exchange_dialog(r)  # 别把框留给后面：主循环不认识它
-        if st["stuck"] or closed is not None:
-            why = st["stuck"] or "没等到成交"
-            tail = "没关掉" if closed is False else "已取消"
-            return r.result(False, f"货架第 {index} 格：「交換確認」还开着（{why}），{tail}", page_after=None)
+    if not evidence:
+        closed = cancel_exchange_dialog(r)  # 别把框留给后面
+        if closed is False:
+            return r.result(False, f"货架第 {index} 格：「交換確認」还开着（{st['stuck']}），没关掉", page_after=None)
+        if closed or st["stuck"]:
+            # 框关了，但最后一下「交換」可能刚好晚生效（DMM 有时 3–4 秒才响应）：回到货架再看买没买到。
+            # 点过取消时格子可能还选中着，画面变了不算数，只认「交換済」/ P 减少
+            _, img = r.until(shelf_shown if closed else dealt, SETTLE_TIMEOUT, tick=skip)
+            if closed and shelf_shown(img):
+                p = read_p(img, r.ocr)
+                if purchased(img, center):
+                    evidence.append("交換済")
+                elif p_before is not None and p is not None and p < p_before:
+                    evidence.append(f"P {p_before}→{p}")
+            if closed and not evidence:
+                why = st["stuck"] or "没等到成交"
+                return r.result(False, f"货架第 {index} 格：「交換確認」还开着（{why}），已取消", page_after=None)
+    if not evidence:
         if consult_idle(img):
             return r.result(False, f"回到相談后货架第 {index} 格没有「交換済」，P 点没减少，格子也没变化")
         return r.result(False, f"确认交換后 {SETTLE_TIMEOUT:.0f}s 内没回到相談主画面", page_after=None)
@@ -374,7 +403,7 @@ def tap_end(r: Run) -> ExecutionResult:
             r.tap(find_text(r.ocr(im), END_CONFIRM_TEXTS, region=(360, 1080, 720, 1240)) or CONFIRM_TAP)
             last[0] = r.clock()
 
-    ok, img = r.until(lambda im: not consult_idle(im) and not cancel_visible(im), END_TIMEOUT, tick=confirm)
+    ok, img = r.until(lambda im: not shelf_shown(im) and not cancel_visible(im), END_TIMEOUT, tick=confirm)
     r.snap(img, "end")
     if not ok:
         return r.result(False, f"点「終了」后 {END_TIMEOUT:.0f}s 内画面没变")
@@ -525,7 +554,7 @@ def _reroll(r: Run, scope: str, info: dict | None) -> ExecutionResult:
         last[0] = r.clock()
 
     def done(im):
-        if not consult_idle(im) or reroll_dialog(r.ocr(im)):
+        if not shelf_shown(im) or reroll_dialog(r.ocr(im)):
             state["changed"] = 0
             return False
         if state["jewel"]:
