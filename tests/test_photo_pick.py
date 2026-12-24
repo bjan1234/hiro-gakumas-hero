@@ -97,6 +97,36 @@ def test_page_after_is_enough_without_seeing_the_save(tmp_path, after):
     assert r == "user" and clk.t == pytest.approx(3 * pp.POLL_S)
 
 
+# 12-23 实机两帧的读数（job 20261223-234458-2c36，reports/live/photo/20261223-235420.png、-235555.png）
+GENERATE = ["MEMORY", "理局", "生成"]
+RESULT = ["開始時", "メモリー変換", "Campus mode!!", "プロデュース履歴", "秦谷美鈴", "獲得可能スキルカード", "あと1回可能",
+          "次へ", "再生成", "メモリーー覧"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "after",
+    [GENERATE, ["SELECTIONMEMORY", "合美家", "生成"], RESULT, [t for t in RESULT if t != "再生成"]],
+)
+def test_memory_pages_after_pick_are_enough(tmp_path, after):
+    """「保存中」一闪没截到：回忆生成页 / 回忆详情页也说明选完了，原来不认识，白等 96 秒 + 只点空白 60 秒。"""
+    r, clk, _ = _run(tmp_path, [PAGE, after])
+    assert r == "user" and clk.t == pytest.approx(3 * pp.POLL_S)
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        [*RESULT, "再生成しますか?", "キャンセル", "決定"],  # 你自己点了再生成：框里的「決定」要由你点
+        ["メモリー一覧"],  # 只有一个词
+        ["MEMORY", "理局"],  # 「生成」还没出来
+        ["このメモリーを生成"],  # 不是单独的「生成」按钮
+        [*PAGE, "生成", "MEMORY"],  # 还在选照片页
+    ],
+)
+def test_not_a_memory_result_page(texts):
+    assert not pp.is_after(texts)
+
+
 def test_unknown_page_after_the_save(tmp_path):
     r, clk, _ = _run(tmp_path, [CONFIRM, SAVING, PAGE, BIG])
     assert r == "user" and clk.t == pytest.approx((3 + pp.LEFT_POLLS) * pp.POLL_S)

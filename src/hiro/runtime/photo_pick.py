@@ -46,6 +46,8 @@ AFTER_WORDS = (
     "LOADING",
     "TAPで次へ",
 )
+# 回忆详情页（「再生成」「次へ」那页）自己的字，读到两个才算
+RESULT_WORDS = ("メモリー変換", "再生成", "メモリー一覧")
 HOME_WORDS = ("ホーム", "ガシャ", "アイドル")  # 首页底栏，三个都在才算
 POLL_S = 1.5
 AFTER_POLLS = 2  # 连续这么多次认出后面的页面，算你选完了
@@ -115,8 +117,21 @@ def on_photo_page(texts, least: int = 1) -> bool:
     return is_photo_page(texts) or sum(any(contains(t, w) for t in texts) for w in PAGE_BUTTONS) >= least
 
 
+def is_memory_result(texts) -> bool:
+    """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页。有「キャンセル」不算：人点了「再生成」，确认框要由人点。
+    12-23 不认识这两页，「保存中」又一闪没截到，白等了约 2 分半。"""
+    from hiro.vision.textnorm import contains
+
+    read = [t.replace(" ", "") for t in texts]
+    if any("キャンセル" in t for t in read):
+        return False
+    if "生成" in read and any("MEMORY" in t.upper() for t in read):
+        return True
+    return sum(any(contains(t, w, 1) for t in read) for w in RESULT_WORDS) >= 2
+
+
 def is_after(texts) -> bool:
-    """选完照片之后的页面：结算 / 读取 / 剧情 / 本战开始页 / 首页。"""
+    """选完照片之后的页面：回忆生成 / 详情 / 结算 / 读取 / 剧情 / 本战开始页 / 首页。"""
     from hiro.runtime.unread_story import is_commu
     from hiro.vision.textnorm import contains
 
@@ -124,6 +139,7 @@ def is_after(texts) -> bool:
         return False
     return (
         is_commu(texts)
+        or is_memory_result(texts)
         or any(contains(t, w) for t in texts for w in AFTER_WORDS)
         or all(any(w in t for t in texts) for w in HOME_WORDS)
     )
