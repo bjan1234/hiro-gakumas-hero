@@ -224,6 +224,62 @@ def test_late_response_is_not_reported_as_failure(lost, late):
         assert res.ok
 
 
+def test_dialog_is_cancelled_even_if_title_unreadable(monkeypatch):
+    """标题认不出：核对过不了、不重点，但框是自己弹出来的，照样取消。"""
+    monkeypatch.setattr("hiro.vision.deck.confirm_kind", lambda img, **k: None)
+    fake = FakeShop(lost=9)
+    res = _buy(fake, [SAME, None])
+    assert not res.ok and "没认出" in res.error and len(fake.confirms) == 1
+    assert fake.cancels and fake.state == "idle"
+
+
+@pytest.mark.parametrize("flash", [0.2, 0.5, 1.0])
+def test_deal_accepted_while_cancelling_counts_as_bought(flash):
+    """点「キャンセル」时游戏其实已经受理：先闪一下货架、再播获得动画，要看到「交換済」，不能报没买到。"""
+
+    class Flash(FakeShop):
+        back = None
+
+        def click(self, x, y):
+            super().click(x, y)
+            if self.cancels and self.back is None:
+                self.back = self.t + flash
+
+        def shoot(self):
+            if self.back is not None and self.state == "idle" and self.t >= self.back:
+                self.state = "anim"
+            return super().shoot()
+
+    fake = Flash(lost=99)
+    assert _buy(fake).ok and fake.state == "done"
+
+
+def test_consult_end_retaps_when_cell_still_selected():
+    """格子还选中着就结束相談：不白等，第一下「終了」丢了也要再点。"""
+
+    class End(FakeShop):
+        ends = 0
+
+        def click(self, x, y):
+            if (x, y) == shop.END_TAP:
+                self.ends += 1
+                if self.ends == 2:
+                    self.state = "anim"
+
+    fake = End(start="picked")
+    res = shop.execute_shop(
+        Action(ActionKind.SHOP_END, {}),
+        {},
+        shoot=fake.shoot,
+        click=fake.click,
+        clock=lambda: fake.t,
+        sleep=fake.sleep,
+        ocr=lambda img: [] if fake.state == "anim" else [("交換する", 1.0, (300, 1070, 420, 1100))],
+        calib=False,
+    )
+    assert res.ok and fake.ends == 2 and fake.t < 2 * shop.END_TIMEOUT
+
+
 def test_first_mismatch_cancel_is_confirmed():
     """第一次核对就不符：取消那一下也会丢，要看着框关掉。"""
     fake = FakeShop(lost_cancel=1)
