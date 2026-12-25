@@ -145,7 +145,7 @@ def test_from_engine_maps_statuses_and_zones():
     st = {(k, t): v for k, v, t in obs["status"]}
     assert st[("review", -1)] == 7.0  # 好印象的数量存在 turn 里
     assert st[("aggressive", -1)] == 12.0
-    assert st[("lesson_parameter_multiple", 3)] == pytest.approx(0.3)  # 千分比 → 小数；没有 passing 时画面 = turn + 1
+    assert st[("lesson_parameter_multiple", 2)] == pytest.approx(0.3)  # 千分比 → 小数；倍率层不分 passing，画面 = turn
     assert st[("stamina_consumption_down", 3)] == 1.0  # passing 时画面 = turn
     assert obs["num"]["playable"] == 2  # 追加行动算进「还能出几张」
     assert obs["ench"] == [["enchant-x", 2, -1]]  # 次数用完的不显示
@@ -2074,6 +2074,48 @@ def test_uiobs_v2_fields_and_idol_normalization():
     assert eobs["v"] == "uiobs.v2"
     assert eobs["exam"]["idol"] == "i_card-shro-3-007"
     assert eobs["timers"] == [] and eobs["costs"] == [] and eobs["pcount"] == []
+
+
+def _trig(phase, value, effects, *, enchant=None, count=0, left=1):
+    return {
+        "trigger": {"id": None, "phaseTypes": [phase], "phaseValues": [value]},
+        "effects": [{"id": e} for e in effects],
+        "turn_count": count,
+        "limit_count": left,
+        "enchant_id": enchant,
+    }
+
+
+def test_from_engine_timers_costs_pcount():
+    """预约效果 / 指定卡体力变化 / 发动次数追加：写法和 GKMS 的 uiobs.timers / costs / play_counts 一致。"""
+    timer = {"cls": "TriggerEffectStatusEffect", "turn": -1, "limited": False, "passing": False, "value": 0}
+    card = {"limited": True, "passing": False, "turn": 1}
+    state = _engine_state()
+    state["status"]["effects"] = [
+        {**timer, "trig": _trig(42, 1, ["e-end"], count=1)},  # 本回合结束时发动
+        {**timer, "trig": _trig(21, 3, ["e-late"], count=1)},
+        {**timer, "trig": _trig(21, 2, ["e-a", "e-b"], count=1)},
+        {**timer, "trig": _trig(21, 2, ["e-spent"], left=0)},  # 次数用完
+        {**timer, "trig": _trig(21, 1, ["e-memory"], enchant="enchant-memory", left=-1)},  # 真正的附魔，不是预约
+        {
+            **card,
+            "cls": "SearchPlayCardStaminaConsumptionChangeStatusEffect",
+            "value": 0,
+            "extra": {"_searchId": "s-all", "_count": 2},
+        },
+        {
+            **card,
+            "cls": "SearchPlayCardStaminaConsumptionChangeStatusEffect",
+            "value": 0,
+            "extra": {"_searchId": "s-used", "_count": 0},
+        },
+        {**card, "cls": "PlayCountBuffStatusEffect", "value": 1, "extra": {"_searchId": "s-active", "_count": 1}},
+    ]
+    obs = from_engine(state, {"produce": "produce-008", "step": "AUDITION_MID1", "plan": 3}, [("end",)])
+    assert obs["timers"] == [[1, "e-a", 0], [1, "e-b", 0], [2, "e-late", 0], [0, "e-end", 1]]
+    assert obs["costs"] == [["s-all", 0, 2]]
+    assert obs["pcount"] == [["s-active", 1, 1, 2]]
+    assert obs["ench"] == [["enchant-memory", -1, -1]]  # 预约效果不再混进附魔
 
 
 def test_load_algo_rejects_stale_uinet_package_for_v2_model(monkeypatch):
