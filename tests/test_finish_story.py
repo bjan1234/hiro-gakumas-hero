@@ -436,11 +436,34 @@ SELECTION = [T("アシストモード", 105, 571), T("基本情報", 93, 1082), 
              T("履歴", 626, 1082)]  # fmt: skip
 
 
-def test_dialog_over_selection_detail_is_not_confirmed(monkeypatch, game):
+@pytest.mark.parametrize("mode", ["stop", "auto"])
+@pytest.mark.parametrize(
+    "texts",
+    [
+        [*SELECTION, T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],
+        [SELECTION[0], T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],  # 框盖住全部页签，只露出标签
+        [*SELECTION[:2], T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],
+        [SELECTION[0], T("決定", *OK_XY)],  # 「キャンセル」没读到
+        [SELECTION[0]],  # 框刚弹出，字都没读到，只有按钮图认得出
+    ],
+)
+def test_dialog_over_selection_detail_is_not_confirmed(monkeypatch, game, photo, mode, texts):
     """详情页上的「アシストモード」标签不算到了下一页：盖着认不出标题的确认框时照样不点「決定」。"""
     monkeypatch.delenv("HIRO_FARM", raising=False)
-    dialog = [*SELECTION, T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
-    rt, _ = game([frame({}, [*SELECTION, T("次へ", *NEXT_XY)]), frame({}, dialog)], None)
+    detail = [*SELECTION, T("次へ", *NEXT_XY)]
+    dialog = frame({"Produce.SaveMemoPic.ButtonConfirm": OK_XY}, texts)
+    rt, _ = game([*([frame({}, PHOTO)] if mode == "stop" else []), *[frame({}, detail)] * 3, dialog], None)
+    photo(rt)
+    monkeypatch.setenv("HIRO_PHOTO_PICK", mode)
     with pytest.raises(Exception, match="没完成"):
         finish.finish_produce_end(rt, timeout=60)
     assert OK_XY not in rt.raw_device.taps
+
+
+def test_selection_detail_goes_on_right_after_pick(monkeypatch, game, photo):
+    """选拔：人选完照片到了详情页，马上点「次へ」，中间不点空白。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    detail = frame({}, [*SELECTION, T("次へ", *NEXT_XY)])
+    rt, _ = game([frame({}, PHOTO), detail], lambda taps: [frame({}, START)])
+    photo(rt)
+    assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [NEXT_XY]

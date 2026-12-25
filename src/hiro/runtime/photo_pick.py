@@ -119,13 +119,6 @@ def on_photo_page(texts, least: int = 1) -> bool:
 RESULT_TABS = ("基本情報", "編成", "アビリティ", "履歴")
 
 
-def result_tabs(texts) -> int:
-    """读到几个 H.I.F 选拔回忆详情页的页签。"""
-    from hiro.vision.textnorm import contains
-
-    return sum(any(contains(t, w) for t in texts) for w in RESULT_TABS)
-
-
 def is_memory_result(texts) -> bool:
     """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页（它自己的按钮至少两个，加「次へ」；
     选拔的是底部页签至少三个，加「次へ」，12-24 不认识这种，白等了约 2 分钟）。
@@ -140,7 +133,8 @@ def is_memory_result(texts) -> bool:
     if "生成" in read and any("MEMORY" in t.upper() for t in read):
         return True
     own = [any(contains(t, w) for t in read) for w in DETAIL_WORDS] + ["再生成" in read]
-    return "次へ" in read and (sum(own) >= 2 or result_tabs(read) >= 3)
+    tabs = [any(contains(t, w) for t in read) for w in RESULT_TABS]
+    return "次へ" in read and (sum(own) >= 2 or sum(tabs) >= 3)
 
 
 def is_after(texts) -> bool:
