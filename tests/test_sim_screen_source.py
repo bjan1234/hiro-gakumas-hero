@@ -416,7 +416,9 @@ def test_reenter_without_turn_count_trusts_only_the_current_turn():
 
 
 def test_lost_turn_count_near_the_start_drops_the_schedule():
-    """早早打了追加回合、记忆又丢了：剩余回合看着像刚开考（按回合号一致套），画面连着两帧和日程不符也要整张不用。"""
+    """早早打了追加回合、记忆又丢了：剩余回合看着像刚开考（按回合号一致套），两个回合都和日程不符就整张不用。"""
+    from hiro.contracts import Action
+
     deck, truth = _truth()
     back = {v: k for k, v in LESSONS.items()}
     state = truth.state()
@@ -425,11 +427,39 @@ def test_lost_turn_count_near_the_start_drops_the_schedule():
     src = _source(deck, {"turn_types": [back[x] for x in _attrs(truth)]})
     mem = copy.deepcopy(truth.memory)
     mem.turn = 1
-    for _ in range(3):
+    for turn in (0, 0, 1, 1):
+        if truth.env.turn < turn:
+            truth.step({"kind": "end_turn"})
+            src.executed(Action.from_legal("skip"), None)
+            state = truth.state()
+            state.attr = next(a for a in LESSONS if a != back[_attrs(truth)[1]])
         src._sync(state, mem)
         env = src.game.env
+        assert env.turn == turn
         assert set(env.known_turns) == {env.turn} and _attrs(src.game)[env.turn] == LESSONS[state.attr]
     assert src._turn_shift is None
+
+
+def test_one_wrong_schedule_row_does_not_drop_the_rest():
+    """日程面板只读错一行：打到那一回合时每一帧都不符，只有这一回合按画面，下一回合起继续按日程。"""
+    from hiro.contracts import Action
+
+    deck, truth = _truth()
+    back = {v: k for k, v in LESSONS.items()}
+    real = [back[x] for x in _attrs(truth)]
+    src = _source(deck, {"turn_types": [next(a for a in LESSONS if a != real[0]), *real[1:]]})
+    mem = copy.deepcopy(truth.memory)
+    mem.turn = 1
+    for turn in (0, 0, 0, 1, 1):
+        if truth.env.turn < turn:
+            truth.step({"kind": "end_turn"})
+            src.executed(Action.from_legal("skip"), None)
+        state = truth.state()
+        state.attr = real[turn]
+        src._sync(state, mem)
+        assert src.game.env.turn == turn and _attrs(src.game)[turn] == LESSONS[real[turn]]
+    assert _attrs(src.game)[1 : len(real)] == [LESSONS[a] for a in real[1:]]
+    assert set(src.game.env.known_turns) >= set(range(1, len(real)))
 
 
 def test_one_misread_attr_only_skips_that_step():
@@ -481,7 +511,7 @@ def test_first_remaining_misread_keeps_the_schedule(wrong):
 
 
 def test_reenter_with_an_undercounted_turn_drops_the_schedule():
-    """追加回合和换回合落在同一次读数间隔里（剩余 8 → 8），记忆少数一回合，之后重进：日程错开一格；画面连着两帧对不上就整张不用。"""
+    """追加回合和换回合落在同一次读数间隔里（剩余 8 → 8），记忆少数一回合，之后重进：日程错开一格；和画面对不上时先不用。"""
     src, truth, state = _reenter()
     back = {v: k for k, v in LESSONS.items()}
     now = back[_attrs(truth)[truth.env.turn]]
