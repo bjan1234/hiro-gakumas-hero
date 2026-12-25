@@ -246,3 +246,136 @@ def test_unique_item_fallback_when_ledger_empty(monkeypatch):
     assert run["items"] == ("pitem_02-3-076-0",) and any("固有道具" in n for n in notes)
     monkeypatch.setenv("HIRO_SIM_UNIQUE_ITEM", "pitem_02-3-076-1")
     assert src._run_loadout()[0]["items"] == ("pitem_02-3-076-1",)
+
+
+def _follow(src, truth, mem, *, steps=40, prefer=(), before=None):
+    """「画面」照着 truth 走，src 跟踪；prefer 里的卡有就先打。返回每一步 (画面剩余回合, src 的局面)。"""
+    from hiro.contracts import Action
+
+    out = []
+    for n in range(steps):
+        if truth.ended:
+            break
+        if before is not None:
+            before(n, truth)
+        state = truth.state()
+        src.game = None
+        src.screen_drinks = [d.drink_id for d in state.drinks]
+        src._sync(state, mem)
+        out.append((state, src.game))
+        plays = [a for a in state.legal_actions() if a.startswith("play:")]
+        want = [a for a in plays if state.hand[int(a.split(":")[1])].card_id in prefer]
+        act = (want or plays or ["skip"])[0]
+        truth.step(
+            {"kind": "play", "id": truth._hand[int(act.split(":")[1])]} if act != "skip" else {"kind": "end_turn"}
+        )
+        src.executed(Action.from_legal(act), None)
+    return out
+
+
+def _source(deck, exam=None):
+    from hiro.sim.screen_source import SimScreenExamStateSource
+
+    ses = _Session(deck)
+    ses.state.exam = exam
+    src = SimScreenExamStateSource()
+    src.begin({"exam": "r1", "profile": CAMPUS_HIRO, "session": ses})
+    return src
+
+
+STAR = "p_card-02-men-3_002"  # 私がスター：ターン追加+1
+
+
+def test_extra_turn_keeps_tracking_to_the_end(monkeypatch):
+    """12-25 本战 R1：打出「私がスター+」后画面剩余回合含「+1」（hiro.vision.hif._with_extra），跟踪却把追加回合减掉，之后每一步都
+    「对不上（remaining）」、越重建越靠后，最后 2 回合「重建失败：ended」不能搜索。"""
+    from hiro.sim import track
+
+    reasons = []
+    real = track.SimTracker.sync
+
+    def spy(self, screen):
+        r = real(self, screen)
+        reasons.append(r.reason)
+        return r
+
+    monkeypatch.setattr(track.SimTracker, "sync", spy)
+    deck, truth = _truth()
+    src = _source(deck)
+    seen = _follow(src, truth, copy.deepcopy(truth.memory), prefer=(STAR,))
+    assert truth.ended and truth.env.extra_turns_added >= 1  # 真的打出了追加回合
+    assert src.stats["lost"] == 0 and "remaining" not in reasons
+    for state, game in seen:
+        assert len(game.env.turns) - game.env.turn == state.remaining_turns
+
+
+def test_rebuild_does_not_run_ahead_of_the_screen():
+    """12-25 本战 R1 第 6 回合：画面上还能再打一张（引擎没算到的追加行动），引擎以为行动用完、已经换了回合；以前重建只会往后推，
+    引擎从此一直比画面快一回合。"""
+    deck, truth = _truth()
+    src = _source(deck)
+
+    def extra_action(n, game):
+        if n == 3:
+            game.env.actions = game.env.actions + 1  # 画面这一步多一次行动，src 不知道
+
+    for state, game in _follow(src, truth, copy.deepcopy(truth.memory), steps=12, before=extra_action):
+        if not state.hand:
+            continue  # 手牌打空：画面上没有可核对的牌，这一步本来就不给局面
+        assert game is not None, src.lost
+        assert len(game.env.turns) - game.env.turn == state.remaining_turns
+
+
+def _attrs(game):
+    return [t["lesson"] for t in game.env.turns]
+
+
+LESSONS = {"Vo": "vocal", "Da": "dance", "Vi": "visual"}
+
+
+def test_engine_turns_follow_the_schedule():
+    """审查日程读到了（exam.turn_types）：引擎每回合的属性、倍率都按日程，不用合成开局随机出来的顺序；打几步之后仍然是。"""
+    deck, truth = _truth()
+    true = _attrs(truth)
+    back = {v: k for k, v in LESSONS.items()}
+    # 换成和引擎合成开局不同的顺序：倒过来
+    sched = [back[x] for x in reversed(true)]
+    src = _source(deck, {"turn_types": sched})
+    seen = _follow(src, truth, copy.deepcopy(truth.memory), steps=6)
+    for _, game in seen:
+        n = len(sched)
+        assert _attrs(game)[:n] == [LESSONS[a] for a in sched]
+        assert list(game.env.rx.turn_types)[:n] == [{"Vo": 1, "Da": 2, "Vi": 3}[a] for a in sched]
+        assert [t["bonus_permil"] for t in game.env.turns[:n]] == [src.meta["bonus"][a] for a in sched]
+
+
+def test_without_schedule_the_current_turn_follows_the_screen(monkeypatch):
+    """没读到日程：至少当前回合的属性按画面，和后面还没公开的回合互换，三种属性的回合数不变。"""
+    from collections import Counter
+
+    deck, truth = _truth()
+    src = _source(deck)
+    state = truth.state()
+    first = {"vocal": "Vo", "dance": "Da", "visual": "Vi"}[_attrs(truth)[0]]
+    other = next(a for a in ("Vo", "Da", "Vi") if a != first)
+    src._sync(state, copy.deepcopy(truth.memory))
+    before = Counter(_attrs(src.game))
+    state.attr = other
+    src._sync(state, copy.deepcopy(truth.memory))
+    assert _attrs(src.game)[0] == LESSONS[other]
+    assert Counter(_attrs(src.game)) == before
+
+
+def test_preview_worlds_keep_known_turns():
+    """预演的随机世界只打乱没公开的回合：日程已知时顺序不动。"""
+    import random
+
+    from hiro.sim.policies import determinize
+
+    deck, truth = _truth()
+    sched = [{"vocal": "Vo", "dance": "Da", "visual": "Vi"}[x] for x in reversed(_attrs(truth))]
+    src = _source(deck, {"turn_types": sched})
+    src._sync(truth.state(), copy.deepcopy(truth.memory))
+    for k in range(8):
+        w = determinize(src.game.env, src.meta, random.Random(k))
+        assert [t["lesson"] for t in w.turns] == [LESSONS[a] for a in sched]

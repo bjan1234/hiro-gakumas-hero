@@ -357,7 +357,7 @@ def test_opening_loadout_survives_tracking(rx):
     game.setup = setup
     env = game.env
     hand = [tuple(env.rx.card_info(g)[:2]) for g in env.rx.zone("hand")]
-    got = SimTracker(game, 0, None).sync(Screen(remaining=None, hp=None, genki=None, hand=hand))
+    got = SimTracker(game, None).sync(Screen(remaining=None, hp=None, genki=None, hand=hand))
     assert got.game is not None and got.game is not game
     assert N.fired_at_start(got.game.setup.items) == ["enchant-p_item_effect_02-3-269-0-enc01"]
 

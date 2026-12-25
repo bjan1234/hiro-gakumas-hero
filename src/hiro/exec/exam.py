@@ -2010,6 +2010,7 @@ def run_exam(
             )
             session.note(f"读回本场考试记忆（{restored.name}）：T{memory.turn}")
     if restored is None:
+        schedule_probe.forget_panel(session)
         stall[1] = 0  # 没有没打完的记忆可读：新的一场（同名的再挑戦），不接着上一场的没进展次数
     seed_max_hp(memory, session, rec, brain.profile)
     source.begin(
@@ -2133,6 +2134,7 @@ def run_exam(
                         memory_remaining=memory.last_remaining,
                     )
                     memory = brain.new_memory(exam)  # 画面剩余回合比记忆多：不是同一场（再挑戦 / 新开）
+                    schedule_probe.forget_panel(session)
                     seed_max_hp(memory, session, rec, brain.profile)
                     stall[1] = 0
                 restored = None
