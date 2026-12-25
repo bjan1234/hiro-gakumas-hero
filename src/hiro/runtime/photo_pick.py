@@ -115,8 +115,20 @@ def on_photo_page(texts, least: int = 1) -> bool:
     return is_photo_page(texts) or sum(any(contains(t, w) for t in texts) for w in PAGE_BUTTONS) >= least
 
 
+# H.I.F 选拔的回忆详情页底部的页签（「アビリティ」「イベント」常被读成一段；没有「メモリー変換 / 再生成」这些按钮）
+RESULT_TABS = ("基本情報", "編成", "アビリティ", "履歴")
+
+
+def result_tabs(texts) -> int:
+    """读到几个 H.I.F 选拔回忆详情页的页签。"""
+    from hiro.vision.textnorm import contains
+
+    return sum(any(contains(t, w) for t in texts) for w in RESULT_TABS)
+
+
 def is_memory_result(texts) -> bool:
-    """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页（它自己的按钮至少两个，加「次へ」）。
+    """选完照片紧接着的两页：回忆生成页（「MEMORY」+ 圆的「生成」）、回忆详情页（它自己的按钮至少两个，加「次へ」；
+    选拔的是底部页签至少三个，加「次へ」，12-24 不认识这种，白等了约 2 分钟）。
     盖着确认框不算（人点了「再生成」，要由人处理）：读到「キャンセル」，或「次へ」被盖住读不到。
     12-23 不认识这两页，「保存中」又一闪没截到，白等了约 2 分半。"""
     from hiro.brain.farm import DETAIL_WORDS
@@ -128,7 +140,7 @@ def is_memory_result(texts) -> bool:
     if "生成" in read and any("MEMORY" in t.upper() for t in read):
         return True
     own = [any(contains(t, w) for t in read) for w in DETAIL_WORDS] + ["再生成" in read]
-    return "次へ" in read and sum(own) >= 2
+    return "次へ" in read and (sum(own) >= 2 or result_tabs(read) >= 3)
 
 
 def is_after(texts) -> bool:

@@ -429,3 +429,18 @@ def test_ticket_dialog_already_open_at_start(monkeypatch, game):
     rt, now = game([frame({}, dialog)], lambda taps: [frame({}, START)])
     assert finish.finish_produce_end(rt) is True
     assert rt.raw_device.taps == [CANCEL_XY] and 58 <= now["now"] <= 66  # 说好等 60 秒
+
+
+# H.I.F 选拔的回忆详情页：自己就有「アシストモード」标签，底部是页签
+SELECTION = [T("アシストモード", 105, 571), T("基本情報", 93, 1082), T("編成", 225, 1082), T("アビリティイベント", 412, 1081),
+             T("履歴", 626, 1082)]  # fmt: skip
+
+
+def test_dialog_over_selection_detail_is_not_confirmed(monkeypatch, game):
+    """详情页上的「アシストモード」标签不算到了下一页：盖着认不出标题的确认框时照样不点「決定」。"""
+    monkeypatch.delenv("HIRO_FARM", raising=False)
+    dialog = [*SELECTION, T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+    rt, _ = game([frame({}, [*SELECTION, T("次へ", *NEXT_XY)]), frame({}, dialog)], None)
+    with pytest.raises(Exception, match="没完成"):
+        finish.finish_produce_end(rt, timeout=60)
+    assert OK_XY not in rt.raw_device.taps

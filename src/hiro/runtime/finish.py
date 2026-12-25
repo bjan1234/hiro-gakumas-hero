@@ -238,9 +238,10 @@ def _regen_dialog(rt, f, texts, t) -> bool:
     from hiro.brain import farm
     from hiro.loop.pause_flag import hold
 
+    assist = any("アシストモード" in s for s in texts)  # 开局确认框；选拔的回忆详情页自己也有这个标签（看页签区分）
     if photo_pick.is_memory_result(texts):
         t["guard"] = True
-    elif any("アシストモード" in s for s in texts) or (
+    elif (assist and photo_pick.result_tabs(texts) < 2) or (
         photo_pick.is_after(texts) and not farm.has_confirm_button(texts) and not any("キャンセル" in s for s in texts)
     ):
         t["guard"] = False

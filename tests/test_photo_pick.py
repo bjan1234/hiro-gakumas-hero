@@ -103,9 +103,22 @@ RESULT = ["開始時", "メモリー変換", "Campus mode!!", "プロデュー�
           "次へ", "再生成", "メモリーー覧"]  # fmt: skip
 
 
+# 12-24 实机帧的读数（job 20261224-225522-b158，23:31:38）：H.I.F 选拔的回忆详情页是分页签的，没有「メモリー変換 / 再生成」
+SELECTION_RESULT = ["SS", "2026/12/25 Hatsuboshi IDOL FESTIVAL", "選抜試験", "Wildest Flower", "SSR", "花海 咲季", "アシストモード",
+                    "ボーカル", "ダンス", "ビジュアル", "体力", "スター性", "Pアイテム", "カスタム", "Pアイドル", "サポート", "スキルカード",
+                    "メモリー", "基本情報", "編成", "アビリティイベント", "履歴", "次へ"]  # fmt: skip
+
+
 @pytest.mark.parametrize(
     "after",
-    [GENERATE, ["SELECTIONMEMORY", "合美家", "生成"], RESULT, [t for t in RESULT if t != "再生成"]],
+    [
+        SELECTION_RESULT,
+        [t for t in SELECTION_RESULT if t != "履歴"],
+        GENERATE,
+        ["SELECTIONMEMORY", "合美家", "生成"],
+        RESULT,
+        [t for t in RESULT if t != "再生成"],
+    ],
 )
 def test_memory_pages_after_pick_are_enough(tmp_path, after):
     """「保存中」一闪没截到：回忆生成页 / 回忆详情页也说明选完了，原来不认识，白等 96 秒 + 只点空白 60 秒。"""
@@ -122,6 +135,10 @@ def test_memory_pages_after_pick_are_enough(tmp_path, after):
         ["メモリー変換", "メモリー再生成", "次へ"],  # 框标题不是「再生成」按钮
         ["再編成", "メモリー一覧", "次へ"],
         ["メモリー一覧"],  # 只有一个词
+        [*SELECTION_RESULT, "キャンセル", "決定"],  # 选拔的详情页上盖着确认框
+        [t for t in SELECTION_RESULT if t != "次へ"],
+        ["編成", "履歴", "次へ"],  # 页签只读到两个
+        ["基本情報", "次へ"],
         ["MEMORY", "理局"],  # 「生成」还没出来
         ["このメモリーを生成"],  # 不是单独的「生成」按钮
         [*PAGE, "生成", "MEMORY"],  # 还在选照片页
