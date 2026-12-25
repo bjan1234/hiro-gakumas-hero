@@ -356,7 +356,7 @@ def test_dialog_with_nothing_readable_after_detail_page(monkeypatch, game, photo
 def test_player_confirms_regen_then_finish_goes_on(monkeypatch, game, photo):
     """人自己确认了再生成（框偶尔漏读一帧）：出新结果后照常点「次へ」，后面别的确认框照常处理。"""
     monkeypatch.delenv("HIRO_FARM", raising=False)
-    assist = [T("アシストモード設定確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+    assist = [T("アシストモードでプロデュース開始します", 360, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
     done = [T("プロデュース完了", 360, 300), T("完了する", 360, 1150)]
     d = _regen_dialog()
     frames = [PHOTO, DETAIL, DETAIL, *[d] * 5, [], *[d] * 5, [], [*DETAIL, T("再生成しました", 360, 300)]]
@@ -389,7 +389,7 @@ def test_ok_only_notice_is_not_a_regen_dialog(monkeypatch, game, page):
     assert finish.finish_produce_end(rt) is True and rt.raw_device.taps == [(360, 1160)]
 
 
-ASSIST = [T("アシストモード設定確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
+ASSIST = [T("アシストモードでプロデュース開始します", 360, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
 OTHER_DIALOG = [T("確認", 150, 700), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)]
 
 
@@ -444,6 +444,8 @@ SELECTION = [T("アシストモード", 105, 571), T("基本情報", 93, 1082), 
         [SELECTION[0], T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],  # 框盖住全部页签，只露出标签
         [*SELECTION[:2], T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],
         [SELECTION[0], T("決定", *OK_XY)],  # 「キャンセル」没读到
+        [T("アシストモード-", 105, 571), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],  # 标签多读一个字符
+        [T("ーアシストモード", 105, 571), T("キャンセル", *CANCEL_XY), T("決定", *OK_XY)],
         [SELECTION[0]],  # 框刚弹出，字都没读到，只有按钮图认得出
     ],
 )

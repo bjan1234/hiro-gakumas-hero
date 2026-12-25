@@ -237,9 +237,11 @@ def _regen_dialog(rt, f, texts, t) -> bool:
     t["guard"]：到过回忆生成 / 详情页、还没认出下一页，这段时间确认按钮一律不点。"""
     from hiro.brain import farm
     from hiro.loop.pause_flag import hold
+    from hiro.runtime.opening import ASSIST_START_TEXT
+    from hiro.vision.textnorm import contains
 
-    # 开局确认框（「アシストモード設定確認」这类更长的字）。整段就是「アシストモード」的是选拔回忆详情页自己的标签，不算
-    assist = any("アシストモード" in s and s.replace(" ", "") != "アシストモード" for s in texts)
+    # 只认开局确认框的整句：选拔的回忆详情页自己也有「アシストモード」标签，框弹出来时常露在外面
+    assist = any(contains(s, ASSIST_START_TEXT) for s in texts)
     if photo_pick.is_memory_result(texts):
         t["guard"] = True
     elif assist or (
