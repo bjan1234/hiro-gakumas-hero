@@ -163,11 +163,11 @@ class SimScreenExamStateSource(ScreenExamStateSource):
                         motivation=state.motivation, impression=state.impression)  # fmt: skip
         if self.tracker is None and not self._build(state, memory):
             return
-        self._public_turns(self.tracker.game.env, None)
+        self._public_turns(None)
         r = self.tracker.sync(screen)
         if r.game is not None:
             self.game = r.game
-            self._public_turns(self.game.env, state)
+            self._public_turns(state)
             self.stats["tracked"] += 1
             return
         game, note = self._rebuild(state)
@@ -179,17 +179,21 @@ class SimScreenExamStateSource(ScreenExamStateSource):
             return
         self.tracker.game, self.tracker.pending = game, None
         self.game = game
-        self._public_turns(self.game.env, state)
+        self._public_turns(state)
         self.stats["rebuilt"] += 1
         logger.info("模拟器跟踪：%s 对不上（%s），按画面重建（%s）", self.label, r.reason, note)
 
-    def _public_turns(self, env, state) -> None:
+    def _public_turns(self, state) -> None:
         """已经公开的回合属性写进引擎局面：审查日程（exam.turn_types，下标 0 = 第 1 回合）整表照写；state 给了时，当前回合再按画面
         （日程没读到、或那一项读错时），和后面还没公开的同属性回合互换，三种属性的回合数不变。合成开局的顺序是随机抽的，不是这一场的。"""
         from hiro.search.turn_align import align_known_types, known_schedule
         from hiro.sim.policies import ATTR_LESSON
         from hiro.sim.track import set_turn_attrs
 
+        tracker = self.tracker
+        if tracker is None:
+            return
+        env = tracker.game.env
         bonus = (self.meta or {}).get("bonus") or {}
         if not all(bonus.get(a) for a in ATTR_LESSON) or not hasattr(env, "_sync_turns"):
             return
@@ -344,11 +348,12 @@ class SimScreenExamStateSource(ScreenExamStateSource):
     def _rebuild(self, state):
         """从最后一次对上的局面出发：推进到画面的剩余回合，手牌完全按画面设（从模拟器各区取同卡 ID 的实例），数值按画面。"""
         from hiro.sim.env import clone, fast_apply
-        from hiro.sim.track import _order_hand, def_card_id, def_upgrade
+        from hiro.sim.track import SimTracker, _order_hand, def_card_id, def_upgrade
 
         want = [(c.card_id, c.upgrade) for c in state.hand]
         self._missing = []
-        env = clone(self.tracker.game.env)
+        start = self.tracker.game.env
+        env = clone(start)
         notes: list[str] = []
         # 先执行上一步已经做了、但没和画面核对上的动作，再按画面修牌区和数值：原来从出牌之前的局面重建，这一步出牌的效果
         # （卡上挂的附魔、移到除外的卡、状态）整个丢了（任务 ② 验证 2：附魔完全一致的步只有 40%）
@@ -356,7 +361,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         remaining = state.remaining_turns
 
         def ahead() -> bool:
-            return remaining is not None and (env.ended or self.tracker.screen_remaining(env) < remaining)
+            return remaining is not None and (env.ended or SimTracker.screen_remaining(env) < remaining)
 
         if pending:
             try:
@@ -365,7 +370,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
                 if ahead() and pending.get("kind") != "end_turn":
                     # 引擎以为行动用完、已经换了回合，画面还在原来那一回合：漏了一次追加行动（效果没模拟到）。补上重推，
                     # 不然引擎从此一直比画面快一回合，末尾几回合「重建失败：ended」（12-25 本战 R1 / R2）
-                    env = clone(self.tracker.game.env)
+                    env = clone(start)
                     env.actions = env.actions + 1
                     fast_apply(env, pending)
                     notes.append("引擎少算了一次行动，补上")
