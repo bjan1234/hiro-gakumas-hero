@@ -369,6 +369,8 @@ def _plan_number(idol: str | None) -> int | None:
     if not idol:
         return None
     try:
+        from hiro.search.exam_env import PLAN_TYPES
+
         from gakumas_exam.catalog import Catalog
 
         cat = Catalog()
@@ -376,13 +378,7 @@ def _plan_number(idol: str | None) -> int | None:
             row = cat.one("IdolCard", idol.replace("i_card-skin-", "i_card-"))  # skin id（续跑 / 开局参数）也认
         finally:
             cat.db.close()
-        plan = (row or {}).get("planType") or ""
-        return {
-            "ProducePlanType_Common": 1,
-            "ProducePlanType_Plan1": 2,
-            "ProducePlanType_Plan2": 3,
-            "ProducePlanType_Plan3": 4,
-        }.get(plan)
+        return PLAN_TYPES.get((row or {}).get("planType") or "")
     except Exception:  # noqa: BLE001
         return None
 
@@ -873,8 +869,6 @@ class BenchAdvisor:
         牌组 = 执行层给的培育牌组账本；P 道具 / 支援卡 / 回忆附魔 = hiro.search.loadout.run_loadout（培育记账 + 开局编成方案）；
         倍率 / 体力 = 这一帧画面（倍率只读到当前属性时按编成的 permil_fixed，没有就是画面补齐的值）；
         场次 + 档位 = 标签（nia-mid2#audition-3）→ 主数据的试镜行（exam、audition：搜索按场次的目标要用）。拼不出返回 None。"""
-        import os
-
         from hiro.search.exam_env import ExamUnsupported, audition_row
 
         base = str(self.label or "").split("#", 1)[0].lower()
@@ -912,22 +906,14 @@ class BenchAdvisor:
                             "produce_exam_battle_npc_group_id": row["produceExamBattleNpcGroupId"]},
                       audition={k: row.get(k) for k in ("rankThreshold", "baseScore", "forceEndScore", "voteCount", "isStaticNpcScore", "number")})  # fmt: skip
         try:
-            from hiro.search.loadout import run_loadout
+            from hiro.search.loadout import current_plan, run_loadout
 
             produce_state = (
                 (getattr(getattr(self._session, "state", None), "produce", None) or {})
                 if self._session is not None
                 else {}
             )
-            plan = None
-            if os.environ.get("HIRO_FORMATION_PLAN", "").lower() != "off":
-                try:
-                    from hiro.brain.formation_plan import load
-
-                    plan = load(os.environ.get("HIRO_FORMATION_PLAN") or None)
-                except Exception as e:  # noqa: BLE001
-                    logger.info("开局编成方案读不了：%s", e)
-            run, notes = run_loadout(produce_state, plan)
+            run, notes = run_loadout(produce_state, current_plan())
             # 回忆附魔（run["skills"]）只认 H.I.F 回忆技能（触发 p_trigger-start_audition-for_hif_memory，只在 H.I.F 考试生效），
             # 初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
             items = list(run["items"])

@@ -9,6 +9,7 @@
 规则的参照实现仍是 Python 版；原生版逐函数移植 对拍。
 主数据按提交号导出成 JSON（缓存在 ~/.cache/gakumas_exam_rs/），只在第一次用时生成。
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ TABLES = ('ProduceCard', 'ProduceExamEffect', 'ProduceExamTrigger', 'ProduceCard
           'ProduceCardStatusEnchant', 'ProduceCardGrowEffect', 'ProduceCardCustomize', 'ProduceDrink', 'ProduceDrinkEffect',
           'ExamSetting', 'ProduceCardPool')
 DROP = ('produceDescriptions', 'customizeProduceDescriptions', 'playProduceDescriptions', 'playEffectProduceDescriptions')
+EXPORT = hashlib.sha256(repr((TABLES, DROP)).encode()).hexdigest()[:8]   # 导出的表一变就换缓存文件名，不会用到旧缓存
 CACHE = Path(os.environ.get('GAKUMAS_EXAM_RS_CACHE', Path.home() / '.cache/gakumas_exam_rs'))
 
 try:
@@ -34,7 +36,7 @@ def available():
 def master_path(m):
     """主数据导出成 JSON（按提交号缓存），返回路径。"""
     from .status import DEBUFF_EFFECT_TYPES, DEBUFF_STATUS_CLASSES
-    p = CACHE / f'master-{m.commit}-pool.json'   # 换了导出的表就要换名字，不然会用到旧缓存
+    p = CACHE / f'master-{m.commit}-{EXPORT}.json'
     if p.exists():
         return str(p)
     CACHE.mkdir(parents=True, exist_ok=True)

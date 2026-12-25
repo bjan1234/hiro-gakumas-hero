@@ -50,13 +50,6 @@ OUENBOU_POOL_ENV = "HIRO_SIM_OUENBOU_POOL"
 UNIQUE_ITEM_ENV = "HIRO_SIM_UNIQUE_ITEM"
 
 
-def idol_plan(idol_card_id: str | None) -> int | None:
-    """偶像卡 → 主数据流派号（2 センス / 3 ロジック / 4 アノマリー）；查不到 None（沿用模板的ロジック）。"""
-    from hiro.bench_bridge.advisor import _plan_number
-
-    return _plan_number(idol_card_id)
-
-
 def unique_item(idol_card_id: str | None) -> str | None:
     v = (os.environ.get(UNIQUE_ITEM_ENV) or "1").strip()
     if v.lower() in ("0", "off", "false", "no"):
@@ -217,9 +210,11 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         setup, notes = rv.setup_for(
             self.template or self.label, deck=deck, drinks=drinks, hp=state.hp or max_hp, max_hp=max_hp, permil=permil
         )
+        from hiro.bench_bridge.advisor import _plan_number
+
         # 任务 ②：P 道具 / 支援卡 / 回忆附魔换成这一局的（原来是模板那一局的，任务 ① 查到搜出来的未来是错的）
         run, run_notes = self._run_loadout()
-        setup = iv._with(setup, plan=idol_plan(getattr(self.profile, "idol_id", None)), **run)
+        setup = iv._with(setup, plan=_plan_number(getattr(self.profile, "idol_id", None)), **run)
         notes = list(notes) + run_notes
         self._pool_ids = set()
         if ouenbou_pool_on() and setup.fill and len(deck) < iv.OUENBOU_SIZE:
@@ -237,20 +232,10 @@ class SimScreenExamStateSource(ScreenExamStateSource):
 
     def _run_loadout(self) -> tuple[dict, list]:
         """这一局的编成（hiro.search.loadout）：P 道具来自培育记账，支援卡 / 回忆附魔来自开局编成方案（HIRO_FORMATION_PLAN=off 时没有）。"""
-        import os
-
-        from hiro.search.loadout import run_loadout
+        from hiro.search.loadout import current_plan, run_loadout
 
         produce = (getattr(self.session.state, "produce", None) or {}) if self.session is not None else {}
-        plan = None
-        if os.environ.get("HIRO_FORMATION_PLAN", "").lower() != "off":
-            try:
-                from hiro.brain.formation_plan import load
-
-                plan = load(os.environ.get("HIRO_FORMATION_PLAN") or None)
-            except Exception as e:  # noqa: BLE001
-                logger.info("开局编成方案读不了：%s", e)
-        run, notes = run_loadout(produce, plan)
+        run, notes = run_loadout(produce, current_plan())
         if not run.get("items") and (unique := unique_item(getattr(self.profile, "idol_id", None))):
             run = {**run, "items": (unique,)}
             notes = [n for n in notes if "P 道具没记账" not in n] + [
@@ -268,6 +253,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         game.memory = memory
         self.meta = getattr(exam, "meta", None)
         game.meta = self.meta
+        game.setup = setup  # 开局用的编成：大薯ki 搜索要知道开考时有哪些附魔
         return game
 
     def _new_card(self, env, cid: str, up) -> Any:

@@ -155,6 +155,7 @@ class SimGame:
         self.hide = set(hide)
         self.public_piles = public_piles
         self.memory: ExamMemory | None = None
+        self.setup: object | None = None  # 合成开局的 R2Setup（实机跟踪时有）
 
     @property
     def ended(self) -> bool:

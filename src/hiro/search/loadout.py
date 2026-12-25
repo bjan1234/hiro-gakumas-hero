@@ -10,8 +10,12 @@
 from __future__ import annotations
 
 import difflib
+import logging
+import os
 import re
 from functools import lru_cache
+
+logger = logging.getLogger("hiro.search.loadout")
 
 HIF_TRIGGER = "p_trigger-start_audition-for_hif_memory"
 
@@ -113,6 +117,20 @@ def supports_from_plan(plan: dict) -> list[dict]:
     sup = plan.get("support") or {}
     cards = list(sup.get("own") or []) + ([sup["rental"]] if sup.get("rental") else [])
     return [support_entry(m, c["support_card_id"], int(c.get("level") or 1)) for c in cards if c.get("support_card_id")]
+
+
+def current_plan() -> dict | None:
+    """这一局的开局编成方案；HIRO_FORMATION_PLAN=off / 读不了时 None。"""
+    path = os.environ.get("HIRO_FORMATION_PLAN") or ""
+    if path.lower() == "off":
+        return None
+    try:
+        from hiro.brain.formation_plan import load
+
+        return load(path or None)
+    except Exception as e:  # noqa: BLE001
+        logger.info("开局编成方案读不了：%s", e)
+        return None
 
 
 def run_loadout(produce: dict | None, plan: dict | None) -> tuple[dict, list[str]]:

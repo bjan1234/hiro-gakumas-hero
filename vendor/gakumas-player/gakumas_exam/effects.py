@@ -667,11 +667,11 @@ def _pool_search(ex, e):
     return s if s and s.get('cardPositionType') == E('ProduceCardPositionType')['RandomPool'] else None
 
 
-def _create_from_pool(ex, e):
+def _create_from_pool(ex, e, search):
     """从随机池（ProduceCardPool）随机生成卡，还没放进任何卡区。每张卡按份数展开成候选，只留共通和本流派的；
     掷随机数的次数和顺序同 GKMS 的 apply_card_create_search。"""
     from .cards import ExamCard
-    pool = ex.master.get('ProduceCardPool', _pool_search(ex, e).get('produceCardPoolId'))
+    pool = ex.master.get('ProduceCardPool', search.get('produceCardPoolId'))
     if not pool:
         ex.log('unimplemented', effect=e.get('id'))
         return []
@@ -700,8 +700,8 @@ def _create_from_pool(ex, e):
 
 def _card_create_search(ex, e, ctx):
     from .cards import ExamCard
-    if _pool_search(ex, e):
-        made = _create_from_pool(ex, e)
+    if pool := _pool_search(ex, e):
+        made = _create_from_pool(ex, e, pool)
         if e.get('pickCountType') == 2 and e['movePositionType'] == MOVE['DeckRandom']:
             # 一次补多张：插入位置都按补之前的牌堆长度掷，再从前往后放
             deck = ex.zones['deck']
@@ -740,8 +740,8 @@ def _card_duplicate(ex, e, ctx):
 
 def _force_play(with_cost):
     def run(ex, e, ctx):
-        if _pool_search(ex, e):   # 随机池里的卡直接使用：先放进手牌（不做支援强化），use_pool 再取出来打
-            for c in _create_from_pool(ex, e):
+        if pool := _pool_search(ex, e):   # 随机池里的卡直接使用：先放进手牌（不做支援强化），use_pool 再取出来打
+            for c in _create_from_pool(ex, e, pool):
                 ex.zones['hand'].append(c)
                 ex.queue.append(('call', lambda c=c: ex.use_pool(c, consume_cost=with_cost)))
             return

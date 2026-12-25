@@ -135,18 +135,18 @@ def test_plan_types_match_master_enum():
 
     enum = E("ProducePlanType")
     assert {k.removeprefix("ProducePlanType_"): v for k, v in PLAN_TYPES.items()} == {
-        k: enum[k] for k in ("Plan1", "Plan2", "Plan3")
+        k: enum[k] for k in ("Common", "Plan1", "Plan2", "Plan3")
     }
 
 
 def test_finals_opening_uses_idol_plan():
     """本战合成开局的模板是ロジック的：给了偶像流派就按它筛生成的卡。"""
+    from hiro.bench_bridge.advisor import _plan_number
     from hiro.sim import interval as iv
-    from hiro.sim.screen_source import idol_plan
 
     base = iv.R2Setup(deck=[(CARD, 0)] * 22, drinks=[], hp=30, max_hp=30, permil={"Vo": 1000, "Da": 1000, "Vi": 1000})
-    sense = iv._with(base, plan=idol_plan("i_card-atbm-3-015"))
+    sense = iv._with(base, plan=_plan_number("i_card-atbm-3-015"))
     assert base.key() != sense.key()
     assert iv._opening_cached(base.key(), base)["scalars"]["planType"] == LOGIC
     assert iv._opening_cached(sense.key(), sense)["scalars"]["planType"] == sense.plan
-    assert idol_plan(None) is None
+    assert _plan_number(None) is None

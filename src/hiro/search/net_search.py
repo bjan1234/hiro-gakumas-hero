@@ -157,7 +157,7 @@ def fired_at_start(items, enchants=(), skills=()) -> list[str]:
     from hiro.sim.engine import master_commit
 
     from gakumas_exam.master import shared
-    from gakumas_exam.setup import item_enchants, permanent_enchants
+    from gakumas_exam.setup import item_enchants, permanent_enchants, skill_enchants
 
     m = shared(master_commit())
     rows = []
@@ -171,12 +171,8 @@ def fired_at_start(items, enchants=(), skills=()) -> list[str]:
             rows.append(m.enchant(eid))
         except Exception as e:  # noqa: BLE001
             logger.info("开考附魔 %s 查不到：%s", eid, e)
-    skill_rows = {r["id"]: r for r in m.table("ProduceSkill") if r["id"] in set(skills)} if skills else {}
-    for sk in skill_rows.values():
-        for k in ("produceEffectId1", "produceEffectId2", "produceEffectId3"):
-            pe = m.get("ProduceEffect", sk[k]) if sk.get(k) else None
-            if pe and pe.get("produceEffectType") == 60 and pe.get("produceExamStatusEnchantId"):
-                rows.append(m.enchant(pe["produceExamStatusEnchantId"]))
+    for sk in skills or ():
+        rows += skill_enchants(m, sk)
     out = []
     for r in rows:
         trig = m.trigger(r["produceExamTriggerId"]) or {}
@@ -194,16 +190,22 @@ class _Board:
 
     __slots__ = ("exam", "fired", "played", "rx", "turn", "view")
 
-    def __init__(self, rx, exam: dict, fired: list, played: list):
-        self.rx, self.exam, self.fired = rx, exam, fired
-        self.turn, self.played, self.view = int(rx.current_turn), list(played), None
+    def __init__(self, rx, job: dict):
+        """job：exam、fired、played（None = 按引擎记录）。"""
+        self.rx, self.exam, self.fired = rx, job["exam"], job["fired"]
+        self.turn, self.view = int(rx.current_turn), None
+        self.played: list | None = None if job["played"] is None else list(job["played"])
 
     def obs(self) -> dict:
         if self.view is None:
             from hiro.bench_bridge.uiobs import from_engine
 
             st = json.loads(self.rx.export_json())
-            o = from_engine(st, self.exam, self.rx.legal_actions(), customize_ids=_W.customize, played=self.played)
+            o = from_engine(
+                st, self.exam, self.rx.legal_actions(), customize_ids=_W.customize, played=self.played or ()
+            )
+            if self.played is None:
+                self.played = list(o["played"])
             have = {e[0] for e in o["ench"]}
             o["ench"] = [[e, -1, -1] for e in self.fired if e not in have] + o["ench"]
             self.view = o
@@ -217,7 +219,7 @@ class _Board:
         self.view = None
         if int(self.rx.current_turn) != self.turn:
             self.turn, self.played = int(self.rx.current_turn), []
-        elif card is not None:
+        elif card is not None and self.played is not None:
             self.played.append({k: v for k, v in card.items() if k != "p"})
 
     def ready(self) -> bool:
@@ -288,22 +290,9 @@ def _ping() -> str:
 
 def _logits(boards: list[_Board]) -> list[list[float]]:
     """一批局面一起算，返回每个局面各合法动作的 logit。"""
-    import numpy as np
+    from hiro.bench_bridge.hif_model import batch_logits
 
-    pol = _W.policy
-    obs = [b.obs() for b in boards]
-    xs = [pol.encode(o, pol.f) for o in obs]
-    feed = {}
-    for k in pol.inputs:
-        arr = [x[k] for x in xs]
-        shape = [max(a.shape[d] for a in arr) for d in range(1, arr[0].ndim)]
-        # 补齐：a_tok 的 −2 是「没有对应的牌」，其余补 0（掩码也是 0）
-        y = np.full([len(arr), *shape], -2 if k == "a_tok" else 0, arr[0].dtype)
-        for i, a in enumerate(arr):
-            y[(i, *(slice(0, n) for n in a.shape[1:]))] = a[0]
-        feed[k] = y
-    out = pol.sess.run(["logit"], feed)[0]
-    return [[float(v) for v in row[: len(o["legal"])]] for row, o in zip(out, obs)]
+    return batch_logits(_W.policy, [b.obs() for b in boards])
 
 
 def _load(job: dict):
@@ -316,7 +305,7 @@ def _load(job: dict):
 
 def _root(job: dict) -> dict:
     """薯ki 对当前局面的看法。"""
-    b = _Board(_load(job).clone(), job["exam"], job["fired"], job["played"])
+    b = _Board(_load(job).clone(), job)
     return {"logits": _logits([b])[0], "obs": {k: b.obs()[k] for k in ("hand", "drinks", "legal")}}
 
 
@@ -325,7 +314,7 @@ def _play_world(job: dict, acts: list, seed: int) -> list[float] | None:
     world = _W.rs.sample_world(_load(job), 0, job["free"], seed)
     boards = []
     for a in acts:
-        b = _Board(world.clone(), job["exam"], job["fired"], job["played"])
+        b = _Board(world.clone(), job)
         b.step(a)
         boards.append(b)
     live = [b for b in boards if b.ready()]
@@ -354,7 +343,7 @@ class NetSearch:
         self.pool: ProcessPoolExecutor | None = None
         self.warm: list[Future] = []
         self.token = 0
-        self.master = ""
+        self.master = self.model = ""
         self._cancel: Any = None
 
     def start(self) -> None:
@@ -369,11 +358,12 @@ class NetSearch:
         from gakumas_exam.native import master_path
 
         self.master = master_path(shared(master_commit()))
-        model = str(hif_model.ensure_model(download=False))
+        if not self.model:  # 核对 sha256 要约 0.3 秒，一个进程里只做一次
+            self.model = str(hif_model.ensure_model(download=False))
         mp = multiprocessing.get_context("spawn")
         self._cancel = mp.Value("q", 0)
         self.token = 0
-        self.pool = ProcessPoolExecutor(self.workers, mp, _init, (model, str(ensure_master()), self._cancel))
+        self.pool = ProcessPoolExecutor(self.workers, mp, _init, (self.model, str(ensure_master()), self._cancel))
         self.warm = [self.pool.submit(_ping) for _ in range(self.workers)]
 
     def close(self) -> None:
@@ -396,7 +386,7 @@ class NetSearch:
         rounds: tuple = ROUNDS,
     ) -> dict:
         """rx：和画面对齐过的引擎局面；free：属性还没公开的回合下标；allowed：画面上能做的动作（没给就不限）；
-        played：这回合已经打出的牌（没给就按引擎记录）。
+        played：这回合已经打出的牌（没给就按引擎记录）；seed：场次名（回合 / 已出牌数 / 饮料数自己加上）。
 
         → {best, net（薯ki首选）, votes: [[动作, 世界数, 平均终局分]…]（选中的在最前）, worlds, seconds, cut, note}。"""
         t0 = time.monotonic()
@@ -416,31 +406,24 @@ class NetSearch:
                 done, late = wait(self.warm, timeout=max(0.0, end - time.monotonic()), return_when=FIRST_EXCEPTION)
                 bad = next((f.result() for f in done if f.result()), "")
                 if bad:
+                    self.close()  # 下一步重新起
                     raise NetSearchError(f"搜索进程加载失败：{bad}")
                 if late:
                     raise NetSearchError(f"搜索进程 {seconds:.0f} 秒还没准备好")
                 self.warm = []
-            return self._decide(base, legal, free, exam, seed, fired or [], played, t0, end, rounds)
+            self.token += 1
+            job = {"key": f"{id(self)}/{self.token}", "token": self.token, "master": self.master, "state": base.export_json(),
+                   "free": list(free), "exam": {k: exam.get(k) for k in ("produce", "step", "plan", "idol", "crit")},
+                   "fired": list(fired or []), "played": played}  # fmt: skip
+            seed = f"net/{seed}/{int(base.current_turn)}/{int(base.turn_card_play_count)}/{len(base.drinks)}"
+            return self._decide(job, legal, seed, t0, end, rounds)
         except BrokenProcessPool as e:
             self.close()  # 下一步重新起
             raise NetSearchError(f"搜索进程退出了（{e}）") from e
-        except NetSearchError:
-            if self.warm:  # 没起来的不留着，下一步重新起
-                late = [f for f in self.warm if not f.done()]
-                if not late:
-                    self.close()
-            raise
 
-    def _decide(self, base, legal, free, exam, seed, fired, played, t0, end, rounds) -> dict:
+    def _decide(self, job, legal, seed, t0, end, rounds) -> dict:
         pool = self.pool
         assert pool is not None
-        self.token += 1
-        state = base.export_json()
-        if played is None:
-            played = _log_specs(json.loads(state))
-        exam = {k: exam.get(k) for k in ("produce", "step", "plan", "idol", "crit")}
-        job = {"key": f"{id(self)}/{self.token}", "token": self.token, "master": self.master, "state": state, "free": list(free),
-               "exam": exam, "fired": list(fired), "played": list(played)}  # fmt: skip
         try:
             left = max(0.0, end - time.monotonic())
             fut = pool.submit(_root, job)
@@ -452,7 +435,7 @@ class NetSearch:
             cand = candidates(root["obs"], legal, p)
             if len(cand) == 1:
                 return self._result(t0, legal[cand[0]], legal[cand[0]], [], 0, False)
-            r = random.Random(f"net/{seed}")
+            r = random.Random(seed)
             seeds = [r.getrandbits(48) for _ in range(sum(rounds))]
 
             def play_round(alive, worlds):
@@ -474,9 +457,7 @@ class NetSearch:
         order = [best] + sorted((i for i in cand if i != best), key=lambda i: -(st["diff"].get(i, (0.0, 0))[0]))
         votes = [[legal[i], len(vals[i]), sum(map(math.exp, vals[i])) / max(1, len(vals[i]))] for i in order if vals[i]]
         out = self._result(t0, legal[best], legal[g], votes, len(vals[g]), st["cut"])
-        out["p"] = round(p[g], 3)
         if best != g:
-            out["gain"] = [round(x, 4) for x in st["diff"][best]]
             out["note"] += f"，改掉薯ki的首选（终局分平均多 {math.expm1(st['diff'][best][0]):+.1%}）"
         return out
 
@@ -488,19 +469,6 @@ class NetSearch:
             how = f"{worlds} 个世界、比了 {len(votes)} 手" + ("，到时限提前停" if cut else "")
         return {"best": best, "net": net, "votes": votes, "worlds": worlds, "seconds": round(secs, 2), "cut": cut,
                 "note": f"{TITLE}搜索（{how}、{secs:.1f}s）"}  # fmt: skip
-
-
-def _log_specs(state: dict) -> list[dict]:
-    """引擎记录的这回合打出的牌。"""
-    from hiro.bench_bridge.advisor import _customize_ids
-    from hiro.bench_bridge.uiobs import card_spec
-
-    n = int(state.get("turn_card_play_count") or 0)
-    log = (state.get("play_log") or [])[-n:] if n else []
-    if not log:
-        return []
-    cz = _customize_ids()
-    return [card_spec(state["cards"][i], cz) for i in log]
 
 
 _shared: NetSearch | None = None

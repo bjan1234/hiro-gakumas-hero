@@ -186,9 +186,9 @@ impl Exam {
 
     /// 从随机池（ProduceCardPool）随机生成卡，还没放进任何卡区。每张卡按份数展开成候选，只留共通和本流派的；
     /// 掷随机数的次数和顺序同 GKMS 的 apply_card_create_search。
-    fn create_from_pool(&mut self, e: &EffectRow) -> Vec<CardId> {
+    fn create_from_pool(&mut self, e: &EffectRow, search: &SearchRow) -> Vec<CardId> {
         let m = self.m.clone();
-        let Some(pool) = self.pool_search(e).and_then(|s| m.card_pools.get(&s.pool)) else {
+        let Some(pool) = m.card_pools.get(&search.pool) else {
             self.unimplemented += 1; // 主数据里没有这个池：别悄悄什么都不做
             return vec![];
         };
@@ -212,7 +212,7 @@ impl Exam {
         let n = (self.rng.integer(lo, hi + 1) as usize).min(cand.len());
         let mut chosen: Vec<usize>;
         if shortage && e.move_pos == mv::DeckRandom {
-            let mut key: Vec<(i64, usize)> = order.iter().map(|x| (self.rng.signed(), x.1)).enumerate().map(|(j, (k, _))| (k, j)).collect();
+            let mut key: Vec<(i64, usize)> = (0..order.len()).map(|j| (self.rng.signed(), j)).collect();
             key.sort();
             chosen = key[..n].iter().map(|x| order[x.1].1).collect();
             chosen.sort();
@@ -739,7 +739,8 @@ impl Exam {
             et::ExamFullPowerPointReduce => self.status.consume_value(cls::FullPowerPointStatusEffect, e.v1),
             // ---- 卡
             et::ExamCardCreateSearch if self.pool_search(e).is_some() => {
-                let made = self.create_from_pool(e);
+                let Some(pool) = self.pool_search(e) else { return };
+                let made = self.create_from_pool(e, &pool);
                 if e.pick_count_type == 2 && e.move_pos == mv::DeckRandom {
                     // 一次补多张：插入位置都按补之前的牌堆长度掷，再从前往后放
                     let n = self.deck.len() as i64;
@@ -783,9 +784,9 @@ impl Exam {
             }
             et::ExamForcePlayCardSearch | et::ExamForcePlayCardSearchWithCost => {
                 let with_cost = t == et::ExamForcePlayCardSearchWithCost;
-                if self.pool_search(e).is_some() {
+                if let Some(pool) = self.pool_search(e) {
                     // 随机池里的卡直接使用：先放进手牌（不做支援强化），use_pool 再取出来打
-                    for c in self.create_from_pool(e) {
+                    for c in self.create_from_pool(e, &pool) {
                         self.hand.push(c);
                         self.queue.push_back(Cmd::UsePool(c, with_cost));
                     }

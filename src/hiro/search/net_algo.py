@@ -14,7 +14,6 @@ class ExamNetSearch(ExamGnrpa):
 
     def begin(self, ctx):
         super().begin(ctx)
-        self.steps = 0
         self.fired = net_search.fired_at_start(
             self.lo.get("produce_item_ids"), self.lo.get("start_enchant_ids"), self.lo.get("skills") or ()
         )
@@ -22,12 +21,11 @@ class ExamNetSearch(ExamGnrpa):
 
     def _search(self, ctx, free, secs):
         obs = ctx.obs
-        self.steps += 1
         r = net_search.shared_search().decide(
             self.rx,
             free,
             obs["exam"],
-            seed=f"{self.lo.get('round')}/{obs['exam'].get('turn')}/{self.steps}",
+            seed=str(self.lo.get("round")),
             allowed={tuple(a) for a in obs.get("legal") or []},
             fired=self.fired,
             played=obs.get("played") or [],

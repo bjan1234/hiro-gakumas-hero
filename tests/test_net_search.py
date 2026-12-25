@@ -222,7 +222,7 @@ def test_worker_load_error_is_reported(rx, search):
 
 @pytest.mark.sim_master
 def test_played_cards_follow_the_turn(rx, search):
-    b = N._Board(rx.clone(), EXAM, ["x-enc"], [{"id": "seen", "u": 1}])
+    b = N._Board(rx.clone(), {"exam": EXAM, "fired": ["x-enc"], "played": [{"id": "seen", "u": 1}]})
     assert b.obs()["ench"][0] == ["x-enc", -1, -1] and b.obs()["played"] == [{"id": "seen", "u": 1}]
     card = {k: v for k, v in b.obs()["hand"][0].items() if k != "p"}
     turn = b.turn
@@ -231,6 +231,17 @@ def test_played_cards_follow_the_turn(rx, search):
         assert b.played == [{"id": "seen", "u": 1}, card]
         b.step(("end",))
     assert b.turn > turn and b.played == []
+
+
+@pytest.mark.sim_master
+def test_played_cards_from_engine_log(rx):
+    """本战没有画面上的「已打出」：按引擎记录取，和画面给的一样往下记。"""
+    b = N._Board(rx.clone(), {"exam": EXAM, "fired": [], "played": None})
+    card = {k: v for k, v in b.obs()["hand"][0].items() if k != "p"}
+    turn = b.turn
+    b.step(("play", 0))
+    if b.turn == turn:
+        assert b.played == [card] == N._Board(b.rx.clone(), {"exam": EXAM, "fired": [], "played": None}).obs()["played"]
 
 
 @pytest.mark.sim_master
@@ -312,12 +323,15 @@ def _advisor(monkeypatch, out, on=True):
     return a, fake
 
 
+SETUP = SimpleNamespace(items=("pitem_02-3-269-0",), skills=())
+
+
 def _screen(rx):
     ids = [rx.card_info(g)[0] for g in rx.zone("hand")]
     legal = [Action.play_card(int(a[1])) for a in rx.legal_actions() if a[0] == "play"] + [Action.skip()]
     hand = [SimpleNamespace(slot=i, card_id=c, name=c, upgrade=0, available=True) for i, c in enumerate(ids)]
     return SimpleNamespace(
-        hand=hand, drinks=[], sim_game=SimpleNamespace(env=SimpleNamespace(rx=rx)), sim_exact_exam=True
+        hand=hand, drinks=[], sim_game=SimpleNamespace(env=SimpleNamespace(rx=rx), setup=SETUP), sim_exact_exam=True
     ), legal
 
 
@@ -328,8 +342,9 @@ def test_finals_use_net_search(rx, hif_model_ok, monkeypatch):
     d = a.decide(state, SimpleNamespace(turn=1), None, legal)
     assert fake.started == 1 and d.source == "search" and d.action.legal_key() == "play:0"
     assert "大薯ki" in d.reason and "薯ki 首选 结束回合" in d.reason and "GNRPA" not in d.reason
-    free, exam, _ = fake.calls[0]
+    free, exam, kw = fake.calls[0]
     assert free == _free(rx) and exam["produce"] == "produce-008" and exam["plan"] == 3
+    assert kw["fired"] == ["enchant-p_item_effect_02-3-269-0-enc01"]  # 引擎开局用的编成里的応援棒
 
 
 @pytest.mark.sim_master
@@ -354,7 +369,7 @@ def test_qualifier_algo_passes_screen_and_reports(hif_model_ok, monkeypatch):
     fake = _Fake(OUT)
     monkeypatch.setattr(N, "shared_search", lambda: fake)
     algo = ExamNetSearch.__new__(ExamNetSearch)
-    algo.rx, algo.steps, algo.lo, algo.fired = object(), 0, {"round": "final"}, ["e"]
+    algo.rx, algo.lo, algo.fired = object(), {"round": "final"}, ["e"]
     obs = {"exam": {"turn": 2}, "legal": [["play", 0], ["end"]], "played": [{"id": "a", "u": 0}]}
     r = algo._search(SimpleNamespace(obs=obs), [3, 4], 5.0)
     assert r["best"] == ("play", 0) and r["meta"]["score_quantiles"] == {"50%": 200000}
