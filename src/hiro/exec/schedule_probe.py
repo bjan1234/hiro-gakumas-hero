@@ -314,17 +314,18 @@ def apply_panel(panel: dict | None, session, memory) -> None:
     st.exam = {**(st.exam or {}), **ex}
 
 
-def forget_panel(session) -> None:
-    """新的一场开始（含同一场再挑戦）：上一场的日程面板作废，没探测到新的就当不知道。"""
+def forget_panel(session) -> bool:
+    """新的一场开始（含同一场再挑戦）：上一场的日程面板作废，没探测到新的就当不知道。返回有没有作废掉一份（有就该重新探测）。"""
     st = getattr(session, "state", None)
     es = getattr(st, "exam_session", None)
     old = getattr(es, "panel", None)
     if st is None or es is None or not old:
-        return
+        return False
     es.panel = None
     st.exam = {k: v for k, v in (st.exam or {}).items() if k not in old}
     for k in old:
         st.sources.pop(f"exam.{k}", None)
+    return True
 
 
 def _report(out: dict, exam: str, note) -> None:

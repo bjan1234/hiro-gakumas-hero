@@ -382,6 +382,47 @@ def test_extra_turns_follow_the_last_turn():
     assert {t["lesson"] for t in env.turns[last:]} == {LESSONS[other]}
 
 
+def _reenter(*, turn=None, skip=0):
+    """打过「私がスター」之后重进同一场：跟踪新建，日程（整场，不含追加回合）和记忆留着。返回 (新的源, 真局面, 重进那一步的画面)。"""
+    deck, truth = _truth()
+    back = {v: k for k, v in LESSONS.items()}
+    sched = [back[x] for x in _attrs(truth)]
+    _follow(_source(deck), truth, copy.deepcopy(truth.memory), prefer=(STAR,), steps=7 + skip)
+    assert truth.env.extra_turns_added == 1 and not truth.ended
+    src = _source(deck, {"turn_types": sched})
+    mem = copy.deepcopy(truth.memory)
+    mem.turn = truth.env.turn + 1 if turn is None else turn
+    state = truth.state()
+    state.attr = back[_attrs(truth)[truth.env.turn]]
+    src._sync(state, mem)
+    return src, truth, state
+
+
+def test_reenter_after_an_extra_turn_keeps_the_schedule_aligned():
+    """重进时引擎从没有追加回合的开局往后推，比真实回合号少 1：日程要错开套，不能整体错一回合。"""
+    src, truth, state = _reenter()
+    env = src.game.env
+    assert len(env.turns) - env.turn == state.remaining_turns
+    assert _attrs(src.game)[env.turn :] == _attrs(truth)[truth.env.turn :]
+    assert set(range(env.turn, len(env.turns))) <= set(env.known_turns)
+
+
+def test_reenter_without_turn_count_trusts_only_the_current_turn():
+    """重进时回合数也丢了（新的记忆从 1 数）：对不齐日程，只信画面上的当前回合，其余当没公开。"""
+    src, truth, _ = _reenter(turn=1)
+    env = src.game.env
+    assert _attrs(src.game)[env.turn] == _attrs(truth)[truth.env.turn]
+    assert set(env.known_turns) == {env.turn}
+
+
+def test_reenter_late_reaches_the_screen_turn():
+    """重进时离开局超过 6 回合：重建要一直推到画面的回合，不能停在半路。"""
+    src, truth, state = _reenter(skip=8)
+    assert truth.env.turn > 7  # 引擎（没有追加回合）要往后推 7 回合以上
+    env = src.game.env
+    assert len(env.turns) - env.turn == state.remaining_turns
+
+
 def test_preview_worlds_keep_known_turns():
     """预演的随机世界只打乱没公开的回合：日程已知时顺序不动。"""
     import random

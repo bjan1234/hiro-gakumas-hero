@@ -179,6 +179,15 @@ class SearchAdvisor(BenchAdvisor):
         d.warnings = list(d.warnings) + [f"搜索没用上，退回 bench 中转层：{why}"]
         return d
 
+    def _start(self, env, rx) -> tuple[Any, list[int]]:
+        """搜索的起点局面和还没公开的回合下标。画面跟踪的局面（有 env.known_turns）已经按日程 / 画面对齐过回合属性，照用；
+        别的来源（模拟器）没有对齐过，按读到的审查日程套。"""
+        known = getattr(env, "known_turns", None)
+        if known is not None:
+            return rx.clone(), [i for i in free_turns(rx) if i not in known]
+        sched = known_schedule(getattr(self, "_session", None))
+        return apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
+
     def decide(self, state: Any, memory: Any, previews, legal: list[Action]) -> Decision:
         own = getattr(self, "round_algo", None)
         if own is not None and own is not getattr(self, "algo", None):
@@ -207,8 +216,7 @@ class SearchAdvisor(BenchAdvisor):
                 hash((self.label, getattr(self, "round_no", 0), int(rx.current_turn), int(rx.turn_card_play_count)))
                 & 0xFFFFFFFF
             )
-            sched = known_schedule(getattr(self, "_session", None))
-            start, free = apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
+            start, free = self._start(game.env, rx)
             if self.net:
                 r = self._net_search(start, free, getattr(game, "setup", None))
             else:

@@ -180,6 +180,27 @@ def test_known_schedule_switch_reads_session_exam(adv, monkeypatch):
     assert seen["types"] == [2] * 12 and seen["free"] == []
 
 
+def test_search_uses_the_tracked_turns_as_they_are(adv, monkeypatch):
+    """画面跟踪已经把日程对齐到引擎回合（env.known_turns）：搜索照用，不再按下标套一遍（重进后会错一回合、盖掉画面的当前回合）。"""
+    from hiro.search import advisor as sa
+
+    adv._session = SimpleNamespace(state=SimpleNamespace(exam={"turn_types": ["Da"] * 12}))
+    seen = {}
+    real = adv.rs.search
+
+    def spy(rx, prefix, free, **kw):
+        seen.update(types=list(rx.turn_types), free=list(free))
+        return real(rx, prefix, free, **kw)
+
+    monkeypatch.setattr(adv, "rs", SimpleNamespace(search=spy))
+    game = _game()
+    game.env.known_turns = frozenset({0, 1, 2})
+    state, legal = _screen(game)
+    adv.decide(state, SimpleNamespace(turn=1), None, legal)
+    assert seen["types"] == list(game.env.rx.turn_types)
+    assert seen["free"] == [i for i in sa.free_turns(game.env.rx) if i > 2]
+
+
 def test_single_realign_step_after_search_is_not_counted(adv, monkeypatch, tmp_path):
     """复审 #1（12-06 任务 576b）：搜过之后，审查日程改回合属性那一步单独「没对齐」、下一步接着搜，是正常的重新对齐，不记；
     连着两步以上都没对齐（12-04 5cc5、12-08 61b5 场尾跟踪丢了）才记，每一步都算。"""
