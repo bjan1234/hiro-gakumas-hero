@@ -50,6 +50,13 @@ OUENBOU_POOL_ENV = "HIRO_SIM_OUENBOU_POOL"
 UNIQUE_ITEM_ENV = "HIRO_SIM_UNIQUE_ITEM"
 
 
+def idol_plan(idol_card_id: str | None) -> int | None:
+    """偶像卡 → 主数据流派号（2 センス / 3 ロジック / 4 アノマリー）；查不到 None（沿用模板的ロジック）。"""
+    from hiro.bench_bridge.advisor import _plan_number
+
+    return _plan_number(idol_card_id)
+
+
 def unique_item(idol_card_id: str | None) -> str | None:
     v = (os.environ.get(UNIQUE_ITEM_ENV) or "1").strip()
     if v.lower() in ("0", "off", "false", "no"):
@@ -212,7 +219,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         )
         # 任务 ②：P 道具 / 支援卡 / 回忆附魔换成这一局的（原来是模板那一局的，任务 ① 查到搜出来的未来是错的）
         run, run_notes = self._run_loadout()
-        setup = iv._with(setup, **run)
+        setup = iv._with(setup, plan=idol_plan(getattr(self.profile, "idol_id", None)), **run)
         notes = list(notes) + run_notes
         self._pool_ids = set()
         if ouenbou_pool_on() and setup.fill and len(deck) < iv.OUENBOU_SIZE:
