@@ -415,3 +415,47 @@ def test_qualifier_algo_passes_screen_and_reports(hif_model_ok, monkeypatch):
     _, _, kw = fake.calls[0]
     assert kw["allowed"] == {("play", 0), ("end",)} and kw["played"] == obs["played"] and kw["fired"] == ["e"]
     assert json.dumps(r["meta"], ensure_ascii=False)
+
+
+def test_qualifier_starts_workers_at_exam_start_and_closes_after(hif_model_ok, monkeypatch):
+    """选拔：开考就起搜索进程（不占第一步的 15 秒），考完关掉；没选搜索的场次不起。"""
+    from types import MethodType
+
+    from hiro.bench_bridge import advisor as A
+    from hiro.brain.state import CAMPUS_HIRO
+
+    fake = _Fake(OUT)
+    _real_load = A.load_algo
+    monkeypatch.setattr(N, "shared_search", lambda: fake)
+    monkeypatch.setattr(N, "_shared", fake)
+    closed = []
+    fake.close = MethodType(lambda self: closed.append(1), fake)
+    monkeypatch.setenv(N.ENV, "net")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "final")
+    monkeypatch.setenv("HIRO_BENCH_ADVISOR", "1")
+    monkeypatch.setattr(A, "load_algo", lambda spec: _real_load(spec) if spec == A.HIF_NET_ALGO else SimpleNamespace())
+    a = A.BenchAdvisor(CAMPUS_HIRO)
+    a.on_round_start(1, {"exam": "qualify-1"})
+    assert fake.started == 0
+    a.on_round_start(3, {"exam": "qualify-3"})
+    assert fake.started == 1 and a.round_name == "ExamNetSearch"
+    a.on_round_end(None)
+    assert closed
+
+
+def test_no_workers_without_rust_engine(hif_model_ok, monkeypatch):
+    a, fake = _advisor(monkeypatch, OUT)
+    assert fake.started == 1
+    a.rs = None
+    a.on_round_start(2, {"exam": "r2", "idol": "i_card-shro-3-007", "deck": [list(c) for c in DECK]})
+    assert fake.started == 1 and not a.net
+
+
+def test_load_failure_is_forgotten_after_the_exam(monkeypatch):
+    s = N.NetSearch(1)
+    s.failed = "ImportError"
+    monkeypatch.setattr(N, "_shared", s)
+    N.prepare()  # 起不来只记日志，不影响开考
+    assert s.pool is None
+    N.close()
+    assert not s.failed

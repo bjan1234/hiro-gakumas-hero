@@ -274,7 +274,7 @@ def _init(model: str, master: str, cancel) -> None:
         import hiro.sim  # noqa: F401  引擎路径
         from hiro.bench_bridge.advisor import _customize_ids
 
-        import gakumas_exam_rs
+        import gakumas_exam_rs  # type: ignore[import-not-found]
         from gkms_uinet import Policy  # type: ignore[import-not-found]
 
         _W.rs, _W.cancel, _W.customize = gakumas_exam_rs, cancel, _customize_ids()

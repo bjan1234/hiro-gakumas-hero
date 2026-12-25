@@ -86,7 +86,7 @@ def ensure_model(download: bool = True, *, pinned: bool = False, limit: float | 
 
 def batch_logits(policy: Any, obs: list[dict]) -> list[list[float]]:
     """gkms_uinet 的 Policy 一次算一批 UIObs，返回每个局面各合法动作的 logit。"""
-    import numpy as np
+    import numpy as np  # type: ignore[import-not-found]
 
     xs = [policy.encode(o, policy.f) for o in obs]
     feed = {}
