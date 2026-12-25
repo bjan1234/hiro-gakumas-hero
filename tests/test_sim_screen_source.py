@@ -510,7 +510,7 @@ def test_first_remaining_misread_keeps_the_schedule(wrong):
     assert set(src.game.env.known_turns) >= set(range(src.game.env.turn, len(sched)))
 
 
-def test_reenter_with_an_undercounted_turn_drops_the_schedule():
+def test_reenter_with_an_undercounted_turn_holds_back_the_schedule():
     """追加回合和换回合落在同一次读数间隔里（剩余 8 → 8），记忆少数一回合，之后重进：日程错开一格；和画面对不上时先不用。"""
     src, truth, state = _reenter()
     back = {v: k for k, v in LESSONS.items()}
