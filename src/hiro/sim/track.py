@@ -215,6 +215,9 @@ def set_turn_attrs(env, bonus: dict, attrs: dict[int, str], *, public: bool = Tr
     """把已经公开的回合属性写进引擎局面。attrs：{env.turns 下标: Vo / Da / Vi}；bonus：三属性倍率（meta["bonus"]）。
     public：记进 env.known_turns，预演的随机世界（hiro.sim.policies.determinize）不再打乱它们。"""
     changed = False
+    last = len(env.turn_attributes) - 1
+    if last in attrs:  # 追加回合沿用最后一回合的属性（打出追加回合时照抄的是改之前的）
+        attrs = {**dict.fromkeys(range(last + 1, len(env.turns)), attrs[last]), **attrs}
     for i, a in attrs.items():
         lesson = ATTR_LESSON[a]
         if i < len(env.turns) and env.turns[i].get("lesson") != lesson:

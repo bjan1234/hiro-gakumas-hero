@@ -196,9 +196,9 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         known = align_known_types(known_schedule(self.session), len(env.turn_attributes), actual=True) or []
         attrs = {i: a for i, a in enumerate(known) if a in ATTR_LESSON}
         cur, seen = env.turn, getattr(state, "attr", None)
-        if seen in ATTR_LESSON and cur < len(env.turn_attributes):
+        if seen in ATTR_LESSON and cur < len(env.turns):
             attrs[cur] = seen
-            old = env.turn_attributes[cur]
+            old = env.turn_attributes[cur] if cur < len(env.turn_attributes) else seen
             if old != seen and cur not in getattr(env, "known_turns", ()):
                 public = set(attrs) | set(getattr(env, "known_turns", ()))
                 later = range(cur + 1, len(env.turn_attributes))

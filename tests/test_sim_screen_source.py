@@ -366,6 +366,22 @@ def test_without_schedule_the_current_turn_follows_the_screen(monkeypatch):
     assert Counter(_attrs(src.game)) == before
 
 
+def test_extra_turns_follow_the_last_turn():
+    """追加回合沿用最后一回合的属性：打出追加回合之后才知道最后一回合是什么时，追加的那几项也要跟着改（12-25 R1 / R2 重放末回合）。"""
+    from hiro.sim.track import set_turn_attrs
+
+    deck, truth = _truth()
+    src = _source(deck)
+    _follow(src, truth, copy.deepcopy(truth.memory), prefer=(STAR,), steps=8)
+    env = src.game.env
+    last = len(env.turn_attributes) - 1
+    assert len(env.turns) > last + 1  # 已经追加过回合
+    now = env.turns[last]["lesson"]
+    other = next(a for a, x in LESSONS.items() if x != now)
+    set_turn_attrs(env, src.meta["bonus"], {last: other})
+    assert {t["lesson"] for t in env.turns[last:]} == {LESSONS[other]}
+
+
 def test_preview_worlds_keep_known_turns():
     """预演的随机世界只打乱没公开的回合：日程已知时顺序不动。"""
     import random
