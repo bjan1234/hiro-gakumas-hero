@@ -21,6 +21,7 @@ from typing import Any
 from hiro import outcome
 from hiro.bench_bridge.advisor import BenchAdvisor
 from hiro.contracts import Action, Candidate, Decision
+from hiro.search import net_search
 
 logger = logging.getLogger("hiro.search")
 
@@ -125,6 +126,8 @@ class SearchAdvisor(BenchAdvisor):
         self.round_degraded = False  # 这场记过降级没有（一步都没搜成时，结束补记一条）
         self.unaligned = 0  # 搜过之后连着几步没对齐（1 步是审查日程改回合属性的正常重新对齐，2 步起才算跟踪丢了）
         self.search_stats = {"search": 0, "fallback": 0}
+        self.net = False  # 这场用大薯ki 搜索（on_round_start 定）
+        self.steps, self.fired = 0, []
         if self.rs is None:
             logger.warning("考试出牌搜索不可用（%s），用 bench 中转层", NO_RS)
 
@@ -140,6 +143,12 @@ class SearchAdvisor(BenchAdvisor):
         self.round_degraded = False
         self.unaligned = 0
         self.round_no = round_no
+        self.steps = 0
+        self.fired = []
+        # 这场用哪个搜索：缺省 GNRPA；HIRO_HIF_SEARCH=net 时用大薯ki（选拔那边由 exam_search_algo_spec 选）
+        self.net = self.search_expected and net_search.wanted()
+        if self.net:
+            self._start_net()
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, self.search_stats["search"], self.search_stats["fallback"],  # 不算降级：每步退回在 _back 记
@@ -149,7 +158,33 @@ class SearchAdvisor(BenchAdvisor):
             # 每步都在等对齐（不逐步记），结果一整场一步都没搜成：补记一条（审查 #3）
             outcome.degraded("出牌搜索", f"这一场一步都没搜成（{NOT_ALIGNED}）", fallback="bench 中转层（UINet）",
                              where=self.label or None)  # fmt: skip
+        net_search.close()  # 培育期间不留着搜索进程占内存，下一场再起
         super().on_round_end(result)
+
+    def _start_net(self) -> None:
+        """开考时先把搜索进程起好；起不来不影响开考，出牌时再报。"""
+        from hiro.search.loadout import run_loadout
+
+        try:
+            plan = None
+            if os.environ.get("HIRO_FORMATION_PLAN", "").lower() != "off":
+                from hiro.brain.formation_plan import load
+
+                plan = load(os.environ.get("HIRO_FORMATION_PLAN") or None)
+            run, _ = run_loadout(self._produce_state(), plan)
+            self.fired = net_search.fired_at_start(run["items"], skills=run["skills"])
+        except Exception as e:  # noqa: BLE001  只少一点信息（开考时已经用掉的附魔）
+            logger.info("开考时发动过的附魔查不到：%s: %s", type(e).__name__, e)
+        try:
+            net_search.shared_search().start()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("%s 的搜索进程没起来：%s: %s", net_search.TITLE, type(e).__name__, e)
+
+    def _net_search(self, rx, free: list[int]) -> dict:
+        self.steps += 1
+        return net_search.shared_search().decide(
+            rx, free, self.exam, seed=f"{self.label}/{int(rx.current_turn)}/{self.steps}", fired=self.fired
+        )
 
     def _back(self, state, memory, previews, legal, why: str) -> Decision:
         self.search_stats["fallback"] += 1
@@ -200,9 +235,12 @@ class SearchAdvisor(BenchAdvisor):
             )
             sched = self._schedule()
             start, free = apply_schedule(rx, sched) if sched else (rx.clone(), free_turns(rx))
-            r = self.rs.search(
-                start, 0, free, worlds=b["worlds"], seconds=b["seconds"], threads=b["threads"], seed=seed
-            )
+            if self.net:
+                r = self._net_search(start, free)
+            else:
+                r = self.rs.search(
+                    start, 0, free, worlds=b["worlds"], seconds=b["seconds"], threads=b["threads"], seed=seed
+                )
         except Exception as e:  # noqa: BLE001
             return self._back(state, memory, previews, legal, f"搜索出错：{type(e).__name__}: {e}")
         best = r.get("best")
@@ -225,7 +263,15 @@ class SearchAdvisor(BenchAdvisor):
         for a, n, mean in r.get("votes") or []:
             ca, w = self._to_hiro(a, rx, state)
             if ca is not None:
-                cands.append(Candidate(ca, note=f"{w}：{n} 票，平均终局 {mean:,.0f}", expected=mean))
+                unit = "个世界" if self.net else "票"
+                cands.append(Candidate(ca, note=f"{w}：{n} {unit}，平均终局 {mean:,.0f}", expected=mean))
+        if self.net:
+            _, first = self._to_hiro(r["net"], rx, state)
+            reason = f"{r['note']}：{what}" + (f"（薯ki 首选 {first}）" if r["net"] != r["best"] else "")
+            if r["votes"]:
+                reason += f"，平均终局 {r['votes'][0][2]:,.0f}"
+            return Decision(action=action, reason=reason, source="search", confidence=None, candidates=cands,
+                            seconds=time.monotonic() - t0, decider="battle")  # fmt: skip
         ws = r.get("worlds") or []
         reason = (f"GNRPA 搜索（{len(ws)} 个世界、{sum(w[2] for w in ws):,} 局续打、{r.get('seconds', 0):.1f}s）：{what}，"
                   f"{r['votes'][0][1]}/{len(ws)} 票，平均终局 {r['votes'][0][2]:,.0f}")  # fmt: skip

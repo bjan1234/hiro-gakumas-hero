@@ -258,8 +258,6 @@ class TowerGnrpa:
 
     # ---------------------------------------------------------------- 一步
     def decide(self, ctx) -> Decision:
-        import gakumas_exam_rs as rs
-
         obs = ctx.obs
         t0 = time.monotonic()
         # 引擎比画面快（上一步我们选的动作实际没执行：退回了规则 / 画面上没生效）：回到上一步对齐后的局面再对齐
@@ -273,6 +271,30 @@ class TowerGnrpa:
         free = getattr(self, "free", None)
         if free is None:
             free = list(range(int(self.rx.current_turn), int(self.rx.limit_turn)))
+        r = self._search(ctx, free, secs)
+        self.policy = r.get("policy") or {}
+        best = tuple(r["best"]) if r.get("best") else ("end",)
+        if legal and best not in legal:
+            ok = [tuple(v[0]) for v in r.get("votes") or [] if tuple(v[0]) in legal]
+            best = ok[0] if ok else (("end",) if ("end",) in legal else sorted(legal)[0])
+            self.stats["illegal"] += 1
+        self.rx.step(best)
+        self.rx.advance()
+        ws = r.get("worlds") or []
+        raw = [w[4] for w in ws if len(w) > 4]
+        stars = [w[5] for w in ws if len(w) > 5]
+        meta = {"algo": self.name, "seconds": round(time.monotonic() - t0, 2), "worlds": len(ws),
+                "votes": [[list(a), n, m] for a, n, m in (r.get("votes") or [])[:4]],
+                "known_prefix": self.prefix,
+                "score_quantiles": {"50%": int(sorted(raw)[len(raw) // 2])} if raw else {},
+                "stars": collections.Counter(stars).most_common(3)}  # fmt: skip
+        meta.update(r.get("meta") or {})
+        return Decision(best, meta)
+
+    def _search(self, ctx, free: list[int], secs: float) -> dict:
+        """对齐好的 self.rx 上搜这一步（不改 self.rx）→ gakumas_exam_rs.search 的结果写法。"""
+        import gakumas_exam_rs as rs
+
         extra = {}
         if self.greedy:
             extra["greedy"] = self.greedy
@@ -297,20 +319,4 @@ class TowerGnrpa:
             self.stats["no_newer_kwargs"] += 1
             kw = {k: v for k, v in kw.items() if k not in NEWER_OBJECTIVE}
             r = rs.search(self.rx.clone(), self.prefix, free, **kw)
-        self.policy = r.get("policy") or {}
-        best = tuple(r["best"]) if r.get("best") else ("end",)
-        if legal and best not in legal:
-            ok = [tuple(v[0]) for v in r.get("votes") or [] if tuple(v[0]) in legal]
-            best = ok[0] if ok else (("end",) if ("end",) in legal else sorted(legal)[0])
-            self.stats["illegal"] += 1
-        self.rx.step(best)
-        self.rx.advance()
-        ws = r.get("worlds") or []
-        raw = [w[4] for w in ws if len(w) > 4]
-        stars = [w[5] for w in ws if len(w) > 5]
-        meta = {"algo": self.name, "seconds": round(time.monotonic() - t0, 2), "worlds": len(ws),
-                "votes": [[list(a), n, m] for a, n, m in (r.get("votes") or [])[:4]],
-                "known_prefix": self.prefix,
-                "score_quantiles": {"50%": int(sorted(raw)[len(raw) // 2])} if raw else {},
-                "stars": collections.Counter(stars).most_common(3)}  # fmt: skip
-        return Decision(best, meta)
+        return r

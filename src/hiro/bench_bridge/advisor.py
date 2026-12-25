@@ -229,6 +229,7 @@ def tower_algo_spec() -> str:
 
 
 EXAM_DEFAULT_ALGO = "hiro.search.exam_algo:ExamGnrpa"
+HIF_NET_ALGO = "hiro.search.net_algo:ExamNetSearch"  # HIRO_HIF_SEARCH=net 时 H.I.F 选拔用它
 
 
 def exam_search_algo_spec(label: str = "") -> str:
@@ -247,7 +248,9 @@ def exam_search_algo_spec(label: str = "") -> str:
     if base.startswith("nia-") and base[len("nia-") :] in nia_search_rounds():
         return EXAM_DEFAULT_ALGO
     if base in hif_qualify_search_rounds():
-        return EXAM_DEFAULT_ALGO
+        from hiro.search import net_search
+
+        return HIF_NET_ALGO if net_search.wanted() else EXAM_DEFAULT_ALGO
     return ""
 
 
@@ -1491,6 +1494,8 @@ class BenchAdvisor:
             if step_note:
                 name = self._algo_name()
             reason = f"{name}（兜底：{note}；{'引擎局面' if origin == 'engine' else '画面读数'}）：{what}"
+        if meta.get("note") and not (self.round_note or step_note):
+            reason += f"；{meta['note']}"
         if q:
             reason += f"；终局分预测中位 {q.get('50%')}"
         if getattr(self, "_label_note", None):

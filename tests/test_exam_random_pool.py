@@ -45,8 +45,6 @@ def _use(ex, backend):
 
 @pytest.fixture(params=["python", "rust"])
 def backend(request):
-    from gakumas_exam import native
-
     if request.param == "rust" and not _rust_has_pool():
         pytest.skip("没装 gakumas_exam_rs，或是不认随机池的旧包")
     return request.param
@@ -131,9 +129,9 @@ def test_unknown_pool_is_reported(monkeypatch):
 
 def test_plan_types_match_master_enum():
     """引擎按主数据枚举筛流派（共通是 1）：传「第几个流派」会给ロジック偶像发センス的卡。"""
-    from gakumas_exam.master import E
-
     from hiro.search.exam_env import PLAN_TYPES
+
+    from gakumas_exam.master import E
 
     enum = E("ProducePlanType")
     assert {k.removeprefix("ProducePlanType_"): v for k, v in PLAN_TYPES.items()} == {

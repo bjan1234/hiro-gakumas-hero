@@ -67,7 +67,9 @@ class R2Setup:
     # 応援棒补卡用的卡池 ((card_id, 权重), …)：None = 按 OUENBOU_BASICS 固定轮换（旧做法）；给了就按这个偶像流派的真实卡池按权重补
     # （ouenbou_pool，HIRO_SIM_OUENBOU_POOL=1 时 screen_source 给）
     ouenbou_pool: tuple | None = None
-    plan: int | None = None  # 偶像流派（主数据 ProducePlanType：2 / 3 / 4），考试中随机生成卡按它筛。None = 沿用模板（ロジック）
+    plan: int | None = (
+        None  # 偶像流派（主数据 ProducePlanType：2 / 3 / 4），考试中随机生成卡按它筛。None = 沿用模板（ロジック）
+    )
 
     def key(self) -> tuple:
         deck = tuple(sorted(tuple(tuple(x) if isinstance(x, list) else x for x in c) for c in self.deck))
