@@ -113,8 +113,12 @@ def _turns(s: dict) -> int:
     return int(s.get("turn", -1)) + (0 if s.get("passing") else 1)
 
 
+# 这两种减益层 GKMS 不记「本回合刚挂上」，剩余回合和 FLAG_KIND 一样算（_turns）
+_PLAIN_LAYERS = {"stamina_consumption_add_fix", "lesson_debuff"}
+
+
 def _layer_turns(s: dict) -> int:
-    """倍率层、姿态锁定、附魔的剩余回合：GKMS 从挂上那回合起就等于引擎的 turn，不分 passing（120 题逐步对照，2026-12-24）。"""
+    """增益层、姿态锁定、附魔的剩余回合（_PLAIN_LAYERS 除外）：GKMS 从挂上那回合起就等于引擎的 turn，不分 passing（120 题逐步对照，2026-12-24）。"""
     return int(s.get("turn", -1)) if s.get("limited") else INF
 
 
@@ -144,7 +148,7 @@ def statuses(state: dict) -> list:
             if t == INF or t > 0:
                 out.append([FLAG_KIND[cls], 1.0, t])
         elif cls in LAYER_KIND:
-            t = _layer_turns(s)
+            t = _turns(s) if LAYER_KIND[cls] in _PLAIN_LAYERS else _layer_turns(s)
             if t == INF or t > 0:
                 kind = LAYER_KIND[cls]
                 out.append([kind, _value(kind, s.get("value")), t])
@@ -214,7 +218,7 @@ def timers(state: dict) -> list:
 
 
 def costs(state: dict) -> list:
-    """指定卡的体力消费变化 → UIObs costs：[卡的检索条件, 变化量, 还剩几次]。"""
+    """指定卡的体力消费变化 → UIObs costs：[卡的检索条件, 改成多少（0 = 不花体力）, 还剩几次]。"""
     out = []
     for s in (state.get("status") or {}).get("effects") or ():
         if s.get("cls") == "SearchPlayCardStaminaConsumptionChangeStatusEffect":

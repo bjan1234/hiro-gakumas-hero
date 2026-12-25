@@ -2118,6 +2118,29 @@ def test_from_engine_timers_costs_pcount():
     assert obs["ench"] == [["enchant-memory", -1, -1]]  # 预约效果不再混进附魔
 
 
+def test_from_engine_turns_left_when_just_added():
+    """本回合刚挂上（passing 为假）：增益层、姿态锁定、附魔 = turn；有无类状态和两种减益层 = turn + 1。"""
+    new = {"turn": 3, "limited": True, "passing": False, "value": 1, "extra": {}, "trig": None}
+    state = _engine_state()
+    state["status"]["effects"] = [
+        {**new, "cls": "StanceLockStatusEffect"},
+        {**new, "cls": "ReviewCountAddStatusEffect"},
+        {**new, "cls": "StaminaConsumptionAddFixStatusEffect"},
+        {**new, "cls": "LessonDebuffStatusEffect"},
+        {**new, "cls": "StaminaConsumptionDownStatusEffect"},
+        {**new, "cls": "TriggerEffectStatusEffect", "trig": _trig(2, 0, ["e"], enchant="enchant-drink", left=-1)},
+    ]
+    obs = from_engine(state, {"produce": "produce-008", "step": "AUDITION_MID1", "plan": 3}, [("end",)])
+    assert {k: t for k, _v, t in obs["status"]} == {
+        "stance_lock": 3,
+        "review_count_add": 3,
+        "stamina_consumption_add_fix": 4,
+        "lesson_debuff": 4,
+        "stamina_consumption_down": 4,
+    }
+    assert obs["ench"] == [["enchant-drink", -1, 3]]
+
+
 def test_load_algo_rejects_stale_uinet_package_for_v2_model(monkeypatch):
     """gkms-uinet 停在 Ver1.x、模型已是 Ver2.1（含 t_rel 输入）时，加载期直接报错提示升级，不等到出牌才炸。"""
     import sys
