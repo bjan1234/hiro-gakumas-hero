@@ -218,7 +218,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         if self._turn_shift is not None and known and seen in ATTR_LESSON:
             # 错开几回合是按记忆的回合数推算的（那个数会漏，记忆也可能丢了）：和画面不符的那一帧先不用，连着两帧就整张不用，套错回合比不套危险
             there = known[min(cur + self._turn_shift, len(known) - 1)]
-            level = len(env.turns) - env.turn == state.remaining_turns  # 引擎和画面不在同一回合（首帧读错）：说明不了日程对不对
+            # 引擎和画面不在同一回合（首帧读错）时说明不了日程对不对
+            level = len(env.turns) - env.turn == state.remaining_turns
             self._off_schedule = self._off_schedule + 1 if level and there is not None and there != seen else 0
             if self._off_schedule >= 2:
                 logger.info("模拟器跟踪：%s 审查日程和画面的回合属性对不上，这场不按日程", self.label)
