@@ -199,7 +199,8 @@ class SearchAdvisor(BenchAdvisor):
         if self.off_why:
             return self._back(state, memory, previews, legal, self.off_why)
         game = getattr(state, "sim_game", None)
-        rx = getattr(getattr(game, "env", None), "rx", None)
+        env = getattr(game, "env", None)
+        rx = getattr(env, "rx", None)
         if rx is None or not getattr(state, "sim_exact_exam", False):
             return self._back(state, memory, previews, legal, NOT_ALIGNED)
         why = check(rx, state, legal)
@@ -216,7 +217,7 @@ class SearchAdvisor(BenchAdvisor):
                 hash((self.label, getattr(self, "round_no", 0), int(rx.current_turn), int(rx.turn_card_play_count)))
                 & 0xFFFFFFFF
             )
-            start, free = self._start(game.env, rx)
+            start, free = self._start(env, rx)
             if self.net:
                 r = self._net_search(start, free, getattr(game, "setup", None))
             else:

@@ -564,5 +564,6 @@ def test_panel_is_dropped_for_the_next_exam():
     st = GameState()
     sp.apply_panel({"turn_types": ["Vi"], "permil": {"Vi": 35000}}, NS(state=st), NS(attr_permil={}))
     assert st.exam_session.panel
-    sp.forget_panel(NS(state=st))
+    assert sp.forget_panel(NS(state=st)) is True  # 作废了一份：run_exam 据此重新探测
+    assert sp.forget_panel(NS(state=st)) is False
     assert st.exam_session.panel is None and "turn_types" not in (st.exam or {})

@@ -122,7 +122,9 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         if self.label is not None and not self.preview_on and not _track_all():
             self.label = None  # 这一轮不跟踪、不给预演（HIRO_EXAM_SIM_ROUNDS）
         self.tracker = self.game = self.meta = None
-        self._turn_shift: int | None = 0  # 引擎回合号和这一场回合号差几（_build）
+        self._turn_shift: int | None = 0  # 引擎回合号和这一场回合号差几（_build、_align_turns）
+        self._reentered = False  # 建跟踪时这一场已经打了几回合
+        self._off_schedule = 0  # 画面和日程连着几帧不符
         self.setup = None
         self._created = 0  # 按场算，同 _added
         self._added = 0  # 「一场最多加 6 张」按场算：以前不清零，同一局里 R1、R2 和几次再挑戦累计到 6 张后，后面的考试都加不进、整场给不出预演
@@ -164,6 +166,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
                         motivation=state.motivation, impression=state.impression)  # fmt: skip
         if self.tracker is None and not self._build(state, memory):
             return
+        self._align_turns(state, memory)
         self._public_turns(None)
         r = self.tracker.sync(screen)
         if r.game is not None:
@@ -184,10 +187,20 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         self.stats["rebuilt"] += 1
         logger.info("模拟器跟踪：%s 对不上（%s），按画面重建（%s）", self.label, r.reason, note)
 
+    def _align_turns(self, state, memory) -> None:
+        """中途重进：新引擎里没有已经打出的追加回合。总回合数（记忆里的第几回合 + 画面剩余 − 1）比引擎多几个，回合号就错开几个；
+        没读到、或比引擎还少（回合数没数全）：这一帧算不出，下一帧再算。"""
+        tracker = self.tracker
+        if tracker is None or not self._reentered or self._turn_shift is not None or not state.remaining_turns:
+            return
+        shift = memory.turn + state.remaining_turns - 1 - len(tracker.game.env.turns)
+        if shift >= 0:
+            self._turn_shift = shift
+
     def _public_turns(self, state) -> None:
         """已经公开的回合属性写进引擎局面：审查日程（exam.turn_types，下标 0 = 第 1 回合）整表照写；state 给了时，当前回合再按画面
         （日程没读到、或那一项读错时），和后面还没公开的同属性回合互换，三种属性的回合数不变。合成开局的顺序是随机抽的，不是这一场的。
-        引擎第 i 回合是这一场的第 i + self._turn_shift 回合（打过追加回合后重进时不是 0，见 _build）；None = 对不齐，不套日程。"""
+        引擎第 i 回合是这一场的第 i + self._turn_shift 回合（打过追加回合后重进时不是 0，见 _align_turns）；None = 对不齐，不套日程。"""
         from hiro.search.turn_align import align_known_types, known_schedule
         from hiro.sim.policies import ATTR_LESSON
         from hiro.sim.track import set_turn_attrs
@@ -196,17 +209,22 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         if tracker is None:
             return
         env = tracker.game.env
-        env.known_turns = frozenset(getattr(env, "known_turns", ()))  # 有这一项 = 回合表由这里管，搜索不再自己套日程
         bonus = (self.meta or {}).get("bonus") or {}
         if not all(bonus.get(a) for a in ATTR_LESSON) or not hasattr(env, "_sync_turns"):
             return
+        env.known_turns = frozenset(getattr(env, "known_turns", ()))  # 有这一项 = 回合表由这里管，搜索不再自己套日程
         known = align_known_types(known_schedule(self.session), len(env.turn_attributes), actual=True) or []
-        cur, seen, shift = env.turn, getattr(state, "attr", None), self._turn_shift
-        if shift and known and seen in ATTR_LESSON:
-            there = known[min(cur + shift, len(known) - 1)]
-            if there is not None and there != seen:
-                shift = self._turn_shift = None  # 错开的回合数是推算的，和画面不符就整张不用
-                env.known_turns = frozenset()
+        cur, seen = env.turn, getattr(state, "attr", None)
+        if self._reentered and self._turn_shift is not None and known and seen in ATTR_LESSON:
+            # 错开几回合是按记忆的回合数推算的（那个数会漏）：和画面不符的那一帧先不用，连着两帧就整张不用，套错回合比不套危险
+            there = known[min(cur + self._turn_shift, len(known) - 1)]
+            self._off_schedule = self._off_schedule + 1 if there is not None and there != seen else 0
+            if self._off_schedule >= 2:
+                logger.info("模拟器跟踪：%s 审查日程和画面的回合属性对不上，这场不按日程", self.label)
+                self._turn_shift, self._reentered = None, False
+        shift = self._turn_shift if not self._off_schedule else None
+        if shift is None:
+            env.known_turns = frozenset()
         attrs = {}
         if known and shift is not None:
             for i in range(len(env.turns)):
@@ -271,11 +289,11 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         game = self._new_game(setup, copy.deepcopy(memory))
         self.setup = setup
         self.tracker = SimTracker(game, self.meta)
-        # 中途重进时新引擎里没有已经打出的追加回合：总回合数（记忆里的第几回合 + 画面剩余 − 1）比引擎多几个，回合号就错开几个；
-        # 比引擎还少说明回合数没数全（记忆丢了），对不齐
-        turn = max(1, getattr(memory, "turn", None) or 1)
-        shift = turn + state.remaining_turns - 1 - len(game.env.turns) if state.remaining_turns else None
-        self._turn_shift = shift if shift is not None and shift >= 0 else None
+        # 从第 1 回合开考：回合号一致（这一帧剩余回合读错 1 或没读到也一样）。记忆在第 1 回合、画面却少了好几回合 = 记忆丢了，对不齐
+        self._reentered = (getattr(memory, "turn", None) or 1) > 1
+        self._off_schedule = 0
+        fresh = state.remaining_turns is None or state.remaining_turns >= len(game.env.turns) - 1
+        self._turn_shift = 0 if fresh and not self._reentered else None
         logger.info("模拟器跟踪：%s 合成开局（牌组 %d 张、饮料 %s、体力 %s/%s%s）", self.label, len(deck), drinks, state.hp, max_hp,
                     "；" + "、".join(notes) if notes else "")  # fmt: skip
         return True
@@ -400,7 +418,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
                 notes.append(f"上一步的动作执行不了（{type(e).__name__}），从旧局面重建")
         guard, limit = 0, len(env.turns)  # 中途重进要从第 1 回合一直推到画面的回合
         while (
-            not env.ended and remaining is not None and self.tracker.screen_remaining(env) > remaining and guard < limit
+            not env.ended and remaining is not None and SimTracker.screen_remaining(env) > remaining and guard < limit
         ):
             fast_apply(env, {"kind": "end_turn"})
             guard += 1

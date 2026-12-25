@@ -423,6 +423,47 @@ def test_reenter_late_reaches_the_screen_turn():
     assert len(env.turns) - env.turn == state.remaining_turns
 
 
+@pytest.mark.parametrize("wrong", [1, -1, None])
+def test_first_remaining_misread_keeps_the_schedule(wrong):
+    """开考第一帧的剩余回合读多 / 读少 1 或没读到，之后读对：日程照样套上，不能因为这一帧整场都不用。"""
+    deck, truth = _truth()
+    back = {v: k for k, v in LESSONS.items()}
+    sched = [back[x] for x in reversed(_attrs(truth))]
+    src = _source(deck, {"turn_types": sched})
+    mem = copy.deepcopy(truth.memory)
+    mem.turn = 1
+    state = truth.state()
+    real = state.remaining_turns
+    state.remaining_turns, state.attr = None if wrong is None else real + wrong, sched[0]
+    src._sync(state, mem)
+    if wrong == 1:
+        mem.turn = 2  # 读数从 13 变成 12，记忆以为过了一回合
+    state.remaining_turns = real
+    src._sync(state, mem)
+    # 读少 1 时引擎已经多走了一回合、退不回来：这一回合按画面，下一回合起对齐
+    later = src.game.env.turn + (1 if wrong == -1 else 0)
+    assert _attrs(src.game)[later:] == [LESSONS[a] for a in sched][later:]
+    assert set(src.game.env.known_turns) >= set(range(src.game.env.turn, len(sched)))
+
+
+def test_reenter_with_an_undercounted_turn_drops_the_schedule():
+    """追加回合和换回合落在同一次读数间隔里（剩余 8 → 8），记忆少数一回合，之后重进：日程错开一格；画面连着两帧对不上就整张不用。"""
+    src, truth, state = _reenter()
+    back = {v: k for k, v in LESSONS.items()}
+    now = back[_attrs(truth)[truth.env.turn]]
+    sched = list(src.session.state.exam["turn_types"])
+    wrong = next(a for a in LESSONS if a != now)
+    sched[truth.env.turn - 1] = wrong  # 少数一回合时，当前回合会对到日程的前一项
+    src2 = _source(src._deck(), {"turn_types": sched})
+    mem = copy.deepcopy(truth.memory)
+    mem.turn = truth.env.turn
+    for _ in range(2):
+        src2._sync(state, mem)
+        env = src2.game.env
+        assert _attrs(src2.game)[env.turn] == LESSONS[now]
+        assert set(env.known_turns) == {env.turn}  # 第一帧不符就先不用
+
+
 def test_preview_worlds_keep_known_turns():
     """预演的随机世界只打乱没公开的回合：日程已知时顺序不动。"""
     import random

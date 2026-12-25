@@ -6110,8 +6110,8 @@
             {
                 "code": "reportOptionalMemberAccess",
                 "range": {
-                    "startColumn": 33,
-                    "endColumn": 37,
+                    "startColumn": 29,
+                    "endColumn": 33,
                     "lineCount": 1
                 }
             },
@@ -6119,14 +6119,6 @@
                 "code": "reportOptionalMemberAccess",
                 "range": {
                     "startColumn": 41,
-                    "endColumn": 45,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 29,
                     "endColumn": 45,
                     "lineCount": 1
                 }
