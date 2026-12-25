@@ -156,8 +156,8 @@ def fired_at_start(items, enchants=(), skills=()) -> list[str]:
     要补回去。items：P 道具；enchants：开考附魔 id；skills：回忆技能 p_memory_skill-…。"""
     from hiro.sim.engine import master_commit
 
-    from gakumas_exam.master import shared
-    from gakumas_exam.setup import item_enchants, permanent_enchants, skill_enchants
+    from gakumas_exam.master import shared  # type: ignore[import-not-found]
+    from gakumas_exam.setup import item_enchants, permanent_enchants, skill_enchants  # type: ignore[import-not-found]
 
     m = shared(master_commit())
     rows = []
@@ -345,17 +345,20 @@ class NetSearch:
         self.token = 0
         self.master = self.model = ""
         self._cancel: Any = None
+        self.failed = ""  # 进程加载不了（缺依赖 / 模型坏了）：这一场不再重起
 
     def start(self) -> None:
         """起工作进程（后台加载模型，不等）。"""
+        if self.failed:
+            raise NetSearchError(f"搜索进程加载失败：{self.failed}")
         if self.pool is not None:
             return
         from hiro.bench_bridge import hif_model
         from hiro.bench_bridge.advisor import ensure_master
         from hiro.sim.engine import master_commit
 
-        from gakumas_exam.master import shared
-        from gakumas_exam.native import master_path
+        from gakumas_exam.master import shared  # type: ignore[import-not-found]
+        from gakumas_exam.native import master_path  # type: ignore[import-not-found]
 
         self.master = master_path(shared(master_commit()))
         if not self.model:  # 核对 sha256 要约 0.3 秒，一个进程里只做一次
@@ -406,7 +409,8 @@ class NetSearch:
                 done, late = wait(self.warm, timeout=max(0.0, end - time.monotonic()), return_when=FIRST_EXCEPTION)
                 bad = next((f.result() for f in done if f.result()), "")
                 if bad:
-                    self.close()  # 下一步重新起
+                    self.close()
+                    self.failed = bad
                     raise NetSearchError(f"搜索进程加载失败：{bad}")
                 if late:
                     raise NetSearchError(f"搜索进程 {seconds:.0f} 秒还没准备好")
@@ -482,6 +486,16 @@ def shared_search() -> NetSearch:
     return _shared
 
 
+def prepare() -> None:
+    """开考时先把搜索进程起好（后台加载）；起不来不影响开考，出牌时再报。"""
+    try:
+        shared_search().start()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("%s 的搜索进程没起来：%s: %s", TITLE, type(e).__name__, e)
+
+
 def close() -> None:
+    """一场考完：关掉工作进程，下一场重新起。"""
     if _shared is not None:
         _shared.close()
+        _shared.failed = ""

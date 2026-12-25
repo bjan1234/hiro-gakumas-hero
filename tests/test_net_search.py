@@ -215,9 +215,10 @@ def test_broken_pool_is_restarted_next_time(rx, search):
 @pytest.mark.sim_master
 def test_worker_load_error_is_reported(rx, search):
     search.warm = [search.pool.submit(lambda: "ImportError: 没装 gkms_uinet")]
-    with pytest.raises(N.NetSearchError, match="没装 gkms_uinet"):
-        search.decide(rx, _free(rx), EXAM, seed="t")
-    assert search.pool is None
+    for _ in range(2):  # 第二步不再重起一遍进程，直接报
+        with pytest.raises(N.NetSearchError, match="没装 gkms_uinet"):
+            search.decide(rx, _free(rx), EXAM, seed="t")
+        assert search.pool is None
 
 
 @pytest.mark.sim_master
@@ -321,6 +322,44 @@ def _advisor(monkeypatch, out, on=True):
     a = sa.SearchAdvisor(CAMPUS_HIRO, None)
     a.on_round_start(1, {"exam": "r2", "idol": "i_card-shro-3-007", "deck": [list(c) for c in DECK]})
     return a, fake
+
+
+def test_batch_logits_pads_like_single():
+    """长短不一的局面拼一批：各自的内容不变，补的地方掩码是 0、a_tok 是 −2。"""
+    np = pytest.importorskip("numpy")
+    from hiro.bench_bridge.hif_model import batch_logits
+
+    fed = {}
+
+    def run(names, feed):
+        fed.update(feed)
+        return [np.arange(6, dtype=np.float32).reshape(2, 3)]
+
+    def encode(o, f):
+        n = len(o["legal"])
+        return {"a_tok": np.full((1, n), 5, np.int64), "mask": np.ones((1, n), np.float32)}
+
+    pol = SimpleNamespace(f=None, inputs=("a_tok", "mask"), encode=encode, sess=SimpleNamespace(run=run))
+    assert batch_logits(pol, [{"legal": [1]}, {"legal": [1, 2, 3]}]) == [[0.0], [3.0, 4.0, 5.0]]
+    assert fed["a_tok"].tolist() == [[5, -2, -2], [5, 5, 5]] and fed["mask"].tolist() == [[1, 0, 0], [1, 1, 1]]
+
+
+@pytest.mark.sim_master
+def test_opening_loadout_survives_tracking(rx):
+    """实机每一步都换新的 SimGame：开局编成要跟着走，不然本战永远不知道开考时用掉了哪些附魔。"""
+    from hiro.sim import interval as iv
+    from hiro.sim.env import SimGame
+    from hiro.sim.track import Screen, SimTracker
+
+    setup = iv.R2Setup(deck=DECK, drinks=[], hp=30, max_hp=33, permil={"Vo": 37490, "Da": 36100, "Vi": 22860},
+                       items=("pitem_02-3-269-0",))  # fmt: skip
+    game = SimGame(iv._env(setup, seed=0), "r2", None)
+    game.setup = setup
+    env = game.env
+    hand = [tuple(env.rx.card_info(g)[:2]) for g in env.rx.zone("hand")]
+    got = SimTracker(game, 0, None).sync(Screen(remaining=None, hp=None, genki=None, hand=hand))
+    assert got.game is not None and got.game is not game
+    assert N.fired_at_start(got.game.setup.items) == ["enchant-p_item_effect_02-3-269-0-enc01"]
 
 
 SETUP = SimpleNamespace(items=("pitem_02-3-269-0",), skills=())

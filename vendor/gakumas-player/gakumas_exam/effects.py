@@ -701,17 +701,7 @@ def _create_from_pool(ex, e, search):
 def _card_create_search(ex, e, ctx):
     from .cards import ExamCard
     if pool := _pool_search(ex, e):
-        made = _create_from_pool(ex, e, pool)
-        if e.get('pickCountType') == 2 and e['movePositionType'] == MOVE['DeckRandom']:
-            # 一次补多张：插入位置都按补之前的牌堆长度掷，再从前往后放
-            deck = ex.zones['deck']
-            n = len(deck)
-            for i, c in sorted([(ex.rng.integer(0, n), c) for c in made], key=lambda x: x[0]):
-                deck.insert(i, c)
-                ex.log('add_card', card=c.card_id, pos=e['movePositionType'])
-            if made:
-                ex.note_diff('move', cards=made, pos=e['movePositionType'])
-        else:
+        if made := _create_from_pool(ex, e, pool):
             ex.AddCard(made, e['movePositionType'], ctx)
         return
     copies = max(e['effectValue1'], 1)

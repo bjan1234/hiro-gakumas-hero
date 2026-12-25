@@ -145,9 +145,9 @@ class SearchAdvisor(BenchAdvisor):
         self.round_no = round_no
         self.fired = None
         # 这场用哪个搜索：缺省 GNRPA；HIRO_HIF_SEARCH=net 时用大薯ki（选拔那边由 exam_search_algo_spec 选）
-        self.net = self.search_expected and net_search.wanted()
+        self.net = self.rs is not None and self.search_expected and net_search.wanted()
         if self.net:
-            self._start_net()
+            net_search.prepare()
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
         logger.info("[%s] 考试出牌搜索：搜索 %d 步，退回 %d 步%s", self.label, self.search_stats["search"], self.search_stats["fallback"],  # 不算降级：每步退回在 _back 记
@@ -157,19 +157,14 @@ class SearchAdvisor(BenchAdvisor):
             # 每步都在等对齐（不逐步记），结果一整场一步都没搜成：补记一条（审查 #3）
             outcome.degraded("出牌搜索", f"这一场一步都没搜成（{NOT_ALIGNED}）", fallback="bench 中转层（UINet）",
                              where=self.label or None)  # fmt: skip
-        net_search.close()  # 培育期间不留着搜索进程占内存，下一场再起
         super().on_round_end(result)
-
-    def _start_net(self) -> None:
-        """开考时先把搜索进程起好；起不来不影响开考，出牌时再报。"""
-        try:
-            net_search.shared_search().start()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("%s 的搜索进程没起来：%s: %s", net_search.TITLE, type(e).__name__, e)
 
     def _net_search(self, rx, free: list[int], setup) -> dict:
         if self.fired is None:
             self.fired = net_search.fired_at_start(getattr(setup, "items", None), skills=getattr(setup, "skills", None))
+            logger.info(
+                "[%s] 开考时用掉的附魔：%s", self.label, self.fired if setup is not None else "没有开局编成，不知道"
+            )
         return net_search.shared_search().decide(rx, free, self.exam, seed=str(self.label), fired=self.fired)
 
     def _back(self, state, memory, previews, legal, why: str) -> Decision:

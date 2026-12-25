@@ -315,7 +315,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
 
     def _rebuild(self, state):
         """从最后一次对上的局面出发：推进到画面的剩余回合，手牌完全按画面设（从模拟器各区取同卡 ID 的实例），数值按画面。"""
-        from hiro.sim.env import SimGame, clone, fast_apply
+        from hiro.sim.env import clone, fast_apply
         from hiro.sim.track import _order_hand, def_card_id, def_upgrade
 
         want = [(c.card_id, c.upgrade) for c in state.hand]
@@ -406,8 +406,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
                 notes.append(f"饮料按画面：{sorted(env.drinks.values())} → {screen_drinks}")
                 rx.drinks = screen_drinks
         _order_hand(env, want, notes)
-        game = SimGame(env, self.label, self.profile)
-        game.memory, game.meta = self.tracker.game.memory, self.meta
+        game = self.tracker.game.moved(env)
+        game.meta = self.meta
         return game, "；".join(notes) or "数值按画面"
 
     # ---------------------------------------------------------------- 预演 / 记账

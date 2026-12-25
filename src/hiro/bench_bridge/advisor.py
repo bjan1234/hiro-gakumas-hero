@@ -861,6 +861,8 @@ class BenchAdvisor:
             else:
                 self.round_algo, self.round_name = got, spec.split(":")[-1] if ":" in spec else spec
                 logger.info("[%s] %s出牌：%s", self.label, what, spec)
+                if (prepare := getattr(got, "prepare", None)) is not None:
+                    prepare()  # 开考就起搜索进程，不占第一步的时间
                 return
         outcome.degraded("出牌搜索", self.round_note, fallback=self.round_name, where=self.label)
 
@@ -1285,7 +1287,10 @@ class BenchAdvisor:
         )  # 不算降级（撤销上一步，不是换做法）
 
     def on_round_end(self, result: dict[str, Any] | None) -> None:
+        from hiro.search import net_search
+
         logger.info("[%s] 考试出牌统计：bench %d 步，规则 %d 步", self.label, self.stats["bench"], self.stats["rules"])
+        net_search.close()  # 培育期间不留着搜索进程占内存，下一场再起
         self.rules.on_round_end(result)
 
     # ---------------------------------------------------------------- 决策

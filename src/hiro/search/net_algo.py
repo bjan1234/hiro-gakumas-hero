@@ -12,12 +12,13 @@ class ExamNetSearch(ExamGnrpa):
     name = "hiro-exam-net"
     title = f"{net_search.TITLE}（薯ki + 同牌序比较）"
 
+    prepare = staticmethod(net_search.prepare)
+
     def begin(self, ctx):
         super().begin(ctx)
         self.fired = net_search.fired_at_start(
             self.lo.get("produce_item_ids"), self.lo.get("start_enchant_ids"), self.lo.get("skills") or ()
         )
-        net_search.shared_search().start()
 
     def _search(self, ctx, free, secs):
         obs = ctx.obs

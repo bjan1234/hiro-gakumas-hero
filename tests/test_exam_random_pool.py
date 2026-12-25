@@ -150,3 +150,15 @@ def test_finals_opening_uses_idol_plan():
     assert iv._opening_cached(base.key(), base)["scalars"]["planType"] == LOGIC
     assert iv._opening_cached(sense.key(), sense)["scalars"]["planType"] == sense.plan
     assert _plan_number(None) is None
+
+
+def test_random_deck_position_can_be_the_bottom(backend):
+    """现在的主数据开了 fixMoveCardDeckRandomPositionEnable：放进山札随机位置时可以落在最底下。"""
+    bottom = 0
+    for seed in range(1, 13):
+        ex = _on(_exam(2, seed, items=[PENLIGHT]), backend)
+        ex.advance()
+        st = _state(ex, backend)
+        deck = [st["cards"][i] for i in st["zones"]["deck"]]
+        bottom += deck[-1]["card_id"] != CARD
+    assert bottom

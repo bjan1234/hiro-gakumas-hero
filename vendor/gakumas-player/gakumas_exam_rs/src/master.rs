@@ -319,6 +319,7 @@ pub struct CardEnchantRow {
 pub struct Setting {
     pub id: Sym,
     pub hand_limit: i64,
+    pub fix_deck_random: bool,
     pub turn_start_distribute: i64,
     pub turn_end_recovery: i64,
     pub panic_candidates: Vec<i64>,
@@ -339,6 +340,7 @@ impl Setting {
         Setting {
             id: gs(v, "id"),
             hand_limit: gi(v, "handLimit"),
+            fix_deck_random: v.get("fixMoveCardDeckRandomPositionEnable").and_then(|x| x.as_bool()).unwrap_or(false),
             turn_start_distribute: gi(v, "turnStartDistribute"),
             turn_end_recovery: gi(v, "examTurnEndRecoveryStamina"),
             panic_candidates: gvi(v, "produceExamPanicStaminaCandidates"),

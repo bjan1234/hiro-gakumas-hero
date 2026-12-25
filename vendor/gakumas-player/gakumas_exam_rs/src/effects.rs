@@ -741,18 +741,7 @@ impl Exam {
             et::ExamCardCreateSearch if self.pool_search(e).is_some() => {
                 let Some(pool) = self.pool_search(e) else { return };
                 let made = self.create_from_pool(e, &pool);
-                if e.pick_count_type == 2 && e.move_pos == mv::DeckRandom {
-                    // 一次补多张：插入位置都按补之前的牌堆长度掷，再从前往后放
-                    let n = self.deck.len() as i64;
-                    let mut at: Vec<(i64, CardId)> = made.iter().map(|&c| (self.rng.integer(0, n), c)).collect();
-                    at.sort_by_key(|x| x.0);
-                    for (i, c) in at {
-                        self.deck.insert(i as usize, c);
-                    }
-                    if !made.is_empty() {
-                        self.note_diff(Ev::Move { cards: made, pos: e.move_pos });
-                    }
-                } else {
+                if !made.is_empty() {
                     self.add_card(&made, e.move_pos, ctx);
                 }
             }

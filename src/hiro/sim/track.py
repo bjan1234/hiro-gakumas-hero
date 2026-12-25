@@ -106,8 +106,7 @@ class SimTracker:
             notes.append(f"{FIELD_NAMES[f]}：模拟器 {getattr(env, f)} → 画面 {v}")
             setattr(env, f, v)
         _order_hand(env, screen.hand, notes)
-        game = SimGame(env, self.game.exam, self.game.profile)
-        game.memory = self.game.memory
+        game = self.game.moved(env)
         self.game, self.pending = game, None
         self.steps += 1
         return SyncResult(game, None, notes)
