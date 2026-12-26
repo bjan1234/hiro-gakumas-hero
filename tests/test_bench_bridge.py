@@ -1306,6 +1306,7 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
     assert algo.ctx.loadout is not lo or algo.ctx.loadout == lo  # 只拼一次（第二步用同一份）
 
 
+@pytest.mark.sim_master
 @pytest.mark.bench_on
 @pytest.mark.parametrize(
     "remaining, icon, want", [(10, True, ["plan", "icon"]), (10, False, ["plan"]), (9, True, ["plan"])]
