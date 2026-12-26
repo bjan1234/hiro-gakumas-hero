@@ -1,5 +1,7 @@
 """考试手牌的强化次数：卡名居中排版，末尾的「+」被下一张卡盖住时按左端位置反推（用合成的卡名栏，截图不进仓库）。"""
 
+from types import SimpleNamespace
+
 from hiro.vision import hif
 
 import numpy as np
@@ -48,11 +50,30 @@ def test_last_character_shaped_like_plus_is_not_counted(name, plus):
     assert hif.hand_plus(_bar(len(name), plus, plus_like_last=True), name, center_x=MID, covered=False) == plus
 
 
-def test_wrong_card_name_does_not_override_visible_plus():
-    """卡面认错、字数差两个：反推会得出 3 个「+」，和露出来的 0 个差太多，不猜。"""
-    bar = _bar(6, 0)
-    assert hif.plus_by_layout(bar, "頂点へへ", center_x=MID) == 3
-    assert hif.hand_plus(bar, "頂点へへ", center_x=MID, covered=False) is None
+@pytest.mark.parametrize(("text", "name", "fits"), [
+    ("バートの合図", "ハートの合図", True),  # OCR 错一个字
+    ("きらき", "きらきら紙吹雪", True),  # 右边被盖住
+    ("盛り上げ上手+", "頂点へ", False), ("", "頂点へ", False),
+])  # fmt: skip
+def test_name_text_must_fit_before_layout_is_used(text, name, fits):
+    """卡面没把握时，卡名栏读出的字对不上这张卡：字数不可信，不能按它反推「+」。"""
+    assert hif._name_fits(text, name) is fits
+
+
+@pytest.mark.parametrize(("text", "plus"), [("盛り上げ上手", 0), ("頂点へへ", 3)])
+def test_read_card_skips_layout_when_name_does_not_fit(monkeypatch, text, plus):
+    """画面上 6 个字、没有「+」，卡面没把握地认成 4 个字的卡：字对不上就数露出来的（0），不按 4 个字反推出 3 个。"""
+    card = SimpleNamespace(_id="p_card-x", name="頂点へへ", category="")
+    monkeypatch.setattr(hif, "_match_shifted", lambda *a: [("k", 0.5)])
+    monkeypatch.setattr(hif, "_art_card", lambda top: ("k", 0.5, 3, card))
+    monkeypatch.setattr(hif, "_card_from_name", lambda *a: (None, False))
+    monkeypatch.setattr(hif, "ocr", lambda *a: [(text, 1.0)])
+    monkeypatch.setattr(hif, "_name_crop", lambda *a: _bar(6, 0))
+    monkeypatch.setattr(hif, "card_version", lambda *a: card)
+    monkeypatch.setattr(hif, "card_summary", lambda c: {})
+    monkeypatch.setattr(hif, "_available", lambda *a: True)
+    letter = SimpleNamespace(center=SimpleNamespace(x=300), top_left=SimpleNamespace(y=1000), x1=290, w=20)
+    assert hif._read_card(np.zeros((1280, 720, 3), np.uint8), 0, letter)["plus"] == plus
 
 
 @pytest.mark.parametrize("name", ["トキメキ", "200%スマイル", "ブランディングの基本", None])

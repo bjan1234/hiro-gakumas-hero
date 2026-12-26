@@ -8,6 +8,7 @@ KAA 的考试判定依赖普通考试的排名文字模板，H.I.F 考试布局�
 import re
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
@@ -925,7 +926,7 @@ def _name_glyphs(m: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[tuple[int,
 NAME_CHAR_W = 19.45
 NAME_PLUS_SHIFT = 6.3
 NAME_LEFT_BIAS = -0.6  # 首字留白的中间值
-NAME_LAYOUT_TOL = 0.4  # 算出来的「+」数离整数多远以内才认（卡认错、差一个字时差 1.5 个，不一定拦得住：见 hand_plus）
+NAME_LAYOUT_TOL = 0.4  # 算出来的「+」数离整数多远以内才认（卡认错、差一个字时差 1.5 个，不一定拦得住：见 _name_fits）
 NAME_LEFT_MAX = 85.5  # 左端离中心超过它 = 名字长到开始缩字，左端不再随「+」移动
 NAME_LAYOUT_CHARS = 8  # 9 个字起不带「+」就顶到上面那条线
 NAME_WIDE_BEARING = "ト"  # 首字左边留白比实测过的都大（约 1/3 字宽），会少算一个「+」
@@ -953,13 +954,18 @@ def plus_by_layout(crop: MatLike, name: str | None, *, center_x: int) -> int | N
 
 def hand_plus(crop: MatLike, name: str | None, *, center_x: int, covered: bool) -> int | None:
     """手牌的强化次数：先按卡名左端反推，用不上时数露出来的「+」（plus_count；盖住了可能有看不到的「+」= None）。
-    数「+」会把末字「キ / 手 / 芋 / チ」当成「+」多数一个，第二个「+」被盖住时会少数一个，所以左端优先。
-    两种读法差 2 个以上：多半是卡认错了（字数不对），不猜。"""
+    数「+」会把末字「キ / 手 / 芋 / チ」当成「+」多数一个，第二个「+」被盖住时会少数一个，所以左端优先。"""
     k = plus_by_layout(crop, name, center_x=center_x)
-    seen = plus_count(crop, center_x=center_x if covered else None)
-    if k is None or seen is None:
-        return seen if k is None else k
-    return k if abs(k - seen) < 2 else None
+    return k if k is not None else plus_count(crop, center_x=center_x if covered else None)
+
+
+def _name_fits(name_text: str, name: str) -> bool:
+    """卡名栏读出的字和这张卡的名字大体对得上（OCR 错一两个字、右边被盖住都算）：卡面没把握时，对得上才按它的字数反推「+」。"""
+    text, name = name_text.rstrip("+"), name.rstrip("+")
+    return bool(text) and SequenceMatcher(None, text, name[: len(text)], autojunk=False).ratio() >= NAME_FITS
+
+
+NAME_FITS = 0.6
 
 
 CENTER_TOL = 15  # 放大 3 倍后，实际右端与按居中推算的右端之差在此以内视为卡名完整可见
@@ -1070,7 +1076,8 @@ def _read_card(img: MatLike, slot: int, letter: Box, next_cx: int | None = None)
         }
     cx = letter.x1 + letter.w // 2
     covered = next_cx is not None and next_cx - CARD_HALF_W < cx + 95
-    sure = named is not None or name_text is None  # 卡面没把握、卡名也没读出来：字数不可信，只数露出来的「+」
+    # 卡面没把握、卡名也对不上：字数不可信，只数露出来的「+」
+    sure = named is not None or name_text is None or _name_fits(name_text, found.name)
     plus = hand_plus(
         _name_crop(img, letter, next_cx), found.name if sure else None, center_x=cx - max(0, cx - 95), covered=covered
     )
