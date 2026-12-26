@@ -202,7 +202,12 @@ class TowerGnrpa:
                 return g
             return None
 
-        hand = [take(c["id"], "hand", c.get("u"), exact=not c.get("u_guess")) for c in obs["hand"]]
+        # 强化读到了的先挑（同名两张时，读不到的那张不能把它对应的那份拿走），再按画面槽位放回
+        order = sorted(range(len(obs["hand"])), key=lambda i: bool(obs["hand"][i].get("u_guess")))
+        got = {
+            i: take(c["id"], "hand", c.get("u"), exact=not c.get("u_guess")) for i in order for c in [obs["hand"][i]]
+        }
+        hand = [got[i] for i in range(len(order))]
         grave = [take(c["id"], "grave", c.get("u")) for c in obs.get("grave") or []]
         lost = [take(c["id"], "lost", c.get("u")) for c in obs.get("lost") or []]
         ups = {c["id"]: c.get("u") for c in obs.get("deck") or []}

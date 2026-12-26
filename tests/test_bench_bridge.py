@@ -1093,6 +1093,12 @@ def test_align_sets_hand_upgrades_from_screen():
     assert levels() == [u + 1 for u in base]
     algo._align(TTMR16_T1)  # 引擎多掷了、画面没有：去掉
     assert levels() == base
+    # 同名两张（+1、+0），左边那张读不到：读到 +1 的先挑走 +1，不会两张都变 +1
+    cid = TTMR16_T1["hand"][0]["id"]
+    two = [{"id": cid, "u": 1, "p": 1}, {"id": cid, "u": 0, "p": 1}]
+    algo._align(dict(TTMR16_T1, hand=two))
+    algo._align(dict(TTMR16_T1, hand=[dict(two[1], u_guess=1), two[0]]))
+    assert levels() == [0, 1]
 
 
 @pytest.mark.sim_master
@@ -1321,7 +1327,7 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
 
 @pytest.mark.sim_master
 @pytest.mark.bench_on
-@pytest.mark.parametrize("late", [False, True])  # late：第一步倍率没读全，第二步才拼编成
+@pytest.mark.parametrize("late", [None, "倍率没读全", "剩余回合没读到"])  # 第一步拼不了，第二步才拼编成
 @pytest.mark.parametrize("remaining, icon, played, want", [
     (10, True, False, ["plan", "icon"]), (10, False, False, ["plan"]), (9, True, False, ["plan"]),
     (10, True, True, ["plan"]),  # 重进：已经出过牌，图标可能是持续效果卡
@@ -1349,15 +1355,22 @@ def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, pl
     adv.on_round_start(1, {"exam": "qualify-1", "idol": "i_card-x", "deck": [("p_card-a", 0)], "session": sess})
     st, mem = _state([_card(0, "p_card-a")], remaining=remaining, turn=11 - remaining)
     st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
-    st.statuses = [{"type": None, "name": "x", "value": 1, "unit": "stack"}] if icon else []
+    icons = [{"type": None, "name": "x", "value": 1, "unit": "stack"}] if icon else []
+    st.statuses = icons
     if played:
         mem.history.append("play:0")
     acts = [Action.from_legal(a) for a in st.legal_actions()]
     if late:
         full, st.attr_permils = st.attr_permils, {"Vo": 20000}
+        if late == "剩余回合没读到":
+            st.remaining_turns = None
         adv.decide(st, mem, None, acts)
         assert adv.exam_loadout is None
-        st.attr_permils, st.statuses = full, []  # 第二步图标已经变了
+        if late == "剩余回合没读到":
+            st.remaining_turns, st.statuses = remaining, icons  # 还没出过牌：下一次决策的画面照样算开考
+        else:
+            st.statuses = []  # 第二步图标已经变了
+        st.attr_permils = full
     adv.decide(st, mem, None, acts)
     assert algo.ctx.loadout["skills"] == want
 

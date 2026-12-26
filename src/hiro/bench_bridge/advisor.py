@@ -1368,7 +1368,8 @@ class BenchAdvisor:
             return self.rules.decide(state, memory, previews, legal)
         t0 = time.monotonic()
         try:
-            if self._opening is None:  # 编成可能晚几步才拼（等倍率），那时状态栏已经不是开考的样子
+            # 编成可能晚几步才拼（等倍率），那时状态栏已经不是开考的样子：存第一次决策的；剩余回合没读到的那帧不算，下一次重存
+            if self._opening is None or self._opening[1] is None:
                 fresh = (getattr(memory, "turn", None) or 1) <= 1 and not getattr(memory, "history", None)
                 self._opening = (
                     fresh,
