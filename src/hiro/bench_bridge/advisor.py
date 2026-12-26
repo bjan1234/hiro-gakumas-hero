@@ -908,7 +908,7 @@ class BenchAdvisor:
                             "produce_exam_battle_npc_group_id": row["produceExamBattleNpcGroupId"]},
                       audition={k: row.get(k) for k in ("rankThreshold", "baseScore", "forceEndScore", "voteCount", "isStaticNpcScore", "number")})  # fmt: skip
         try:
-            from hiro.search.loadout import current_plan, run_loadout
+            from hiro.search.loadout import current_plan, run_loadout, start_skills
 
             produce_state = (
                 (getattr(getattr(self._session, "state", None), "produce", None) or {})
@@ -917,13 +917,21 @@ class BenchAdvisor:
             )
             run, notes = run_loadout(produce_state, current_plan())
             # 回忆附魔（run["skills"]）只认 H.I.F 回忆技能（触发 p_trigger-start_audition-for_hif_memory，只在 H.I.F 考试生效），
-            # 初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
+            # 选拔也带（12-25 选拔 1 开考就有「はじけるパッション 1回」），初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
             items = list(run["items"])
             seen = [i for i in items_from_enchants(obs.get("ench")) if i not in items]
             if seen:  # 账本没记的 P 道具：UIObs 附魔列表里有它的附魔（p_item_effect_<id>-encNN）就补上
                 logger.info("[%s] 拼编成：P 道具按 UIObs 附魔补 %s（账本没有）", self.label, seen)
                 items += seen
-            lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=[])
+            skills: tuple = ()
+            if base in HIF_QUALIFY_ROUNDS:
+                ex = obs.get("exam") or {}
+                first = (
+                    not getattr(self, "_history", None) and ex.get("turn") == 1 and self._remaining == ex.get("limit")
+                )
+                skills, why = start_skills(run["skills"], getattr(self, "_statuses", None), first=first)
+                notes = list(notes) + ([why] if why else [])
+            lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=list(skills))
             if notes:
                 logger.info("[%s] 拼编成：%s", self.label, "；".join(notes))
         except Exception as e:  # noqa: BLE001  道具 / 支援卡拼不出：按没有搜
@@ -1359,6 +1367,7 @@ class BenchAdvisor:
         try:
             obs, slot_of, origin = self._obs(state, memory, legal)
             self._remaining = getattr(state, "remaining_turns", None)  # 回合表编号判断用（_table_actual）
+            self._statuses = getattr(state, "statuses", None)  # 开考画面的回忆附魔（_live_exam_loadout）
             self._seen_pm.update({k: v for k, v in (getattr(state, "attr_permils", None) or {}).items() if v})
             if not getattr(self, "_round_checked", True):
                 self._round_checked = True

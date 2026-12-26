@@ -1060,6 +1060,29 @@ def test_tower_align_trusts_only_seen_turn_types():
 
 
 @pytest.mark.sim_master
+def test_align_sets_hand_upgrades_from_screen():
+    """12-25 选拔 1：画面手牌的强化次数没写进引擎，引擎用自己随机掷的支援强化，加分忽高忽低。"""
+    rs = _tower_gnrpa_or_skip()
+    if not hasattr(getattr(rs, "Exam", object), "set_card_upgrade"):
+        pytest.skip("Rust 后端没有 set_card_upgrade")
+    from types import SimpleNamespace
+
+    from hiro.search.tower_algo import TowerGnrpa
+
+    algo = TowerGnrpa(warm=0)
+    algo.begin(SimpleNamespace(loadout=TTMR16, known_draws=None, obs=TTMR16_T1))
+    algo._align(TTMR16_T1)
+    levels = lambda: [algo.rx.card_info(g)[1] for g in algo.rx.zone("hand")]  # noqa: E731
+    base = levels()
+    assert base == [c["u"] for c in TTMR16_T1["hand"]]
+    up = dict(TTMR16_T1, hand=[dict(c, u=c["u"] + 1) for c in TTMR16_T1["hand"]])
+    algo._align(up)  # 画面多一个「+」（支援强化）
+    assert levels() == [u + 1 for u in base]
+    algo._align(TTMR16_T1)  # 引擎多掷了、画面没有：去掉
+    assert levels() == base
+
+
+@pytest.mark.sim_master
 def test_tower_status_sync_opt_in():
     """sync_status=True 时画面上的集中 / 好調覆盖进引擎；缺省不覆盖（画面状态读数待核实）。"""
     rs = _tower_gnrpa_or_skip()
@@ -1281,6 +1304,38 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
     assert got_items["items"] == ["pitem_k", "pitem_c", "pitem_00-3-330-0"] and lo["npc_enhance_permil"] == -700
     adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
     assert algo.ctx.loadout is not lo or algo.ctx.loadout == lo  # 只拼一次（第二步用同一份）
+
+
+@pytest.mark.bench_on
+@pytest.mark.parametrize(
+    "remaining, icon, want", [(10, True, ["plan", "icon"]), (10, False, ["plan"]), (9, True, ["plan"])]
+)
+def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, want):
+    """12-25 选拔 1：开考就有回忆附魔「はじけるパッション 1回」，拼编成时却写死没有。方案里的照给；第 1 回合再按画面核对。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "all")
+    row = {"produceExamBattleConfigId": "bc", "produceExamGimmickEffectGroupId": "", "produceExamBattleNpcGroupId": "npc",
+           "rankThreshold": 1, "baseScore": 0, "forceEndScore": 0, "voteCount": 0, "isStaticNpcScore": False, "number": 1}  # fmt: skip
+    monkeypatch.setattr("hiro.search.exam_env.audition_row", lambda *a, **k: row)
+    monkeypatch.setattr("hiro.search.loadout.run_loadout",
+                        lambda produce, plan: ({"items": (), "supports": (), "skills": ("plan",)}, []))  # fmt: skip
+
+    def start(planned, statuses, *, first):
+        return (*planned, *(["icon"] if first and statuses else [])), ""
+
+    monkeypatch.setattr("hiro.search.loadout.start_skills", start)
+    monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 10})
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    sess = SimpleNamespace(state=SimpleNamespace(produce={}))
+    adv.on_round_start(1, {"exam": "qualify-1", "idol": "i_card-x", "deck": [("p_card-a", 0)], "session": sess})
+    st, mem = _state([_card(0, "p_card-a")], remaining=remaining, turn=11 - remaining)
+    st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
+    st.statuses = [{"type": None, "name": "x", "value": 1, "unit": "stack"}] if icon else []
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    assert algo.ctx.loadout["skills"] == want
 
 
 @pytest.mark.bench_on

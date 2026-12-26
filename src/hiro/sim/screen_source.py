@@ -280,9 +280,15 @@ class SimScreenExamStateSource(ScreenExamStateSource):
             self.template or self.label, deck=deck, drinks=drinks, hp=state.hp or max_hp, max_hp=max_hp, permil=permil
         )
         from hiro.bench_bridge.advisor import _plan_number
+        from hiro.search.loadout import start_skills
 
         # 任务 ②：P 道具 / 支援卡 / 回忆附魔换成这一局的（原来是模板那一局的，任务 ① 查到搜出来的未来是错的）
         run, run_notes = self._run_loadout()
+        full = iv._template(setup.template)["scalars"].get("limitTurn")  # 记忆丢了的重进也像第 1 回合：剩余回合要是满的
+        first = (getattr(memory, "turn", None) or 1) <= 1 and not getattr(memory, "history", None)
+        first = first and bool(full) and state.remaining_turns == full
+        run["skills"], why = start_skills(run["skills"], getattr(state, "statuses", None), first=first)
+        run_notes = list(run_notes) + ([why] if why else [])
         setup = iv._with(setup, plan=_plan_number(getattr(self.profile, "idol_id", None)), **run)
         notes = list(notes) + run_notes
         self._pool_ids = set()

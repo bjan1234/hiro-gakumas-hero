@@ -3,7 +3,8 @@
 来源（不读存档、不读种子）：
 - P 道具：状态机记账 produce.items（PITEM_ACQUIRE / PITEM_CUSTOMIZE）；
 - 支援卡：开局编成方案（conf/formation-plan.json）的 support.own + rental，等级 → 考试内强化概率（gakumas_exam.loadout.support_entry）；
-- 回忆附魔：开局编成方案 memory.chosen 每份回忆的能力文字，对主数据 H.I.F 回忆技能的说明（「〇〇使用後、…眠気を除外…」按卡名对）。
+- 回忆附魔：开局编成方案 memory.chosen 每份回忆的能力文字，对主数据 H.I.F 回忆技能的说明（「〇〇使用後、…眠気を除外…」按卡名对），
+  开考第一帧的状态图标再核对一遍（start_skills：手动换过回忆、方案过期时以画面为准）。
 拿不到的项给 None 以外的空值并写进 notes——不退回模板那一局的（任务 ① 查到的污染）。
 """
 
@@ -33,27 +34,54 @@ def hif_memory_skills() -> dict[str, str]:
 
 
 _KEY = re.compile(r"以降\d+回まで、(.+?)使用後")
+# H.I.F 考试附魔的能力文字（长的在画面上被截成「…もっとみる」，「使用後」常常读不到，只剩开头这截）
+_EXAM_ABILITY = re.compile(r"使用後|除外|試験ごと|以降.{0,2}回まで")
 
 
 def _norm(t: str) -> str:
     return re.sub(r"\s+", "", t or "").replace("＋", "+")
 
 
+@lru_cache(maxsize=1)
+def _skill_by_card() -> dict[str, str]:
+    """卡名 → H.I.F 回忆技能 ID（主数据里每条技能认一张卡，卡名不重复）。"""
+    return {_norm(m.group(1)): sid for sid, desc in hif_memory_skills().items() if (m := _KEY.search(desc))}
+
+
+def start_skills(planned, statuses, *, first: bool) -> tuple[tuple[str, ...], str]:
+    """开考时的回忆附魔 = 方案里的（planned）和画面核对后的结果 + 说明（没有要说的为空）。
+
+    开考第一帧（first：第 1 回合、还没出过牌喝过饮料）状态栏里有卡名图标 + 「n回」的就是回忆附魔；之后出过的持续效果卡也用卡名图标，
+    分不开，只信方案。画面和方案有重合：取并集（图标可能有没认出来的）；完全不同：方案过期，按画面；画面一个都没认出：按方案。"""
+    planned = tuple(planned or ())
+    seen: list[str] = []
+    for s in (statuses or ()) if first else ():
+        if s.get("type") or not s.get("value") or s.get("unit") not in ("stack", "none", None):
+            continue
+        sid = _skill_by_card().get(_norm(s.get("name") or ""))
+        if sid and sid not in seen:
+            seen.append(sid)
+    if not seen or set(seen) <= set(planned):
+        return planned, ""
+    names = {sid: card for card, sid in _skill_by_card().items()}
+    shown = "、".join(names[s] for s in seen)
+    if planned and not set(seen) & set(planned):
+        return tuple(seen), f"回忆附魔按开考画面（{shown}），和编成方案的不同"
+    return planned + tuple(s for s in seen if s not in planned), f"回忆附魔按开考画面补（{shown}）"
+
+
 def skills_from_abilities(texts: list[str]) -> list[str]:
-    """回忆能力文字（OCR）→ H.I.F 回忆技能 ID：先按说明里的卡名找（文字里出现这张卡的名字且是「使用後」那类），
+    """回忆能力文字（OCR）→ H.I.F 回忆技能 ID：先按说明里的卡名找（文字是考试附魔那类、又出现这张卡的名字；被截断的也行），
     再按整段相似度（≥ 0.85）。属性词条等对不上的忽略。同技能只算一次（主数据 isUniqueActivation）。"""
     skills = hif_memory_skills()
     out: list[str] = []
     for raw in texts:
         t = _norm(raw)
-        if "使用後" not in t and "除外" not in t:
+        if not _EXAM_ABILITY.search(t):
             continue
-        hit = None
-        best = 0
-        for sid, desc in skills.items():
-            m = _KEY.search(desc)
-            if m and m.group(1) in t and len(m.group(1)) > best:
-                hit, best = sid, len(m.group(1))
+        # 名字最早出现的那张、同一处取最长的：后半截的效果说明里也可能带别的卡名
+        found = min(((t.find(n), -len(n), sid) for n, sid in _skill_by_card().items() if n in t), default=None)
+        hit = found[2] if found else None
         if hit is None:
             scored = max(
                 skills.items(), key=lambda kv: difflib.SequenceMatcher(None, _norm(kv[1]), t).ratio(), default=None

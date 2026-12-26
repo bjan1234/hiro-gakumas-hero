@@ -185,10 +185,12 @@ class TowerGnrpa:
             for g in rx.zone(z):
                 pools[z][rx.card_info(g)[0]].append(g)
 
-        def take(cid, zone, u=0):
+        def take(cid, zone, u=0, exact=False):
             for z in [zone] + [x for x in pools if x != zone]:
-                if pools[z].get(cid):
-                    return pools[z][cid].pop(0)
+                if pool := pools[z].get(cid):
+                    # exact：同一张卡有几份、强化不同时，先拿强化和画面一致的那份
+                    i = next((i for i, g in enumerate(pool) if exact and rx.card_info(g)[1] == int(u or 0)), 0)
+                    return pool.pop(i)
             # 引擎牌组里没有：眠気这类机关 / 效果生成的卡（或编成没读到的牌），按画面新建一张接住
             if hasattr(rx, "new_card"):
                 try:
@@ -199,7 +201,7 @@ class TowerGnrpa:
                 return g
             return None
 
-        hand = [take(c["id"], "hand", c.get("u")) for c in obs["hand"]]
+        hand = [take(c["id"], "hand", c.get("u"), exact=True) for c in obs["hand"]]
         grave = [take(c["id"], "grave", c.get("u")) for c in obs.get("grave") or []]
         lost = [take(c["id"], "lost", c.get("u")) for c in obs.get("lost") or []]
         ups = {c["id"]: c.get("u") for c in obs.get("deck") or []}
@@ -215,6 +217,12 @@ class TowerGnrpa:
         ]
         if None in hand:
             raise RuntimeError(f"手牌对不上引擎牌组：{[c['id'] for c, g in zip(obs['hand'], hand) if g is None]}")
+        # 考试中的支援强化是随机的，引擎掷的和实机不同：手牌强化次数按画面（同 hiro.sim.track._order_hand；12-25 选拔 1：
+        # 画面是「頂点へ+」、引擎按没强化算，之后每次加分少 4–13%；引擎多掷了强化的牌反过来多算 29%）
+        if hasattr(rx, "set_card_upgrade"):
+            for c, g in zip(obs["hand"], hand):
+                if c.get("u") is not None and rx.set_card_upgrade(g, int(c["u"])):
+                    self.stats["hand_upgrade"] += 1
         rx.set_zone("hand", hand)
         rx.set_zone("grave", [g for g in grave if g])
         rx.set_zone("lost", [g for g in lost if g])
