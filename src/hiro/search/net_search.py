@@ -163,7 +163,7 @@ def fired_at_start(items, enchants=(), skills=()) -> list[str]:
     rows = []
     for item in items or ():
         try:
-            rows += [r for _, _, r in (item_enchants(m, item) or (None, []))[1]] + permanent_enchants(m, item)
+            rows += [x[-1] for x in (item_enchants(m, item) or (None, []))[1]] + permanent_enchants(m, item)
         except Exception as e:  # noqa: BLE001  主数据没有这一项
             logger.info("P 道具 %s 查不到附魔：%s", item, e)
     for eid in enchants or ():
