@@ -1059,6 +1059,16 @@ def test_tower_align_trusts_only_seen_turn_types():
     assert set(tt[1:]) != {1}, tt  # 未来回合不再全是 Vo
 
 
+def test_unread_hand_upgrade_is_marked():
+    """手牌强化读不到时 u 按培育牌组填，要标出来（u_guess），搜索不能当成画面读数。"""
+    from hiro.bench_bridge.screen import ScreenTracker, from_screen
+
+    st, mem = _state([_card(0, "p_card-a"), _card(1, "p_card-b")], remaining=5, turn=1)
+    st.hand[0].upgrade = None
+    obs = from_screen(st, mem, st.legal_actions(), ScreenTracker([("p_card-a", 1), ("p_card-b", 0)], None), {})[0]
+    assert [c.get("u_guess") for c in obs["hand"]] == [1, None]
+
+
 @pytest.mark.sim_master
 def test_align_sets_hand_upgrades_from_screen():
     """12-25 选拔 1：画面手牌的强化次数没写进引擎，引擎用自己随机掷的支援强化，加分忽高忽低。"""
@@ -1077,6 +1087,9 @@ def test_align_sets_hand_upgrades_from_screen():
     assert base == [c["u"] for c in TTMR16_T1["hand"]]
     up = dict(TTMR16_T1, hand=[dict(c, u=c["u"] + 1) for c in TTMR16_T1["hand"]])
     algo._align(up)  # 画面多一个「+」（支援强化）
+    assert levels() == [u + 1 for u in base]
+    # 画面读不到（u 是按培育牌组猜的）：引擎里已有的强化不动
+    algo._align(dict(TTMR16_T1, hand=[dict(c, u_guess=1) for c in TTMR16_T1["hand"]]))
     assert levels() == [u + 1 for u in base]
     algo._align(TTMR16_T1)  # 引擎多掷了、画面没有：去掉
     assert levels() == base
@@ -1308,10 +1321,12 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
 
 @pytest.mark.sim_master
 @pytest.mark.bench_on
-@pytest.mark.parametrize(
-    "remaining, icon, want", [(10, True, ["plan", "icon"]), (10, False, ["plan"]), (9, True, ["plan"])]
-)
-def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, want):
+@pytest.mark.parametrize("late", [False, True])  # late：第一步倍率没读全，第二步才拼编成
+@pytest.mark.parametrize("remaining, icon, played, want", [
+    (10, True, False, ["plan", "icon"]), (10, False, False, ["plan"]), (9, True, False, ["plan"]),
+    (10, True, True, ["plan"]),  # 重进：已经出过牌，图标可能是持续效果卡
+])  # fmt: skip
+def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, played, want, late):
     """12-25 选拔 1：开考就有回忆附魔「はじけるパッション 1回」，拼编成时却写死没有。方案里的照给；第 1 回合再按画面核对。"""
     monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
     monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
@@ -1335,7 +1350,15 @@ def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, wa
     st, mem = _state([_card(0, "p_card-a")], remaining=remaining, turn=11 - remaining)
     st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
     st.statuses = [{"type": None, "name": "x", "value": 1, "unit": "stack"}] if icon else []
-    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    if played:
+        mem.history.append("play:0")
+    acts = [Action.from_legal(a) for a in st.legal_actions()]
+    if late:
+        full, st.attr_permils = st.attr_permils, {"Vo": 20000}
+        adv.decide(st, mem, None, acts)
+        assert adv.exam_loadout is None
+        st.attr_permils, st.statuses = full, []  # 第二步图标已经变了
+    adv.decide(st, mem, None, acts)
     assert algo.ctx.loadout["skills"] == want
 
 

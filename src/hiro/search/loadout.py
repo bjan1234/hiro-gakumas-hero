@@ -52,9 +52,11 @@ def start_skills(planned, statuses, *, first: bool) -> tuple[tuple[str, ...], st
     """开考时的回忆附魔 = 方案里的（planned）和画面核对后的结果 + 说明（没有要说的为空）。
 
     开考第一帧（first：第 1 回合、还没出过牌喝过饮料）状态栏里有卡名图标 + 「n回」的就是回忆附魔；之后出过的持续效果卡也用卡名图标，
-    分不开，只信方案。画面和方案有重合：取并集（图标可能有没认出来的）；完全不同：方案过期，按画面；画面一个都没认出：按方案。"""
+    分不开，只信方案。画面和方案有重合：取并集（图标可能有没认出来的）；完全不同：图标都认出来了 = 方案过期，按画面；
+    还有没认出的卡名图标：可能就是方案里那个，也取并集。画面一个都没认出：按方案。"""
     planned = tuple(planned or ())
     seen: list[str] = []
+    unknown = any(not s.get("type") and not s.get("name") for s in statuses or ())
     for s in (statuses or ()) if first else ():
         if s.get("type") or not s.get("value") or s.get("unit") not in ("stack", "none", None):
             continue
@@ -65,7 +67,7 @@ def start_skills(planned, statuses, *, first: bool) -> tuple[tuple[str, ...], st
         return planned, ""
     names = {sid: card for card, sid in _skill_by_card().items()}
     shown = "、".join(names[s] for s in seen)
-    if planned and not set(seen) & set(planned):
+    if planned and not unknown and not set(seen) & set(planned):
         return tuple(seen), f"回忆附魔按开考画面（{shown}），和编成方案的不同"
     return planned + tuple(s for s in seen if s not in planned), f"回忆附魔按开考画面补（{shown}）"
 

@@ -48,6 +48,13 @@ def test_last_character_shaped_like_plus_is_not_counted(name, plus):
     assert hif.hand_plus(_bar(len(name), plus, plus_like_last=True), name, center_x=MID, covered=False) == plus
 
 
+def test_wrong_card_name_does_not_override_visible_plus():
+    """卡面认错、字数差两个：反推会得出 3 个「+」，和露出来的 0 个差太多，不猜。"""
+    bar = _bar(6, 0)
+    assert hif.plus_by_layout(bar, "頂点へへ", center_x=MID) == 3
+    assert hif.hand_plus(bar, "頂点へへ", center_x=MID, covered=False) is None
+
+
 @pytest.mark.parametrize("name", ["トキメキ", "200%スマイル", "ブランディングの基本", None])
 def test_layout_not_usable_keeps_old_reading(name):
     """首字留白大、带半角字、名字长到会缩字：左端说明不了什么，照旧（盖住的 = 未知）。"""

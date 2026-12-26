@@ -447,7 +447,10 @@ def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, ex
             plays.discard(c.slot)
             lg = [a for a in lg if a != ["play", c.slot]]
             logger.info("出不了 %s：%s（画面上卡没变灰，按代价排除）", c.card_id, why)
-        hand.append({"id": c.card_id, "u": int(u or 0), "p": int(c.slot in plays)})
+        row = {"id": c.card_id, "u": int(u or 0), "p": int(c.slot in plays)}
+        if c.upgrade is None:
+            row["u_guess"] = 1  # u 不是画面读到的：搜索对齐时不拿它改引擎里的级数（引擎可能知道考试中的强化）
+        hand.append(row)
     stance, status = [None, 0], _status_rows(state)
     plan, shown = exam.get("plan"), getattr(state, "stance", None)
     # 只有 アノマリー 有架势和全力値。流派不知道时（偶像之路的 plan 是 0）看画面：本场读到过就是

@@ -417,7 +417,8 @@ def _overlay_screen(obs: dict, screen: dict, state) -> dict:
     for k in ("turn", "limit", "types", "permil"):
         obs["exam"][k] = screen["exam"][k]
     if [c["id"] for c in obs["hand"]] == [c["id"] for c in screen["hand"]]:
-        obs["hand"] = [dict(c, u=h["u"], p=h["p"]) for c, h in zip(obs["hand"], screen["hand"])]
+        # 卡 ID / 强化 / 能不能打（和「强化是猜的」标记）都用画面的，引擎多知道的特别指导留着
+        obs["hand"] = [{**c, **h} for c, h in zip(obs["hand"], screen["hand"])]
     else:
         obs["hand"] = screen["hand"]  # 手牌顺序 / 内容和画面对不上：动作要落到画面，用画面的
     obs["drinks"], obs["legal"] = screen["drinks"], screen["legal"]
@@ -640,6 +641,9 @@ class BenchAdvisor:
         self._number: int | None = None
         self._live_built = False
         self._history: list = []
+        self._opening: tuple[bool, int | None, list] | None = (
+            None  # 这一场第一次决策：(没出过牌的第 1 回合, 剩余回合, 状态图标)
+        )
         self._calc_pm: dict = {}  # 按三属性粗算的倍率（只当比例用）
         self._seen_pm: dict = {}  # 这一场画面实读到的倍率（每属性最后一次非 0 的读数）
         self._live_wait: str | None = None  # 实机拼编成在等什么（倍率没读到）：这一步用 uinet、下一步再拼
@@ -721,6 +725,7 @@ class BenchAdvisor:
         self.exam["permil_default"], self.exam["allocation"] = _round_defaults(self.label, self.deck, self.max_hp)
         if self.max_hp and not self.exam.get("max_stamina"):
             self.exam["max_stamina"] = int(self.max_hp)  # 画面帧没给最大体力时（screen.from_screen 的退路）用开考读数
+        self._opening = None
         self._history: list = []  # 这一场执行过的 (UIObs, 动作)：编成晚拼时交给搜索补放（ExamGnrpa._replay）
         self.tower_loadout = None
         self.known_draws = None
@@ -925,11 +930,9 @@ class BenchAdvisor:
                 items += seen
             skills: tuple = ()
             if base in HIF_QUALIFY_ROUNDS:
-                ex = obs.get("exam") or {}
-                first = (
-                    not getattr(self, "_history", None) and ex.get("turn") == 1 and self._remaining == ex.get("limit")
-                )
-                skills, why = start_skills(run["skills"], getattr(self, "_statuses", None), first=first)
+                fresh, left, icons = self._opening or (False, None, [])
+                first = fresh and left is not None and left == (obs.get("exam") or {}).get("limit")
+                skills, why = start_skills(run["skills"], icons, first=first)
                 notes = list(notes) + ([why] if why else [])
             lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=list(skills))
             if notes:
@@ -1365,9 +1368,15 @@ class BenchAdvisor:
             return self.rules.decide(state, memory, previews, legal)
         t0 = time.monotonic()
         try:
+            if self._opening is None:  # 编成可能晚几步才拼（等倍率），那时状态栏已经不是开考的样子
+                fresh = (getattr(memory, "turn", None) or 1) <= 1 and not getattr(memory, "history", None)
+                self._opening = (
+                    fresh,
+                    getattr(state, "remaining_turns", None),
+                    list(getattr(state, "statuses", None) or ()),
+                )
             obs, slot_of, origin = self._obs(state, memory, legal)
             self._remaining = getattr(state, "remaining_turns", None)  # 回合表编号判断用（_table_actual）
-            self._statuses = getattr(state, "statuses", None)  # 开考画面的回忆附魔（_live_exam_loadout）
             self._seen_pm.update({k: v for k, v in (getattr(state, "attr_permils", None) or {}).items() if v})
             if not getattr(self, "_round_checked", True):
                 self._round_checked = True

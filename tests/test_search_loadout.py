@@ -59,6 +59,8 @@ def test_start_skills_checked_against_first_screen():
     got, why = lo.start_skills((b,), screen, first=True)  # 完全不同 = 手动换过回忆
     assert got == (a,) and "はじけるパッション" in why
     assert lo.start_skills((b,), [], first=True) == ((b,), "")  # 画面没认出：按方案
+    # 还有没认出卡名的图标：可能就是方案里那个，不能判成方案过期
+    assert set(lo.start_skills((b,), [*screen, _icon(None, None, "none")], first=True)[0]) == {a, b}
 
 
 def test_start_skills_ignores_card_effects():

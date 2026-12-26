@@ -202,7 +202,7 @@ class TowerGnrpa:
                 return g
             return None
 
-        hand = [take(c["id"], "hand", c.get("u"), exact=True) for c in obs["hand"]]
+        hand = [take(c["id"], "hand", c.get("u"), exact=not c.get("u_guess")) for c in obs["hand"]]
         grave = [take(c["id"], "grave", c.get("u")) for c in obs.get("grave") or []]
         lost = [take(c["id"], "lost", c.get("u")) for c in obs.get("lost") or []]
         ups = {c["id"]: c.get("u") for c in obs.get("deck") or []}
@@ -222,7 +222,7 @@ class TowerGnrpa:
         # 画面是「頂点へ+」、引擎按没强化算，之后每次加分少 4–13%；引擎多掷了强化的牌反过来多算 29%）
         if hasattr(rx, "set_card_upgrade"):
             for c, g in zip(obs["hand"], hand):
-                if c.get("u") is not None and rx.set_card_upgrade(g, int(c["u"])):
+                if c.get("u") is not None and not c.get("u_guess") and rx.set_card_upgrade(g, int(c["u"])):
                     self.stats["hand_upgrade"] += 1
         rx.set_zone("hand", hand)
         rx.set_zone("grave", [g for g in grave if g])
