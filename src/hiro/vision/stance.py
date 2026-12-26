@@ -78,7 +78,7 @@ def _icons() -> tuple[dict[str, list[np.ndarray]], list[np.ndarray]]:
 
 
 def _render(text: str, height: int) -> np.ndarray:
-    from PIL import Image, ImageDraw, ImageFont  # 只有渲染模板时用（同 digits._templates）
+    from PIL import Image, ImageDraw, ImageFont  # type: ignore[import-not-found]  # 渲染模板时才用，同 digits._templates
 
     size, pad = 200, 3
     font = ImageFont.truetype(str(assets.font_path()), size)
