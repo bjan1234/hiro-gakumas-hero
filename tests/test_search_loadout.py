@@ -102,7 +102,13 @@ def test_next_exam_enchants_explain_themselves():
     f = lambda **k: lo.next_exam_enchants({"items": [POUCH_02], **k}, HIRO3)[1]  # noqa: E731
     assert "2 份" in (f(pitem_triggers=["lesson@9", "lesson@11"]) or "")
     assert "没有触发记录" in (f() or "")  # 旧版本记的账本续跑
-    assert "没读到" in (f(pitem_triggers=None) or "")
+    assert "没记全" in (f(pitem_triggers=["unrecorded"]) or "")
+    said = f(pitem_triggers=["unrecorded", "lesson@11"]) or ""
+    assert "1 份" in said and "没记全" in said
+    assert f(pitem_triggers=None) is None  # run_loadout 已经说了（选拔、本战都要看到）
+    assert any(
+        "没读到" in n for n in lo.run_loadout({"items": [POUCH_02], "pitem_triggers": None}, None, idol=HIRO3)[1]
+    )
     assert f(pitem_triggers=["shop@12"]) is None  # 确实没触发
     assert lo.next_exam_enchants({"items": ["pitem_x"]}, HIRO3) == ([], None)
 

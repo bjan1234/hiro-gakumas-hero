@@ -109,6 +109,16 @@ def test_day_changed_plan_keeps_only_the_last_action():
     assert st.produce["pitem_triggers"] == ["lesson@9"]
 
 
+def test_old_ledger_is_marked_incomplete():
+    """旧版本记的账本没有触发记录，续跑后选了行动也要留着「之前没记全」的标记；下一段清掉。"""
+    st = _go(GameState(produce={"items": [POUCH]}), "OpenLessonVocalSp", 11, 1)
+    assert st.produce["pitem_triggers"] == ["unrecorded", "lesson@11"]
+    st = _go(st, "EventSchoolVocal", 11, 2)
+    assert st.produce["pitem_triggers"] == ["unrecorded"]
+    st, _ = apply_event(st, _ev("PITEM_CUSTOMIZE", seq=3, item_id=MOJA, replaces=POUCH))
+    assert st.produce["pitem_triggers"] == []
+
+
 def test_unread_customize_choice_keeps_item_and_stops_counting():
     """12-16 seq 1233：选中的那项名字没读到（只有颜色），原来按颜色记回ポーチ。留着原来那件，这一段的加成不算（不知道是哪种）。"""
     from hiro.loop.events import events_from_step

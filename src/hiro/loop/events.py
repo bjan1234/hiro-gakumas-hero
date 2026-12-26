@@ -65,7 +65,8 @@ def _apply_items(s: GameState, e: Event) -> None:
         if "pitem_triggers" in s.produce and s.produce["pitem_triggers"] is None:
             return  # 不知道拿的是哪一件，这一段不计
         day = f"@{a.get('day')}"
-        seen = [x for x in s.produce.get("pitem_triggers") or [] if not x.endswith(day)]
+        # 拿到道具时一定会写 []；没有这个键 = 旧版本记的账本，之前的天数没记，留个标记（拼编成时提示可能少算）
+        seen = [x for x in s.produce.get("pitem_triggers", ["unrecorded"]) if not x.endswith(day)]
         s.produce["pitem_triggers"] = [*seen, a["trigger"] + day] if a.get("trigger") else seen
         s.sources["produce.pitem_triggers"] = Source("infer", e.seq)
         return

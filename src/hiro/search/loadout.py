@@ -188,21 +188,26 @@ def next_exam_enchants(produce: dict | None, idol: str | None) -> tuple[list[str
     seen = produce.get("pitem_triggers")
     try:
         items = _custom_items(produce, idol)
-        if not seen:  # None：没读到是哪一件；没有这个键：旧版本记的账本。空列表 = 确实没触发
-            if seen is None and any(pitem.next_exam_enchants(i) for i in items):
-                why = "没读到是哪一件" if "pitem_triggers" in produce else "没有触发记录（旧账本）"
-                return [], f"定制 P 道具{why}：「次の試験」加成按没有搜"
-            return [], None
-        out = [e for i in items for e in pitem.next_exam_enchants(i, seen)]
+        if "pitem_triggers" in produce and seen is None:
+            return [], None  # 没读到是哪一件：run_loadout 已说明
+        out = [e for i in items for e in pitem.next_exam_enchants(i, seen or [])]
+        old = ""
+        if (seen is None or "unrecorded" in seen) and any(pitem.next_exam_enchants(i) for i in items):
+            old = "没有触发记录（旧账本）" if seen is None else "之前的触发没记全（旧账本）"
     except Exception as e:  # noqa: BLE001  主数据不可用：少算这份加成，别的编成照用
         return [], f"定制 P 道具的「次の試験」加成查不到（{type(e).__name__}: {e}）：按没有搜"
-    return out, f"定制 P 道具的「次の試験」加成 {len(out)} 份（{'、'.join(seen)}）" if out else None
+    if not out and not old:
+        return [], None
+    said = f"定制 P 道具的「次の試験」加成 {len(out)} 份（{'、'.join(seen or [])}）"
+    return out, f"{said}，{old}，可能少算" if old else said
 
 
 def run_loadout(produce: dict | None, plan: dict | None, *, idol: str | None = None) -> tuple[dict, list[str]]:
     """{items, supports, skills}（都是 tuple，给 R2Setup）+ 说明。idol：偶像卡 ID，定制 P 道具按它的计划改正。"""
     notes: list[str] = []
     items = _custom_items(produce, idol)
+    if "pitem_triggers" in (produce or {}) and (produce or {})["pitem_triggers"] is None:
+        notes.append("定制 P 道具没读到选的是哪一件：按上一段的算，这一段的加成按没有搜")
     if not items:
         notes.append("P 道具没记账：按没有 P 道具搜")
     supports: tuple = ()
