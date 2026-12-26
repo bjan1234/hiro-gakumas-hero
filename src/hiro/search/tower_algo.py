@@ -17,6 +17,7 @@ import json
 import logging
 import random
 import time
+from typing import Any
 from dataclasses import dataclass, field
 
 logger = logging.getLogger("hiro.search.tower")
@@ -174,7 +175,7 @@ class TowerGnrpa:
 
     # ---------------------------------------------------------------- 对齐
     def _align(self, obs: dict) -> None:
-        rx = self.rx
+        rx: Any = self.rx
         guard = 0
         while not rx.ended and rx.current_turn < int(obs["exam"]["turn"]) and guard < 4:
             rx.step(("end",))
