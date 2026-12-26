@@ -1,5 +1,7 @@
 """任务 ②：这一局的编成 → 合成开局的 P 道具 / 支援卡 / 回忆附魔。"""
 
+from typing import Any
+
 from hiro.search import loadout as lo
 
 import pytest
@@ -96,13 +98,32 @@ def test_next_exam_enchants_from_custom_pitem():
     assert f(moja + "_00-04-4-001", "shop@16") == []
 
 
+def test_next_exam_enchants_explain_themselves():
+    f = lambda **k: lo.next_exam_enchants({"items": [POUCH_02], **k}, HIRO3)[1]  # noqa: E731
+    assert "2 份" in (f(pitem_triggers=["lesson@9", "lesson@11"]) or "")
+    assert "没有触发记录" in (f() or "")  # 旧版本记的账本续跑
+    assert "没读到" in (f(pitem_triggers=None) or "")
+    assert f(pitem_triggers=["shop@12"]) is None  # 确实没触发
+    assert lo.next_exam_enchants({"items": ["pitem_x"]}, HIRO3) == ([], None)
+
+
 def test_next_exam_enchants_reach_the_engine():
-    """两层 +4 真的进了引擎：所有得分牌参数成长 +8。"""
-    from hiro.sim.engine import master_commit
+    """真开一局：两份「参数增加+4」让同一张牌的加分按份数增加。"""
+    from hiro.bench_bridge.advisor import round_key
+    from hiro.search.exam_env import audition_row, exam_env
 
-    from gakumas_exam.master import shared
+    row = audition_row(HIRO3, "produce-007", round_key("qualify-2"), None)
+    encs = lo.next_exam_enchants({"items": [POUCH_02], "pitem_triggers": ["lesson@9", "lesson@11"]}, HIRO3)[0]
+    base = {"idol_card_id": HIRO3, "produce_id": "produce-007", "round": "qualify-2", "produce_cards": ["p_card-03-act-0_043"] * 8,
+            "starting_stamina": 40, "max_stamina": 40, "score_bonus_permils": [10000] * 3,
+            "exam": {"produce_exam_battle_config_id": row["produceExamBattleConfigId"]}}  # fmt: skip
 
-    m = shared(master_commit())
-    encs, note = lo.next_exam_enchants({"items": [POUCH_02], "pitem_triggers": ["lesson@9", "lesson@11"]}, HIRO3)
-    effects = [m.effect(i) for e in encs for i in m.enchant(e)["produceExamEffectIds"]]
-    assert len(effects) == 2 and note is not None and "2 份" in note
+    def gain(enchants):
+        rx: Any = exam_env({**base, "start_enchant_ids": enchants}, 7).rx
+        rx.advance()
+        before = rx.score
+        rx.step(next(a for a in rx.legal_actions() if a[0] == "play"))
+        return rx.score - before
+
+    none, one, two = gain([]), gain(encs[:1]), gain(encs)
+    assert len(encs) == 2 and none < one < two

@@ -652,7 +652,7 @@ def _pitem(prod: dict, args: dict, seq: int) -> list[Prediction]:
 
 
 def _no_change(prod: dict, args: dict, seq: int) -> list[Prediction]:
-    """PITEM_TRIGGER {trigger, day}：只记账（produce.pitem_triggers），画面上没有读数可核对。"""
+    """PITEM_TRIGGER {trigger?, day}：只记账（produce.pitem_triggers），画面上没有读数可核对。"""
     return []
 
 

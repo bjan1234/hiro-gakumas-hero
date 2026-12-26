@@ -165,12 +165,18 @@ def current_plan() -> dict | None:
 
 def _custom_items(produce: dict | None, idol: str | None) -> tuple:
     """账本里的 P 道具；定制 P 道具按偶像的计划改正（记账时不知道偶像，一律记成ロジック）。不知道偶像时照账本。"""
-    from hiro.bench_bridge.advisor import _plan_number
+    from hiro.bench_bridge.advisor import _engine_on_path, _plan_number
     from hiro.brain import pitem
 
     items = tuple((produce or {}).get("items") or ())
+    if not idol or not any(str(i).startswith("customize_pitem-") for i in items):
+        return items
+    _engine_on_path()  # _plan_number 查引擎的主数据；没进 sys.path 时它只返回 None
     n = _plan_number(idol)  # 2 センス / 3 ロジック / 4 アノマリー
-    return tuple(pitem.for_plan(i, f"{n - 1:02d}") for i in items) if n in (2, 3, 4) else items
+    if n not in (2, 3, 4):
+        logger.warning("偶像 %s 的计划查不到：定制 P 道具照账本的 ID（ロジック）", idol)
+        return items
+    return tuple(pitem.for_plan(i, f"{n - 1:02d}") for i in items)
 
 
 def next_exam_enchants(produce: dict | None, idol: str | None) -> tuple[list[str], str | None]:
@@ -178,9 +184,16 @@ def next_exam_enchants(produce: dict | None, idol: str | None) -> tuple[list[str
     本战前一定换成最后一段，所以只有选拔要用。"""
     from hiro.brain import pitem
 
-    seen = list((produce or {}).get("pitem_triggers") or [])
+    produce = produce or {}
+    seen = produce.get("pitem_triggers")
     try:
-        out = [e for i in _custom_items(produce, idol) for e in pitem.next_exam_enchants(i, seen)]
+        items = _custom_items(produce, idol)
+        if not seen:  # None：没读到是哪一件；没有这个键：旧版本记的账本。空列表 = 确实没触发
+            if seen is None and any(pitem.next_exam_enchants(i) for i in items):
+                why = "没读到是哪一件" if "pitem_triggers" in produce else "没有触发记录（旧账本）"
+                return [], f"定制 P 道具{why}：「次の試験」加成按没有搜"
+            return [], None
+        out = [e for i in items for e in pitem.next_exam_enchants(i, seen)]
     except Exception as e:  # noqa: BLE001  主数据不可用：少算这份加成，别的编成照用
         return [], f"定制 P 道具的「次の試験」加成查不到（{type(e).__name__}: {e}）：按没有搜"
     return out, f"定制 P 道具的「次の試験」加成 {len(out)} 份（{'、'.join(seen)}）" if out else None

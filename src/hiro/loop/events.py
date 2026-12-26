@@ -58,11 +58,15 @@ def _apply_items(s: GameState, e: Event) -> None:
     produce.items 去核对，账本一直是空的（8a3a1e7 11-18：初 PRO 连固有道具都没有，H.I.F mainz4 整局 items 为空，搜索引擎里没有 P 道具）。
     同名分不清（只有 pitem_ids 多个）时不记，不猜。"""
     a = e.args or {}
-    if e.kind == "PITEM_TRIGGER":  # 定制 P 道具这一段触发过几次（同一天只记一次：续跑会重选同一天）
+    if (
+        e.kind == "PITEM_TRIGGER"
+    ):  # 定制 P 道具这一段触发过几次：一天只有一个行动，重选（没点上 / 续跑）时以最后一次为准
         s.produce = s.produce if s.produce is not None else {}
-        seen = list(s.produce.get("pitem_triggers") or [])
-        key = f"{a.get('trigger')}@{a.get('day')}"
-        s.produce["pitem_triggers"] = seen if key in seen else [*seen, key]
+        if "pitem_triggers" in s.produce and s.produce["pitem_triggers"] is None:
+            return  # 不知道拿的是哪一件，这一段不计
+        day = f"@{a.get('day')}"
+        seen = [x for x in s.produce.get("pitem_triggers") or [] if not x.endswith(day)]
+        s.produce["pitem_triggers"] = [*seen, a["trigger"] + day] if a.get("trigger") else seen
         s.sources["produce.pitem_triggers"] = Source("infer", e.seq)
         return
     if e.kind not in ("PITEM_ACQUIRE", "PITEM_CUSTOMIZE"):
@@ -76,7 +80,7 @@ def _apply_items(s: GameState, e: Event) -> None:
     if e.kind == "PITEM_CUSTOMIZE" and a.get("replaces") in items:
         items.remove(a["replaces"])
     if e.kind == "PITEM_CUSTOMIZE":
-        s.produce["pitem_triggers"] = []  # 新的一段从头计
+        s.produce["pitem_triggers"] = None if a.get("unread") else []  # 新的一段从头计；没读到是哪一件：None
         s.sources["produce.pitem_triggers"] = Source("infer", e.seq)
     if e.kind == "PITEM_ACQUIRE" and item in items:
         return  # 同一件已经记过（获得演出和选择动作各发一次、没配上对时）
@@ -203,7 +207,7 @@ def events_from_step(
 
         trigger = pitem.day_trigger(args.get("step_type"))
         custom = any(str(x).startswith("customize_pitem-") for x in (produce or {}).get("items") or [])
-        if trigger and custom:
+        if custom:  # 不触发的行动（授業 / 休息）也发：同一天改选过来时要去掉先前那条
             day = (produce or {}).get("step")
             E("PITEM_TRIGGER", trigger=trigger, day=day if day is not None else f"seq{seq}")
     elif page == "SELECT_CARD" and kind == "ActivateEffect":
@@ -272,9 +276,13 @@ def events_from_step(
             if chosen is not None and not (isinstance(chosen, dict) and chosen.get("pitem_id"))
             else None
         )
+        old = next((x for x in (produce or {}).get("items") or [] if str(x).startswith("customize_pitem-")), None)
         new = pitem.custom_id(p) if p else None
-        if new:
-            old = next((x for x in (produce or {}).get("items") or [] if str(x).startswith("customize_pitem-")), None)
+        if isinstance(chosen, dict) and chosen.get("custom") and not chosen.get("name"):
+            # 毛绒 / 装饰那两段的名字没读到：只剩颜色，会被当成第一段的ポーチ。留着上一段，不猜
+            if old:
+                E("PITEM_CUSTOMIZE", item_id=old, replaces=old, unread=True)
+        elif new:
             E("PITEM_CUSTOMIZE", item_id=new, replaces=old)
     elif page == "SPECIAL_GUIDANCE" and kind == "CustomizeCard" and args.get("customize_id"):
         # 记下定制了哪一项、几级（任务 ②：搜索起点要知道卡的定制，原来只记「定制过」）

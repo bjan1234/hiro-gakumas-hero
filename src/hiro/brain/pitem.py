@@ -117,9 +117,9 @@ def day_trigger(step_type: str | None) -> str | None:
     return {"Shop": "shop", "EventActivity": "outing", "Present": "present"}.get(t)
 
 
-def next_exam_enchants(item_id: str, triggers: list[str]) -> list[str]:
+def next_exam_enchants(item_id: str, triggers: list[str] | None = None) -> list[str]:
     """「次の試験開始時」的加成 → 下一场的开考附魔 ID，触发几次就几份（不超过「プロデュース中N回」）。
-    triggers：拿到这一段之后的触发记录，每项「类别@第几天」（produce.pitem_triggers）。
+    triggers：拿到这一段之后的触发记录，每项「类别@第几天」（produce.pitem_triggers）；不给 = 触发满。
     最后一段是「以降の試験開始時」（ExamPermanentAuditionStatusEnchant），引擎按道具自己算，这里不返回。"""
     from hiro.state.context import catalog
 
@@ -127,8 +127,8 @@ def next_exam_enchants(item_id: str, triggers: list[str]) -> list[str]:
     if not row:
         return []
     want = _TRIGGERS.get(row.get("produceTriggerId") or "")
-    n = sum(t.split("@")[0] == want for t in triggers)
-    n = min(n, int(row.get("produceEffectTriggerCount") or n))
+    cap = int(row.get("produceEffectTriggerCount") or 1)
+    n = cap if triggers is None else min(cap, sum(t.split("@")[0] == want for t in triggers))
     effects = [e for i in row.get("produceEffectIds") or [] for e in catalog().by_id("ProduceEffect", i)]
     once = [
         e["produceExamStatusEnchantId"]
