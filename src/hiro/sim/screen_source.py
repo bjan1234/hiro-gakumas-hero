@@ -315,7 +315,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         from hiro.search.loadout import current_plan, run_loadout
 
         produce = (getattr(self.session.state, "produce", None) or {}) if self.session is not None else {}
-        run, notes = run_loadout(produce, current_plan())
+        run, notes = run_loadout(produce, current_plan(), idol=getattr(self.profile, "idol_id", None))
         if not run.get("items") and (unique := unique_item(getattr(self.profile, "idol_id", None))):
             run = {**run, "items": (unique,)}
             notes = [n for n in notes if "P 道具没记账" not in n] + [

@@ -67,3 +67,34 @@ def test_banner_not_select_pitem():
     from hiro.vision.offline import load
 
     assert classify(load(cv2.imread(str(p)))).name != "SELECT_PITEM"
+
+
+POUCH, MOJA = "customize_pitem-03-04-3-003", "customize_pitem-03-04-3-003_00-04-2-004_03-03-1-001"
+
+
+def _go(st, step_type, step, seq, ok=True):
+    """日程页选了一天的行动并做成了。"""
+    from hiro.loop.events import events_from_step
+
+    st.produce["step"] = step
+    act = {"kind": "ProduceNext", "args": {"step_type": step_type}}
+    for e in events_from_step("ACTION_SELECT", act, ok, {}, st.produce, seq=seq):
+        st, _ = apply_event(st, e)
+    return st
+
+
+def test_custom_pitem_triggers_counted_by_day():
+    """12-25 选拔 2：ポーチ「レッスン終了時、次の試験開始時…」拿到后上了 2 节课，账本没记触发过几次。"""
+    st = GameState(produce={"items": ["pitem_x"]})
+    st = _go(st, "OpenLessonVocalSp", 5, 1)
+    assert "pitem_triggers" not in st.produce  # 还没有背包
+    st, _ = apply_event(st, _ev("PITEM_CUSTOMIZE", seq=2, item_id=POUCH))
+    for i, (kind, day, ok) in enumerate([
+        ("Present", 8, True), ("OpenLessonVocalNormal", 9, True), ("OpenLessonVocalNormal", 9, True),  # 续跑重选同一天
+        ("EventSchoolVisual", 10, True), ("OpenLessonVocalSp", 11, False), ("OpenLessonVocalSp", 11, True), ("Shop", 12, True),
+    ]):  # fmt: skip
+        st = _go(st, kind, day, 3 + i, ok)
+    assert st.produce["pitem_triggers"] == ["present@8", "lesson@9", "lesson@11", "shop@12"]
+    st, _ = apply_event(st, _ev("PITEM_CUSTOMIZE", seq=20, item_id=MOJA, replaces=POUCH))
+    assert st.sources["produce.pitem_triggers"].seq == 20
+    assert st.produce["pitem_triggers"] == [] and st.produce["items"] == ["pitem_x", MOJA]

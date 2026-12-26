@@ -913,14 +913,14 @@ class BenchAdvisor:
                             "produce_exam_battle_npc_group_id": row["produceExamBattleNpcGroupId"]},
                       audition={k: row.get(k) for k in ("rankThreshold", "baseScore", "forceEndScore", "voteCount", "isStaticNpcScore", "number")})  # fmt: skip
         try:
-            from hiro.search.loadout import current_plan, run_loadout, start_skills
+            from hiro.search.loadout import current_plan, next_exam_enchants, run_loadout, start_skills
 
             produce_state = (
                 (getattr(getattr(self._session, "state", None), "produce", None) or {})
                 if self._session is not None
                 else {}
             )
-            run, notes = run_loadout(produce_state, current_plan())
+            run, notes = run_loadout(produce_state, current_plan(), idol=idol)
             # 回忆附魔（run["skills"]）只认 H.I.F 回忆技能（触发 p_trigger-start_audition-for_hif_memory，只在 H.I.F 考试生效），
             # 选拔也带（12-25 选拔 1 开考就有「はじけるパッション 1回」），初 / N.I.A 不给；N.I.A 回忆能力（「1次オーディション開始時、30%の確率で…」）还没解析，先按没有（3940a9 11-17）
             items = list(run["items"])
@@ -933,7 +933,10 @@ class BenchAdvisor:
                 fresh, left, icons = self._opening or (False, None, [])
                 first = fresh and left is not None and left == (obs.get("exam") or {}).get("limit")
                 skills, why = start_skills(run["skills"], icons, first=first)
-                notes = list(notes) + ([why] if why else [])
+                once, said = next_exam_enchants(produce_state, idol)
+                if once:
+                    lo["start_enchant_ids"] = once
+                notes = list(notes) + [w for w in (why, said) if w]
             lo.update(produce_item_ids=items, supports=list(run["supports"]), skills=list(skills))
             if notes:
                 logger.info("[%s] 拼编成：%s", self.label, "；".join(notes))

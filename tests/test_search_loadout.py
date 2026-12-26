@@ -68,3 +68,41 @@ def test_start_skills_ignores_card_effects():
     assert lo.start_skills((), [_icon("はじけるパッション")], first=False)[0] == ()
     icons = [_icon("モチベ", None, "none"), _icon("デイドリーミング", 3, "turns"), _icon("第一印象", 50, "percent")]
     assert lo.start_skills((), icons, first=True)[0] == ()
+
+
+HIRO3, HIRO_LOGIC = "i_card-shro-3-012", "i_card-shro-3-007"  # アノマリー / ロジック
+POUCH_02 = "customize_pitem-02-04-3-003"  # 账本里一律记成ロジック的写法（12-25 以前）
+
+
+def test_custom_pitem_follows_idol_plan():
+    """12-25 选拔 2：広（アノマリー）的ポーチ记成ロジック版，引擎拿到的是好印象・やる気。"""
+    moja = "customize_pitem-02-04-3-003_00-04-2-004_02-02-1-001_00-04-4-001"
+    got = lo.run_loadout({"items": ["pitem_x", moja]}, None, idol=HIRO3)[0]["items"]
+    assert got == ("pitem_x", "customize_pitem-03-04-3-003_00-04-2-004_03-03-1-001_00-04-4-001")
+    assert lo.run_loadout({"items": [moja]}, None, idol=HIRO_LOGIC)[0]["items"] == (moja,)
+    assert lo.run_loadout({"items": [moja]}, None)[0]["items"] == (moja,)  # 不知道偶像：不动
+
+
+def test_next_exam_enchants_from_custom_pitem():
+    """「次の試験開始時」的加成 = 这一段道具的触发次数（按主数据封顶），引擎不会自己算。"""
+    enc = "enchant-customize_pitem-03-04-3-001-enc01"
+    f = lambda item, *t: lo.next_exam_enchants({"items": [item], "pitem_triggers": list(t)}, HIRO3)[0]  # noqa: E731
+    assert f(POUCH_02, "present@8", "lesson@9", "lesson@11") == [enc, enc]
+    assert f(POUCH_02, "lesson@9", "lesson@11", "lesson@12") == [enc, enc]  # プロデュース中2回
+    assert f(POUCH_02, "shop@12") == [] and f(POUCH_02) == [] and f("pitem_x", "lesson@9") == []
+    moja = "customize_pitem-02-04-3-003_00-04-2-004_02-02-1-001"
+    assert f(moja, "lesson@15") == [] and len(f(moja, "shop@16")) == 1  # もじゃ（黄）认相談
+    # 最后一段（以降の試験開始時）引擎自己算，这里不能再加一份
+    assert f(moja + "_00-04-4-001", "shop@16") == []
+
+
+def test_next_exam_enchants_reach_the_engine():
+    """两层 +4 真的进了引擎：所有得分牌参数成长 +8。"""
+    from hiro.sim.engine import master_commit
+
+    from gakumas_exam.master import shared
+
+    m = shared(master_commit())
+    encs, note = lo.next_exam_enchants({"items": [POUCH_02], "pitem_triggers": ["lesson@9", "lesson@11"]}, HIRO3)
+    effects = [m.effect(i) for e in encs for i in m.enchant(e)["produceExamEffectIds"]]
+    assert len(effects) == 2 and note is not None and "2 份" in note

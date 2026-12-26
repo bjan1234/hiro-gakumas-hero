@@ -1281,7 +1281,7 @@ def test_live_exam_loadout_built_on_first_decision(monkeypatch):
 
     monkeypatch.setattr("hiro.search.exam_env.audition_row", ar)
     monkeypatch.setattr("hiro.search.loadout.run_loadout",
-                        lambda produce, plan: ({"items": ("pitem_k",), "supports": ({"_supportCardId": "s"},), "skills": ("hif_skill",)}, []))  # fmt: skip
+                        lambda produce, plan, idol=None: ({"items": ("pitem_k",), "supports": ({"_supportCardId": "s"},), "skills": ("hif_skill",)}, []))  # fmt: skip
     monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 12})
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1341,7 +1341,7 @@ def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, pl
            "rankThreshold": 1, "baseScore": 0, "forceEndScore": 0, "voteCount": 0, "isStaticNpcScore": False, "number": 1}  # fmt: skip
     monkeypatch.setattr("hiro.search.exam_env.audition_row", lambda *a, **k: row)
     monkeypatch.setattr("hiro.search.loadout.run_loadout",
-                        lambda produce, plan: ({"items": (), "supports": (), "skills": ("plan",)}, []))  # fmt: skip
+                        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ("plan",)}, []))  # fmt: skip
 
     def start(planned, statuses, *, first):
         return (*planned, *(["icon"] if first and statuses else [])), ""
@@ -1375,6 +1375,32 @@ def test_live_qualify_loadout_has_memory_skills(monkeypatch, remaining, icon, pl
     assert algo.ctx.loadout["skills"] == want
 
 
+@pytest.mark.sim_master
+@pytest.mark.bench_on
+def test_live_qualify_loadout_has_next_exam_pitem_bonus(monkeypatch):
+    """12-25 选拔 2：ポーチ触发了 2 次「次の試験開始時、全スキルカードのパラメータ値増加+4」，搜索里一次都没有。"""
+    monkeypatch.delenv("HIRO_EXAM_LOADOUT", raising=False)
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
+    monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "all")
+    row = {"produceExamBattleConfigId": "bc", "produceExamGimmickEffectGroupId": "", "produceExamBattleNpcGroupId": "npc",
+           "rankThreshold": 1, "baseScore": 0, "forceEndScore": 0, "voteCount": 0, "isStaticNpcScore": False, "number": 1}  # fmt: skip
+    monkeypatch.setattr("hiro.search.exam_env.audition_row", lambda *a, **k: row)
+    monkeypatch.setattr("hiro.bench_bridge.screen.audition_context", lambda *a, **k: {"crit": [1, 2, 3], "turns": 10})
+    algo = _Algo(("play", 0))
+    monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
+    adv = A.BenchAdvisor(CAMPUS_HIRO)
+    ledger = {"items": ["customize_pitem-02-04-3-003"], "pitem_triggers": ["present@8", "lesson@9", "lesson@11"]}
+    sess = SimpleNamespace(state=SimpleNamespace(produce=ledger))
+    ctx = {"exam": "qualify-2", "idol": "i_card-shro-3-012", "deck": [("p_card-a", 0)], "session": sess}
+    adv.on_round_start(1, ctx)
+    st, mem = _state([_card(0, "p_card-a")], remaining=10, turn=1)
+    st.attr_permils = {"Vo": 20000, "Da": 30000, "Vi": 10000}
+    adv.decide(st, mem, None, [Action.from_legal(a) for a in st.legal_actions()])
+    lo = algo.ctx.loadout
+    assert lo["produce_item_ids"][0] == "customize_pitem-03-04-3-003"
+    assert lo["start_enchant_ids"] == ["enchant-customize_pitem-03-04-3-001-enc01"] * 2
+
+
 @pytest.mark.bench_on
 @pytest.mark.parametrize("screen, want", [
     ({"turns_total": 7, "clear_target": 40, "perfect_target": None, "level_ids": ["L"], "lesson_limit_up_score": 0}, (7, 40, 80)),
@@ -1394,7 +1420,7 @@ def test_live_lesson_from_screen(monkeypatch, screen, want):
                                                                                "resultTargetValueLimit": 80}]))  # fmt: skip
     monkeypatch.setattr(
         "hiro.search.loadout.run_loadout",
-        lambda produce, plan: ({"items": ("pitem_k",), "supports": (), "skills": ()}, []),
+        lambda produce, plan, idol=None: ({"items": ("pitem_k",), "supports": (), "skills": ()}, []),
     )
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1431,7 +1457,8 @@ def test_live_loadout_max_stamina_falls_back_for_other_idols(monkeypatch, produc
     monkeypatch.setattr(tw, "master", lambda: SimpleNamespace(rows=lambda t: [{"id": "L", "limitTurn": 7, "successThreshold": 40,
                                                                                "resultTargetValueLimit": 80}]))  # fmt: skip
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
     algo = _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda *a, **k: algo)
@@ -1567,7 +1594,8 @@ def test_hajime_audition_permil_screen_first(monkeypatch, params, reads, want):
     )
     monkeypatch.setattr(tw, "score_bonus_permils", lambda cid, p: asked.update(params=p) or [3060, 2710, 1990])
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
     hif, search = _Algo(("play", 0)), _Algo(("play", 0))
     monkeypatch.setattr(A, "load_algo", lambda s=None, **kw: search if s == A.EXAM_DEFAULT_ALGO else hif)
@@ -1897,7 +1925,8 @@ def test_late_loadout_passes_history_and_schedule(monkeypatch):
     )
     monkeypatch.setattr(tw, "score_bonus_permils", lambda cid, p: [2990, 3580, 2330])
     monkeypatch.setattr(
-        "hiro.search.loadout.run_loadout", lambda produce, plan: ({"items": (), "supports": (), "skills": ()}, [])
+        "hiro.search.loadout.run_loadout",
+        lambda produce, plan, idol=None: ({"items": (), "supports": (), "skills": ()}, []),
     )
 
     class Begin(_Algo):

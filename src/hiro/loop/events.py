@@ -57,9 +57,16 @@ def _apply_items(s: GameState, e: Event) -> None:
     """P 道具账本 produce.items：PITEM_ACQUIRE 加一件、PITEM_CUSTOMIZE 换掉上一段（同牌组按事件增减）。原来只登记预测，画面上又读不到
     produce.items 去核对，账本一直是空的（8a3a1e7 11-18：初 PRO 连固有道具都没有，H.I.F mainz4 整局 items 为空，搜索引擎里没有 P 道具）。
     同名分不清（只有 pitem_ids 多个）时不记，不猜。"""
+    a = e.args or {}
+    if e.kind == "PITEM_TRIGGER":  # 定制 P 道具这一段触发过几次（同一天只记一次：续跑会重选同一天）
+        s.produce = s.produce if s.produce is not None else {}
+        seen = list(s.produce.get("pitem_triggers") or [])
+        key = f"{a.get('trigger')}@{a.get('day')}"
+        s.produce["pitem_triggers"] = seen if key in seen else [*seen, key]
+        s.sources["produce.pitem_triggers"] = Source("infer", e.seq)
+        return
     if e.kind not in ("PITEM_ACQUIRE", "PITEM_CUSTOMIZE"):
         return
-    a = e.args or {}
     ids = [x for x in a.get("pitem_ids") or [] if x]
     item = a.get("item_id") or a.get("pitem_id") or (ids[0] if len(ids) == 1 else None)
     if not item:
@@ -68,6 +75,9 @@ def _apply_items(s: GameState, e: Event) -> None:
     items = list(s.produce.get("items") or [])
     if e.kind == "PITEM_CUSTOMIZE" and a.get("replaces") in items:
         items.remove(a["replaces"])
+    if e.kind == "PITEM_CUSTOMIZE":
+        s.produce["pitem_triggers"] = []  # 新的一段从头计
+        s.sources["produce.pitem_triggers"] = Source("infer", e.seq)
     if e.kind == "PITEM_ACQUIRE" and item in items:
         return  # 同一件已经记过（获得演出和选择动作各发一次、没配上对时）
     items.append(item)
@@ -188,7 +198,15 @@ def events_from_step(
         ev.append(Event(seq=seq, kind=k, origin="action", args={kk: vv for kk, vv in a.items() if vv is not None}, basis="observe_only",
                         ref={"decision_seq": seq}))  # fmt: skip
 
-    if page == "SELECT_CARD" and kind == "ActivateEffect":
+    if page == "ACTION_SELECT" and kind == "ProduceNext":
+        from hiro.brain import pitem
+
+        trigger = pitem.day_trigger(args.get("step_type"))
+        custom = any(str(x).startswith("customize_pitem-") for x in (produce or {}).get("items") or [])
+        if trigger and custom:
+            day = (produce or {}).get("step")
+            E("PITEM_TRIGGER", trigger=trigger, day=day if day is not None else f"seq{seq}")
+    elif page == "SELECT_CARD" and kind == "ActivateEffect":
         cands = page_fields.get("candidates") or []
         for i in args.get("pick_indexes") or []:
             if 0 <= int(i) < len(cands):

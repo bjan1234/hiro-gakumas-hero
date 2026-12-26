@@ -163,10 +163,33 @@ def current_plan() -> dict | None:
         return None
 
 
-def run_loadout(produce: dict | None, plan: dict | None) -> tuple[dict, list[str]]:
-    """{items, supports, skills}（都是 tuple，给 R2Setup）+ 说明。"""
-    notes: list[str] = []
+def _custom_items(produce: dict | None, idol: str | None) -> tuple:
+    """账本里的 P 道具；定制 P 道具按偶像的计划改正（记账时不知道偶像，一律记成ロジック）。不知道偶像时照账本。"""
+    from hiro.bench_bridge.advisor import _plan_number
+    from hiro.brain import pitem
+
     items = tuple((produce or {}).get("items") or ())
+    n = _plan_number(idol)  # 2 センス / 3 ロジック / 4 アノマリー
+    return tuple(pitem.for_plan(i, f"{n - 1:02d}") for i in items) if n in (2, 3, 4) else items
+
+
+def next_exam_enchants(produce: dict | None, idol: str | None) -> tuple[list[str], str | None]:
+    """定制 P 道具「次の試験開始時」的加成 → (开考附魔 ID, 说明)。引擎只认「以降の試験開始時」那种（最后一段），这种要当开考附魔给；
+    本战前一定换成最后一段，所以只有选拔要用。"""
+    from hiro.brain import pitem
+
+    seen = list((produce or {}).get("pitem_triggers") or [])
+    try:
+        out = [e for i in _custom_items(produce, idol) for e in pitem.next_exam_enchants(i, seen)]
+    except Exception as e:  # noqa: BLE001  主数据不可用：少算这份加成，别的编成照用
+        return [], f"定制 P 道具的「次の試験」加成查不到（{type(e).__name__}: {e}）：按没有搜"
+    return out, f"定制 P 道具的「次の試験」加成 {len(out)} 份（{'、'.join(seen)}）" if out else None
+
+
+def run_loadout(produce: dict | None, plan: dict | None, *, idol: str | None = None) -> tuple[dict, list[str]]:
+    """{items, supports, skills}（都是 tuple，给 R2Setup）+ 说明。idol：偶像卡 ID，定制 P 道具按它的计划改正。"""
+    notes: list[str] = []
+    items = _custom_items(produce, idol)
     if not items:
         notes.append("P 道具没记账：按没有 P 道具搜")
     supports: tuple = ()
