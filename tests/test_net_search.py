@@ -19,6 +19,14 @@ DECK = [("p_card-02-men-1_032", 1), ("p_card-02-act-2_062", 1), ("p_card-02-men-
 EXAM = {"produce": "produce-008", "step": "AUDITION_FINAL", "plan": 3, "idol": "i_card-shro-3-007", "crit": [1, 1, 1]}
 
 
+def _rust():
+    """编译好的 Rust 后端；没有就跳过。只看能不能导入不够：vendor 里的源码目录 gakumas_exam_rs 会被当成同名空包（CI）。"""
+    rs = pytest.importorskip("gakumas_exam_rs")
+    if not hasattr(rs, "sample_world"):
+        pytest.skip("Rust 后端没有 sample_world")
+    return rs
+
+
 # ---------------------------------------------------------------- 候选和比较
 
 
@@ -92,9 +100,7 @@ def _fake_logits(boards):
 
 @pytest.fixture()
 def rx():
-    rs = pytest.importorskip("gakumas_exam_rs")
-    if not hasattr(rs, "sample_world"):
-        pytest.skip("Rust 后端没有 sample_world")
+    _rust()
     from hiro.sim import interval as iv
 
     from gakumas_exam.native_battle import maybe_native
@@ -107,7 +113,7 @@ def rx():
 
 @pytest.fixture()
 def search(monkeypatch):
-    rs = pytest.importorskip("gakumas_exam_rs")
+    rs = _rust()
     from hiro.sim.engine import master_commit
 
     from gakumas_exam.master import shared
@@ -247,7 +253,7 @@ def test_played_cards_from_engine_log(rx):
 
 @pytest.mark.sim_master
 def test_fired_at_start_lists_only_opening_enchants():
-    pytest.importorskip("gakumas_exam_rs")
+    _rust()
     got = N.fired_at_start(["pitem_02-3-269-0", "pitem_02-3-057-0", "没有这个"], ["也没有"])
     assert got == ["enchant-p_item_effect_02-3-269-0-enc01"]  # 応援棒；普通 P 道具引擎里一直有，不补
 
@@ -305,7 +311,7 @@ OUT = {"best": ("play", 0), "net": ("end",), "votes": [[("play", 0), 32, 200000.
 
 
 def _advisor(monkeypatch, out, on=True):
-    pytest.importorskip("gakumas_exam_rs")
+    _rust()
     monkeypatch.setenv("HIRO_BENCH_ADVISOR", "0")
     monkeypatch.setenv("HIRO_FORMATION_PLAN", "off")
     if on:
@@ -423,9 +429,9 @@ def test_qualifier_starts_workers_at_exam_start_and_closes_after(hif_model_ok, m
 
     from hiro.bench_bridge import advisor as A
     from hiro.brain.state import CAMPUS_HIRO
+    from hiro.search.net_algo import ExamNetSearch
 
     fake = _Fake(OUT)
-    _real_load = A.load_algo
     monkeypatch.setattr(N, "shared_search", lambda: fake)
     monkeypatch.setattr(N, "_shared", fake)
     closed = []
@@ -433,7 +439,9 @@ def test_qualifier_starts_workers_at_exam_start_and_closes_after(hif_model_ok, m
     monkeypatch.setenv(N.ENV, "net")
     monkeypatch.setenv("HIRO_EXAM_SEARCH_HIF", "final")
     monkeypatch.setenv("HIRO_BENCH_ADVISOR", "1")
-    monkeypatch.setattr(A, "load_algo", lambda spec: _real_load(spec) if spec == A.HIF_NET_ALGO else SimpleNamespace())
+    # 不走真的 load_algo：它要 gkbench 和 Rust 后端（CI 都没有），只留真的 prepare
+    net = SimpleNamespace(prepare=ExamNetSearch.prepare)
+    monkeypatch.setattr(A, "load_algo", lambda spec=None, **k: net if spec == A.HIF_NET_ALGO else SimpleNamespace())
     a = A.BenchAdvisor(CAMPUS_HIRO)
     a.on_round_start(1, {"exam": "qualify-1"})
     assert fake.started == 0
