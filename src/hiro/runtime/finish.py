@@ -226,6 +226,7 @@ def _story(rt, f, texts: list[str], t: dict) -> bool:
     fresh = rt.screen.shot()  # OCR 没读到「SKIP」：重截核对还是剧情，按底栏位置点
     if quick.commu_bar(fresh.img) or (t["blind"] >= COMMU_BLIND_BEATS and unread_story.is_commu(_texts(fresh))):
         logger.info("结算：路上的剧情，按底栏位置点 SKIP")
+        scenes.note_story(rt, fresh.img)
         rt.device.tap(*COMMU_SKIP_TAP)
         t["skip_at"], t["blind"] = now, 0
     return True

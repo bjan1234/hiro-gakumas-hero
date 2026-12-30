@@ -91,8 +91,8 @@ CONFIRM = [
 
 def test_unread_skip_confirm_then_home(monkeypatch):
     """生日剧情多半没看过：点 SKIP 后弹「スキップ確認：未読のコミュです」。回首页的 rt.drive 中断层不处理它（主循环靠 play.py 里的
-    first_run_settings），原来会卡在确认框上 60 秒停（#422 review）。HIRO_UNREAD_STORY 缺省 skip：点「決定」再回首页。"""
-    monkeypatch.delenv("HIRO_UNREAD_STORY", raising=False)
+    first_run_settings），原来会卡在确认框上 60 秒停（#422 review）。HIRO_UNREAD_STORY=skip：点「決定」再回首页。"""
+    monkeypatch.setenv("HIRO_UNREAD_STORY", "skip")
     taps = []
     shown = {"screen": BAR}
     monkeypatch.setattr(nav, "at_home", lambda f: bool(f.texts) and f.texts[0].text == "ホーム")

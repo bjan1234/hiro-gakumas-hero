@@ -13,6 +13,7 @@ import logging
 from hiro import outcome
 from hiro.devices.base import DeviceError
 from hiro.loop.errors import ResumeBlocked
+from hiro.runtime.scenes import _clock, note_story
 
 logger = logging.getLogger(__name__)
 
@@ -163,12 +164,6 @@ def _flag_deck_after_commu(rt) -> None:
     logger.info("跳过培育剧情：牌组标成待复核，下次选行动页读一次牌组")
 
 
-def _clock(rt) -> float:
-    import time
-
-    return rt.clock() if callable(getattr(rt, "clock", None)) else time.monotonic()
-
-
 def _commu_tap_ok(rt) -> bool:
     """剧情 SKIP 能不能点：上次点 SKIP 不到 COMMU_RETAP_S 秒不点（剧情正在收尾，下一帧多半已是选行动页）；
     新截一帧底栏不在了也不点。"""
@@ -187,6 +182,7 @@ def _commu_tap_ok(rt) -> bool:
     if not commu_bar(fresh):
         logger.info("快速判页 commu：点之前重截，剧情底栏已经不在，不点 SKIP")
         return False
+    note_story(rt, fresh)
     return True
 
 
@@ -303,6 +299,7 @@ def build(args, session, device):
     from hiro.produce.handlers import make_handlers
     from hiro.produce.hif import HifCore
     from hiro.runtime.loop import Runtime
+    from hiro.state import modes
     from hiro.vision.classify import classify
 
     for k, v in {"session": session, "use_llm": not args.no_llm, "llm_spec": args.llm, "main_attr": args.main_attr,
@@ -316,7 +313,7 @@ def build(args, session, device):
     # 横屏 LIVE 黑屏切全屏只在 Mac PlayCover（MaaTools）上做；其他设备只用 in_live 让看门狗别在 LIVE 里停（同旧主循环）
     guard = LandscapeGuard(active=getattr(device, "name", "") == "maatools")
     return core, Runtime(raw_device=device, classify=classify, handlers=make_handlers(core), advance=advance, session=session,
-                         landscape=guard, idle_stop_s=IDLE_STOP_S, rescue=not args.no_llm)  # fmt: skip
+                         family=modes.HIF, landscape=guard, idle_stop_s=IDLE_STOP_S, rescue=not args.no_llm)  # fmt: skip
 
 
 def recover_date_change(rt, session) -> None:
