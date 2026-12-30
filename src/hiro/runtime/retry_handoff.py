@@ -52,7 +52,7 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
          env: Mapping[str, str] | None = None, info: dict | None = None) -> str:  # fmt: skip
     """结算页上、要不要再挑戦之前调。look(outcome) 返回当前画面："result"（带再挑戦的结算页）/ "passed"、"failed"（同上，
     outcome=True 时读到了玩家行突破 / 敗退）/ "exam"（考试中）/ "other"。info 给了就写进 tried（这次交接里你打过没有）和
-    outcome（你打过之后最后一次读到的 "passed" / "failed"，没读到是 None）。
+    outcome（你打过之后最后一次读到的 "passed" / "failed"，没读到是 None）、in_exam（在考试中途点了继续：调用方不用再截图核对，那一帧可能正好认不出）。
     返回 "user"（你处理过了，程序从当前画面接着走）/ "auto"（交回程序按规则决定再挑戦）。"""
     from hiro.loop.pause_flag import WaitGate, hold
     from hiro.runtime import unread_story
@@ -81,6 +81,7 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
         tried = False  # 这次交接里你打过（played 回到结算页就清掉，tried 不清：结果晚一拍才读出来也认）
         passes = 0  # 连着几拍读到「突破」
         resumed = False  # 刚点了「继续」、还没看到结算页
+        in_exam = False  # 交回时还在考试里
         last = None  # 你打过之后最后一次读到的结果
         waiting = WaitGate(f"{label} 再挑戦交接")
         while True:
@@ -104,7 +105,7 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
             resumed = resumed and s not in RESULT_PAGES
             if s == "exam" and resumed:
                 logger.warning("%s 你在考试中途点了继续，剩下的程序接着打", label)
-                result = "user"
+                result, in_exam = "user", True
                 break
             if s == "exam":
                 if play_since is None:
@@ -146,4 +147,6 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
     path.unlink(missing_ok=True)
     if info is not None:
         info["tried"], info["outcome"] = tried, last
+        if in_exam:
+            info["in_exam"] = True
     return result

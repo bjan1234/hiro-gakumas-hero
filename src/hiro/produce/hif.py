@@ -3767,7 +3767,7 @@ class HifCore:
             self.s.note(f"{label} 没过线，再挑戦交给人：{'人处理过了' if got == 'user' else '交回程序'}")
         if got == "user":
             try:
-                in_exam = look() == "exam"
+                in_exam = bool(info.get("in_exam")) or look() == "exam"
             except Exception:  # noqa: BLE001
                 in_exam = False
             self._handoff_in_exam = in_exam

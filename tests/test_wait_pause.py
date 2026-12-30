@@ -354,11 +354,17 @@ def test_passed_during_takeover_then_next_is_tapped(make, monkeypatch, using):
     assert len(w.stops) == 1 and w.taps == [(600, 1200)]
 
 
-def test_continue_in_the_middle_of_an_exam_hands_it_back(make, monkeypatch, using):
+@pytest.mark.parametrize("blip", [False, True])  # True：交回后紧接着的一帧没认出考试（选中卡的放大图、回合动画）
+def test_continue_in_the_middle_of_an_exam_hands_it_back(make, monkeypatch, using, blip):
     """交接时接管、进了考试没打完就点「继续」= 剩下的交给程序：不再当成你在亲手打、干等 45 分钟。"""
     w = make("result")
     w.at, w.away = [30], lambda: setattr(w, "page", "commu")  # 假的考试画面
     core = _core(w, monkeypatch, [False])
+    if blip:
+        import hiro.vision.hif as vh
+
+        seen, real = [], vh.is_hif_exam
+        monkeypatch.setattr(vh, "is_hif_exam", lambda img: real(img) and (seen.append(1) or len(seen) == 1))
     using(w.rt)
     _step(w, lambda: core._finish_exam("qualify-2"))
     assert core.exam_restarted and core.exam_count == 1 and w.taps == []
