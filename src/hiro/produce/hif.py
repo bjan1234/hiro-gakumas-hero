@@ -23,7 +23,7 @@ from hiro.brain.deciders import ProduceDeciders
 from hiro.brain.llm import from_spec
 from hiro.brain.state import profile_for
 from hiro.contracts import Action, ActionKind, Candidate, Decision, ExecutionResult  # noqa: F401
-from hiro.devices.active import Loop, device, sleep
+from hiro.devices.active import Loop, device, fresh_look, sleep
 from hiro.devices.active import clock as active_clock
 from hiro.exec.exam import run_exam
 from hiro.loop.errors import HandBack, ResumeBlocked
@@ -3718,7 +3718,8 @@ class HifCore:
                 return False
             if self._handoff_tried and not self._still_failed_after_play(label):
                 return False
-        kind = self._click_retry(label, btn, texts)
+        with fresh_look():  # btn 是刚读到的：交接时暂停 / 接管过也照常点，不用整步重来、再等一轮人
+            kind = self._click_retry(label, btn, texts)
         if kind is None:
             return False
         if not self._retry_took_effect(label):

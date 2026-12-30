@@ -747,7 +747,8 @@ def nia_core(scenario_mode: str):
                     return got
                 btn, texts, res = got
             # 用户 12-03 下午改定（N199）：免费用完也用再挑戦チケット（同 H.I.F）；要花ジュエル的照旧在 _click_retry 里取消
-            kind = self._click_retry(label, btn, texts, require_cost=True)  # 读不出花免费还是券就不点确认
+            with hifmod.fresh_look():  # btn 是刚读到的：交接时暂停 / 接管过也照常点（同 H.I.F）
+                kind = self._click_retry(label, btn, texts, require_cost=True)  # 读不出花免费还是券就不点确认
             if kind is None or not self._retry_took_effect(label):
                 if kind is not None and self._retry_interrupted:
                     # N221：点了「決定」紧接着日切换：没生效、不记次数；这一场的标签记着（回到结果页再判断时用；万一其实重开了，

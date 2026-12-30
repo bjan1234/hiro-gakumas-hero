@@ -12,6 +12,7 @@ import re
 import time
 
 from hiro.loop import resume_rules as rr
+from hiro.loop.pause_flag import flag_pauses
 from hiro.progress import report as report_progress
 from hiro.runtime import nav, photo_pick
 from hiro.runtime.loop import DONE, Outcome
@@ -301,6 +302,7 @@ def _wait_photo(rt, f, cap: float, on_page) -> str:
         image=lambda: last[0].img,
         cap=cap,
         snap=lambda why: unread_story._save_frame(lambda: last[0].img, "photo"),
+        gate=getattr(rt, "user_gate", None),
     )
 
 
@@ -329,7 +331,10 @@ def finish_produce_end(rt, *, go_home: bool = False, timeout: float = FINISH_TIM
             if t["rewait"]:
                 t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()
 
+        n = flag_pauses()
         how = _wait_photo(rt, f, t["photo_end"] - time.monotonic(), on_page)
+        if flag_pauses() != n:  # 等人时暂停 / 接管过：总上限也从头算
+            t["rewait"], t["photo_end"] = 0, time.monotonic() + photo_pick.cap_s()
         unknown = how == "unknown"
         if how in (
             "user",
