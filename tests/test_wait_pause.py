@@ -26,6 +26,7 @@ PAGES = {
     "song": [("Campus mode!!", 200), ("TAP TO START", 650)],
     "photo": [("メモリーにするフォト", 100), ("次へ", 1157)],
     "result": [("再挑戦", 1100)],
+    "prompt": [("横画面で開始", 300), ("TAP TO START", 900)],
 }
 NAMES = list(PAGES)
 
@@ -293,3 +294,130 @@ def test_flag_and_hold_are_counted_apart(monkeypatch, tmp_path):
     flag.unlink()
     w.tick()
     assert calls == ["pause", "resume"] * 2 and not pause_flag.paused()
+
+
+# ---------------------------------------------------------------- 等人返回之后的整条链（执行层 + 主循环）
+@pytest.fixture
+def using(monkeypatch):
+    from hiro.devices import active
+
+    yield active.use
+    active.use(None)
+
+
+def _core(w, monkeypatch, now):
+    """停在选拔结算页的 HifCore；now[0]：玩家行是不是「突破」。"""
+    import hiro.produce.hif as hif
+    import hiro.vision.hif as vh
+
+    for k, v in {**w.env, "HIRO_RETRY_HANDOFF": "1"}.items():
+        monkeypatch.setenv(k, v)
+    on_result = lambda img: NAMES[int(img[0, 0, 0])] == "result"  # noqa: E731
+    core = hif.HifCore.__new__(hif.HifCore)
+    core.rec = NS(log=lambda *a, **k: None)
+    core.s = NS(observe=lambda **k: None, note=lambda *a: None)
+    core.exam_count = 2
+    core._finals_retry = lambda *a: False
+    core._retries_so_far = lambda label: 0
+    monkeypatch.setattr(hif, "retry_button_greyed", lambda *a: False)
+    core._record_round_result = lambda *a: None
+    monkeypatch.setattr(vh, "is_hif_result", on_result)
+    monkeypatch.setattr(vh, "is_hif_exam", lambda img: NAMES[int(img[0, 0, 0])] == "commu")
+    monkeypatch.setattr(vh, "read_hif_result", lambda img: {"passed": now[0], "score": 1})
+    monkeypatch.setattr(hif, "screen_texts", boxes)
+    monkeypatch.setattr(hif.ops, "wait_change", lambda *a, **k: None)
+    monkeypatch.setattr(hif.ops, "wait_stable", lambda *a, **k: NS(img=None))
+    nxt = NS(center=(600, 1200), rect=NS(xywh=(0, 0, 1, 1)))
+    monkeypatch.setattr(
+        hif, "tpl", lambda n: NS(find=lambda img: nxt if n == "Common.ButtonNext" and on_result(img) else None)
+    )
+    monkeypatch.setattr(rh, "wait", functools.partial(rh.wait, sleep=w.sleep, **w.kw))
+    return core
+
+
+def _step(w, do):
+    from hiro.runtime import DONE, PageHit
+
+    w.rt.classify = lambda img: PageHit("HIF_EXAM", "t")
+    w.rt.handlers = {"HIF_EXAM": lambda rt, f, hit: (do(), DONE)[1]}
+    return w.rt.step()
+
+
+def test_passed_during_takeover_then_next_is_tapped(make, monkeypatch, using):
+    """再挑戦交接时接管、亲手打过线，点「继续」：照新画面点「次へ」走出结算页。"""
+    w, now = make("result"), [False]
+    w.at, w.away = [30], lambda: now.__setitem__(0, True)
+    core = _core(w, monkeypatch, now)
+    w.tap = lambda x, y: (w.taps.append((x, y)), setattr(w, "page", "home"))
+    using(w.rt)
+    _step(w, lambda: core._finish_exam("qualify-2"))
+    assert len(w.stops) == 1 and w.taps == [(600, 1200)]
+
+
+def test_continue_in_the_middle_of_an_exam_hands_it_back(make, monkeypatch, using):
+    """交接时接管、进了考试没打完就点「继续」= 剩下的交给程序：不再当成你在亲手打、干等 45 分钟。"""
+    w = make("result")
+    w.at, w.away = [30], lambda: setattr(w, "page", "commu")  # 假的考试画面
+    core = _core(w, monkeypatch, [False])
+    using(w.rt)
+    _step(w, lambda: core._finish_exam("qualify-2"))
+    assert core.exam_restarted and core.exam_count == 1 and w.taps == []
+    assert w.t < w.stops[0][0] + AWAY + LIMIT
+
+
+def test_old_retry_button_is_not_tapped_after_a_later_pause(make, monkeypatch, using):
+    """交回程序、找到「再挑戦」之后又暂停、人离开了结算页：不能照旧坐标点。"""
+    w = make("result")
+    core = _core(w, monkeypatch, [False])
+    w.manual = False
+    monkeypatch.setattr(rh, "wait", lambda *a, info, **k: info.update(tried=True, outcome="failed") or "auto")
+    real = core._still_failed_after_play
+
+    def still(label):
+        w.flag.touch()
+        w.away = lambda: setattr(w, "page", "home")
+        return real(label)
+
+    core._still_failed_after_play = still
+    using(w.rt)
+    _step(w, lambda: core._retry_if_failed("qualify-2"))
+    assert len(w.stops) == 1 and w.taps == []
+
+
+def test_exam_live_prompt_not_watched_is_not_asked_again(make, monkeypatch, using):
+    """考试层的「横画面で開始」提示：等人时接管、删了等人文件，继续后点开始那一下会作废重做，不能再等一轮、最后关游戏。"""
+    from hiro.exec import exam
+
+    w = make("prompt")
+    for k, v in w.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(exam, "screen_texts", boxes)
+    monkeypatch.setattr(live_mode, "_driver", [live_mode.LiveDriver(clock=lambda: w.t)])
+    monkeypatch.setattr(
+        live_mode, "watch_wait", functools.partial(live_mode.watch_wait, sleep=w.sleep, **w.kw, **w.close)
+    )
+    w.at, w.away = [10], w.wait_file.unlink
+    using(w.rt)
+
+    def prompt():
+        b = boxes(w.rt.screen.shot().img)
+        exam._confirm_dialog(b, [x.text for x in b])
+
+    for _ in range(2):
+        _step(w, prompt)
+    assert len(w.stops) == 1 and len(w.taps) == 1 and w.closed == []
+
+
+def test_regen_dialog_wait_restarts_after_pause(make, monkeypatch):
+    """再生成 / 钻石确认框等人处理：暂停过就重新等满，不接着用剩下的秒数。"""
+    from hiro.brain import farm
+
+    monkeypatch.setattr(farm, "open_regen_dialog", lambda *a: (True, (200, 1100)))
+    w = make("home")
+    f, t = w.rt.screen.shot(), {}
+    for _ in range(3):
+        assert finish._regen_dialog(w.rt, f, [], t)
+    assert t["regen_wait"] >= 3
+    pause_flag._set_flag(True, lambda: None)
+    pause_flag._set_flag(False, lambda: None)
+    assert finish._regen_dialog(w.rt, f, [], t) and t["regen_wait"] < 3

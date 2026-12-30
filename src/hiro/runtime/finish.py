@@ -264,6 +264,9 @@ def _regen_dialog(rt, f, texts, t) -> bool:
             t.pop("regen_beat", None)
         return False
     t["regen_gone"] = 0
+    if (n := flag_pauses()) != t.get("regen_pauses", n) and "regen_wait" in t:
+        t["regen_wait"], t["regen_beat"], t["regen_held"] = 0.0, rt.clock(), 0.0  # 暂停 / 接管过：重新等满
+    t["regen_pauses"] = n
     if "regen_wait" not in t:
         t["regen_wait"] = 0.0
         logger.warning(

@@ -13,7 +13,8 @@ look(outcome) 的 outcome=True 时才读玩家行的突破 / 敗退（整页 OCR
 交回程序（"auto"）时程序按新画面重新判断：你没打过 = 还是那张敗退页，用新按钮再挑戦；你打过 = 重读结果，敗退才再挑戦、过线不再挑戦，
 重读不出就以等待时最后读到的结果为准，两边都没读到就停机交给人（不点次へ：选拔没过点次へ = 培育结束）。
 等的时间按暂停计（pause_flag.hold），看门狗不算。
-等人时你点了「手动接管」/「暂停」：停到点「继续」，再重新计时；这中间你可能打完了一场，按你打过处理（重读突破 / 敗退）。
+等人时你点了「手动接管」/「暂停」：停到点「继续」，再重新计时；这中间你可能打完了一场，按你打过处理（重读突破 / 敗退）；
+停在考试中途就点「继续」= 剩下的交给程序打，马上交回（"user"）。
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
         idle_since, away_since, play_since, played = clock(), None, None, False
         tried = False  # 这次交接里你打过（played 回到结算页就清掉，tried 不清：结果晚一拍才读出来也认）
         passes = 0  # 连着几拍读到「突破」
+        resumed = False  # 刚点了「继续」、还没看到结算页
         last = None  # 你打过之后最后一次读到的结果
         waiting = WaitGate(f"{label} 再挑戦交接")
         while True:
@@ -88,7 +90,7 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
             stopped, s = waiting.look(lambda: look(tried))  # noqa: B023  当场就调
             if stopped:
                 # 暂停 / 接管的时候程序没在看：你可能打完了一场，不能当成还是交接前那张敗退页（去点再挑戦会多用一次）
-                tried, last, passes = True, None, 0
+                tried, last, passes, resumed = True, None, 0, True
                 idle_since, away_since, play_since = clock(), None, None
                 continue
             if deleted:
@@ -99,6 +101,11 @@ def wait(label: str, *, look: Callable[[bool], str], sleep: Callable[[float], No
                 break
             if s is None:
                 continue
+            resumed = resumed and s not in RESULT_PAGES
+            if s == "exam" and resumed:
+                logger.warning("%s 你在考试中途点了继续，剩下的程序接着打", label)
+                result = "user"
+                break
             if s == "exam":
                 if play_since is None:
                     play_since = now

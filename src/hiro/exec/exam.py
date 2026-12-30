@@ -379,7 +379,8 @@ def _watch_live() -> bool:
 
     d = live_mode.driver()
     if d.watched and d.last is not None and d.clock() - d.last <= live_mode.NEW_LIVE_GAP_S:
-        return True  # 这场已经等过人、你说要看：提示框闪一下又读到也不再通知 / 写等人文件
+        # 这场已经问过你：提示框闪一下又读到、或等人时接管过要重做这一步，都不再通知 / 写等人文件（要看就不点，不看就去点开始）
+        return not d.skip_this
     d._reset(
         d.clock()
     )  # 新的一场：上一场留下的「这场不看」等不能带过来（--then-main 时选拔、本战两场 LIVE 在一个服务里接连跑）
@@ -387,7 +388,7 @@ def _watch_live() -> bool:
         d.watched = True  # 同一场 LIVE 不再在曲目页 / 没曲目页时重复等人、通知
         d.last = d.clock()
         return True
-    d.skip_this, d.last = True, d.clock()  # 这场不看：接下来的横屏帧（30 秒内）照这个跳过
+    d.watched, d.skip_this, d.last = True, True, d.clock()  # 问过了，这场不看：接下来的横屏帧（30 秒内）照这个跳过
     return False
 
 
