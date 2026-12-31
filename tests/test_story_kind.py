@@ -52,7 +52,6 @@ SUPPORT = [T("すっかり秋色ですわね!", 171, 50), T("きっと、ずっ�
         (commu("第1回『選抜試験』前"), "hif", "B"),  # 和考前提示「…へ」（C）只差一个字
         (commu("『本戦』ラウンド2前"), "hif", "B"),
         (commu("決戦の舞台へ!"), "hif", "B"),
-        (commu("『H.I.F選拔試験』突破!"), "hif", "B"),  # 实机读数：抜 → 拔
         (commu("１次オーディション前日"), "nia", "B"),
         (commu("第1回『選拔試験』へ"), "hif", "C"),
         (LESSON, "hajime", "B"),
@@ -83,11 +82,10 @@ def test_classify(boxes, family, kind):
 @pytest.mark.parametrize(
     "title",
     [
-        "『H.I.F本戦』優勝！",
         "『H.I.F本戦』",
+        "『H.I.F本戦』優勝！",
         "いざ『H.I.F本戦』！",
         "『H.I.F選抜試験』突破！",
-        "『H.I.F選抜試験』第1回突破！",
     ],
 )
 def test_titles_that_look_like_filler_are_never_filler(title):
@@ -126,6 +124,7 @@ class Game:
 
     def __init__(self, monkeypatch, tmp_path, setting, family="hif"):
         self.t, self.tab, self.page, self.taps, self.waited, self.skipped = 0.0, [], "commu", [], [], []
+        self.ends = float("inf")  # 什么时候自己放完
         monkeypatch.setenv("HIRO_UNREAD_STORY", setting)
         monkeypatch.setenv("HIRO_WAIT_FILE", str(tmp_path / "w"))
         monkeypatch.setattr(scenes, "screen_texts", lambda img: self.boxes(img))
@@ -166,7 +165,9 @@ class Game:
         """播一段未读剧情，主循环一拍一拍处理到它不在为止。"""
         self.tab, self.page = tab, "commu"
         n = len(self.waited)
-        for _ in range(8):
+        for _ in range(12):
+            if self.t >= self.ends:
+                self.page = "gone"
             if self.page == "commu":
                 if quick:
                     play._quick_tap(self.rt, {"page": "commu", "tap": SKIP}, self.t, None)
@@ -295,6 +296,55 @@ def test_second_half_after_a_takeover_is_not_joined(game, monkeypatch):
 
 def test_title_showing_through_the_hud_is_unknown():
     assert sk.classify([*LESSON_HALF, T("きっと、ずっと", 100, 79)], "hif").kind == "X"
+
+
+SCENES = (
+    "『H.I.F選抜試験』第1回突破！",
+    "『H.I.F選抜試験』第2回突破！",
+    "『H.I.F選抜試験』第3回突破！",
+    "『H.I.F選拔試験』突破!",  # 实机读数：抜 → 拔
+    "『H.I.F本戦』ラウンド1終了！",
+    "いざ『H.I.F本戦』！",
+    "『H.I.F本戦』優勝！",
+)
+
+
+def test_scene_titles_are_compared_strictly():
+    for title in SCENES:
+        got = sk.classify(commu(title), "hif")
+        assert got.scene and "过场演出" in str(got), title
+    for title in ("『H.I.F選抜試験』第4回突破！", "『H.I.F本戦』優", "『H.I.F本戦』！", "『H.I.F選抜試験』第1回突"):
+        got = sk.classify(commu(title), "hif")
+        assert (got.kind, got.scene) == ("X", False), title
+    assert not sk.classify(commu("H.I.F本戦"), "hif").scene
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B,X", "stop"])
+@pytest.mark.parametrize("quick", [False, True])
+@pytest.mark.parametrize("family", ["hif", None])
+def test_scene_plays_by_itself(game, setting, quick, family):
+    """零台词的过场演出：先不点，让它自己放完；和设置无关。"""
+    g = game(setting, family=family)
+    g.ends = 4.0
+    assert g.story(commu(SCENES[0]), quick) == "skipped" and g.taps == []
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B,X", "stop"])
+@pytest.mark.parametrize("family", ["hif", None])
+def test_stuck_scene_is_skipped_without_waiting(game, setting, family, caplog):
+    g = game(setting, family=family)
+    with caplog.at_level("INFO"):
+        assert g.story(commu(SCENES[-1])) == "skipped"
+    assert g.taps == [SKIP, OK] and g.t >= scenes.SCENE_PLAY_S and "过场演出" in caplog.text
+
+
+@pytest.mark.parametrize("setting", ["S,A,B,X", "stop"])
+def test_scene_not_recognised_before_the_dialog(game, setting):
+    """点 SKIP 前没认出来、确认框已经弹了：点キャンセル后重读出是过场演出，不等人，让它放完。"""
+    g = game(setting)
+    g.tab, g.page = commu(SCENES[-1]), "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=DIALOG))
+    assert g.waited == [] and g.taps == [CANCEL]
 
 
 BIRTHDAY = [T("十王星南誕生日", 110, 69)]

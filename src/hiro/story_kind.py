@@ -12,6 +12,7 @@
 要等的类用逗号连起来（"S,A,B,X"）；"stop" = 都等，"skip" = 都跳（原来就有的两个值，意思不变）；没设 = 缺省。
 
 只管培育剧情：日常等非培育任务、回首页路上遇到的（偶像生日剧情等）一律等，和设置无关（12-30 用户定）。
+零台词的过场演出（选拔突破、本战 R1 终了 / 开场 / 优胜，NO_LINE_TITLES）不算剧情，任何设置下都不等人、不通知（12-30 用户定）。
 
 分类只看左上角页签（日文；汉化插件开着时也是日文）。只有认得准的才归类：C 的标题要逐字对上（「H.I.F本戦」和夺冠剧情
 「『H.I.F本戦』優勝！」很像），拿不准一律 X。S 反过来放宽：先看是不是 S，再看别的。
@@ -52,15 +53,19 @@ def dump(waits: Iterable[str]) -> str:
 @dataclass(frozen=True)
 class Story:
     """一段剧情的分类。source：来源（授業 / 営業 / おでかけ），后半段靠它接上；half：左上角已经换成行动页信息（后半段），
-    只有页签上的来源、没有剧情标题；tab：页签原文（写日志用）；outside：不是培育剧情（偶像生日剧情等），不按类、一律等。"""
+    只有页签上的来源、没有剧情标题；tab：页签原文（写日志用）；outside：不是培育剧情（偶像生日剧情等），不按类、一律等；
+    scene：零台词的过场演出，也不按类、一律不等。"""
 
     kind: str = "X"
     source: str = ""
     half: bool = False
     tab: str = ""
     outside: bool = False
+    scene: bool = False
 
     def __str__(self) -> str:
+        if self.scene:
+            return f"过场演出（页签：{self.tab}）"
         if self.outside:
             return f"非培育剧情（页签：{self.tab or '没读到'}）"
         return f"{self.kind} 类 {NAMES[self.kind]}（页签：{self.tab or '没读到'}）"
@@ -118,6 +123,18 @@ BEFORE_SELECTION = re.compile(r"第[1-3]回『選抜試験』[へヘ]?")
 FAILED_TITLES = frozenset(
     ("試験の結果は", "もう一度一緒に", "次こそは絶対に", "まだ終われない", "まだ終わらせたくない")
 )
+# 过场演出：一句台词都没有，只有约 2 秒的标题动画（公开台词文件 + 12-28 实机）
+NO_LINE_TITLES = frozenset(
+    (
+        "HIF選抜試験第1回突破",
+        "HIF選抜試験第2回突破",
+        "HIF選抜試験第3回突破",
+        "HIF選抜試験突破",
+        "HIF本戦ラウンド1終了",
+        "いざHIF本戦",
+        "HIF本戦優勝",
+    )
+)
 SCENE_TITLES = frozenset(
     (
         "気になる様子",
@@ -134,13 +151,6 @@ SCENE_TITLES = frozenset(
         "準備は万端",
         "めざせNIA制覇",
         "めざせ選抜試験突破",
-        "いざHIF本戦",
-        "HIF本戦ラウンド1終了",
-        "HIF本戦優勝",
-        "HIF選抜試験突破",
-        "HIF選抜試験第1回突破",
-        "HIF選抜試験第2回突破",
-        "HIF選抜試験第3回突破",
         "TrueEnd",
         "NormalEnd",
         "プロデュース開始",
@@ -239,6 +249,8 @@ def classify(boxes, family: str | None = None) -> Story:
             return Story(tab=tab)
         if _like(first, GOAL):
             return Story("B", tab=tab)
+        if _bare(title) in NO_LINE_TITLES:
+            return Story(tab=tab, scene=True)
         return Story(*_commu_kind(title), tab=tab)
     # 只有一行：前面的图标会读成一个乱字（单独一框，或和字连着）；还有别的字就不认
     if sum(len(t) > 1 for _, _, t in left) == 1:

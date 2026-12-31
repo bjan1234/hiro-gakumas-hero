@@ -119,7 +119,9 @@ def advance(rt, frame, hit) -> bool:
         return True
     if hit.name == "unknown" and _result_bubble(rt, frame):
         return True
-    if scenes.commu_skip(rt, frame):
+    if (did := scenes.commu_skip(rt, frame)) == "playing":
+        return True
+    if did:
         _flag_deck_after_commu(rt)
         return True
     if scenes.first_run_settings(rt, frame):
@@ -166,7 +168,7 @@ def _flag_deck_after_commu(rt) -> None:
 
 def _commu_tap_ok(rt) -> bool:
     """剧情 SKIP 能不能点：上次点 SKIP 不到 COMMU_RETAP_S 秒不点（剧情正在收尾，下一帧多半已是选行动页）；
-    新截一帧底栏不在了也不点。"""
+    新截一帧底栏不在了、过场演出还在放也不点。"""
     from hiro.vision.quick import commu_bar
 
     last = getattr(rt, "_commu_tap_at", None)
@@ -182,7 +184,12 @@ def _commu_tap_ok(rt) -> bool:
     if not commu_bar(fresh):
         logger.info("快速判页 commu：点之前重截，剧情底栏已经不在，不点 SKIP")
         return False
-    note_story(rt, fresh)
+    from hiro.runtime import scenes
+
+    boxes = scenes.screen_texts(fresh)
+    if scenes.scene_playing(rt, boxes):
+        return False
+    note_story(rt, fresh, boxes)
     return True
 
 

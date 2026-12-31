@@ -302,7 +302,7 @@ def test_portrait_cutscene_without_bar_does_not_time_out(tmp_path):
 
 
 def test_cutscene_forever_still_times_out(tmp_path):
-    r = Rig(tmp_path, [COMMU] + [_landscape(["…"])], timeout="60")
+    r = Rig(tmp_path, TALK + [_landscape(["…"])], timeout="60")
     with pytest.raises(us.UnreadStoryTimeout):
         r.run()
     assert us.PLAYING_MAX_S + 60 <= r.t <= us.PLAYING_MAX_S + 60 + 2 * us.POLL_S

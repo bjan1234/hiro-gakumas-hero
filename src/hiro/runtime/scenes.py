@@ -132,8 +132,28 @@ def live_start(rt, frame) -> bool:
     return done is not None and done not in ("watched", "noted")
 
 
-def commu_skip(rt, frame) -> bool:
-    """培育剧情逐句播放（底栏有「早送り」+ ログ / AUTO / SKIP）：点认出来的 SKIP（左下、y > 1120）。点之前重新截图核对。"""
+SCENE_PLAY_S = 6.0  # 过场演出（标题动画约 2 秒）先等它自己放完；这么久还停着才点 SKIP
+SCENE_GAP_S = 6.0  # 这么久没见到过场演出：下一次算新的一段
+
+
+def scene_playing(rt, boxes) -> bool:
+    """正在放零台词的过场演出（story_kind.NO_LINE_TITLES）、还没到 SCENE_PLAY_S：先不点 SKIP。"""
+    story = classify(boxes, getattr(rt, "family", None))
+    if not story.scene:
+        return False
+    now = _clock(rt)
+    start, last = getattr(rt, "_scene_at", None) or (now, now)
+    if now - last > SCENE_GAP_S or now < last:
+        start = now
+    if start == now:
+        logger.info("%s：不点，等它放完", story)
+    rt._scene_at = (start, now)
+    return now - start < SCENE_PLAY_S
+
+
+def commu_skip(rt, frame) -> bool | str:
+    """培育剧情逐句播放（底栏有「早送り」+ ログ / AUTO / SKIP）：点认出来的 SKIP（左下、y > 1120）。点之前重新截图核对。
+    过场演出先不点，返回 "playing"。"""
     texts = [t.text for t in frame.texts]
     if not any("早送" in t for t in texts) or not any(
         "ログ" in t or "AUT" in t.upper() or "SKI" in t.upper() for t in texts
@@ -146,6 +166,8 @@ def commu_skip(rt, frame) -> bool:
     btn = next((b for b in fresh if "SKI" in b.text.upper() and b.rect.center.y > 1120 and b.rect.center.x < 360), None)
     if btn is None:
         return False
+    if scene_playing(rt, fresh):
+        return "playing"
     note_story(rt, img, fresh)
     rt.device.tap(*btn.rect.center)
     logger.info("培育剧情：点 SKIP")
@@ -243,6 +265,9 @@ def unread_confirm(rt, outside: bool = False) -> bool:
         rt.device.tap(*btn.rect.center)
         rt.sleep(0.8)
 
+    def live() -> None:
+        live_start(rt, rt.screen.shot())
+
     def look() -> Story | None:
         boxes = screen_texts(rt.screen.shot().img)
         if unread_story.is_unread_dialog(boxes) or not unread_story.is_commu(boxes):
@@ -257,7 +282,7 @@ def unread_confirm(rt, outside: bool = False) -> bool:
                                   intro=lambda: unread_story.is_lesson_intro(screen_texts(rt.screen.shot().img)),
                                   advance=lambda: rt.device.tap(*EVENT_TAP),
                                   gate=getattr(rt, "user_gate", None),
-                                  before=lambda: _story_before(rt), look=look, outside=outside)  # fmt: skip
+                                  before=lambda: _story_before(rt), look=look, outside=outside, live=live)  # fmt: skip
     except _DialogGone:
         return True
     logger.warning("未读剧情确认框：%s", got)
@@ -288,7 +313,7 @@ def first_run_settings(rt, frame, outside: bool = False) -> bool:
     story = UNKNOWN
     if hit[0] == "スキップ確認":
         if outside or getattr(rt, "family", None) is None:
-            if _story_dialog(rt, texts):
+            if _story_dialog(rt, texts):  # 过场演出由那边认，照样不等
                 return unread_confirm(rt, outside=True)
         elif unread_story.stopping():
             return unread_confirm(rt)  # 有哪一类要等：按类处理，不直接点決定（review #13）

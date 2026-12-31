@@ -3,6 +3,8 @@
 开关 HIRO_UNREAD_STORY：哪几类（S / A / B / C / X，见 hiro.story_kind）要等，如 "S,A,B,X"（缺省）；stop = 都等，skip = 都跳。
 - 分类：确认框弹着时背景是糊的，读不出页签，所以点 SKIP 之前先留一帧（scenes.note_story），弹框后才认字分类；
   没留到、或认不出时，点「キャンセル」后再读一次。要跳的点「決定」；重读后才知道要跳的，交回主循环再点一次 SKIP，下一个确认框按「決定」。
+- 零台词的过场演出（story_kind.NO_LINE_TITLES）不等人：scenes 点 SKIP 之前认出来就先不点、让它放完；弹了框也不等。
+- LIVE 不受这个开关影响：等人期间开播的，同样按 HIRO_LIVE 处理（live 回调）。
 - 不是培育的剧情（日常等任务、回首页路上，例如过 0 点的偶像生日剧情）不看开关，一律停下等人（用户 12-30）。
 - 授業 / 営業 / おでかけ 的后半段左上角换成行动页信息、没有标题：刚处理过同一来源的前半段才接着算那一类，否则未识别
   （支援卡剧情中间掉体力、花 P 时也会盖出这行字）。
@@ -299,6 +301,7 @@ def _line_box(items) -> bool:
 
 def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
     """点キャンセル后不点画面、只看：连续 INTRO_SURE 帧是选拔的 HUD、又没有台词返回 True（突破过场，自己走完了）；
+    连续 INTRO_SURE 帧横屏也返回 True（LIVE 开播了，交回主循环按 HIRO_LIVE 处理）；
     连续 INTRO_SURE 帧有台词返回 False（确认框淡出时的残字只有一帧）；PASSED_CHECK_S 内都看不出也返回 False。"""
     from hiro.runtime.loop import _pass_through
 
@@ -312,7 +315,8 @@ def _scene_passes(texts: Callable[[], list], sleep, clock) -> bool:
             logger.info("未读剧情：看是不是突破过场时截图失败：%r", e)
             cur = None
         if cur is not None:
-            sure = sure + 1 if has_hud(cur) and not _line_box(cur) and not is_unread_dialog(cur) else 0
+            hud = has_hud(cur) and not _line_box(cur) and not is_unread_dialog(cur)
+            sure = sure + 1 if hud or not getattr(cur, "portrait", True) else 0
             if sure >= INTRO_SURE:
                 return True
             # 不用 dialog_text：它含底栏那一行，▷▷ 图标读成「DD」会把没有台词的过场当成有台词
@@ -430,7 +434,7 @@ def _look_again(look: Callable[[], Story | None], seen: str, sleep, clock) -> St
     while True:
         story = _settle(_read_story(lambda: look() or UNKNOWN), clock())
         # 两次读到同一个页签：读清楚了，就是名单里没有的标题
-        if story.kind != "X" or (story.tab and story.tab == seen) or clock() - t0 >= LOOK_S:
+        if story.kind != "X" or story.scene or (story.tab and story.tab == seen) or clock() - t0 >= LOOK_S:
             return story
         seen = story.tab
         sleep(INTRO_POLL_S)
@@ -498,7 +502,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
            env: Mapping[str, str] | None = None, intro: Callable[[], bool] | None = None,
            advance: Callable[[], object] | None = None, gate: Callable[[], object] | None = None,
            before: Callable[[], Story] | None = None, look: Callable[[], Story | None] | None = None,
-           outside: bool = False) -> str:  # fmt: skip
+           outside: bool = False, live: Callable[[], object] | None = None) -> str:  # fmt: skip
     """未读确认框在屏幕上时调。before：点 SKIP 之前那一帧的分类；look：现在画面上的分类（还弹着框返回 None）。
     这一类要跳 / 刚同意过跳过：点「決定」返回 "skipped"；点キャンセル重读后才知道要跳：返回 "again"（主循环再点一次 SKIP）。
     要等：点「キャンセル」，等人；返回 "user"（删了等人文件）/ "left"（剧情页不在了）；超时关游戏并抛 UnreadStoryTimeout。
@@ -506,22 +510,26 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     还有下一句就照常等人。真剧情不多点（不跳过第一句）。
     点キャンセル后没有台词、自己走进结算（突破过场）：返回 "passed"（不等人、不通知）。
     outside：不是培育剧情（日常等任务、回首页路上），不管设置选了什么都等人；没给、但页签认出是生日剧情的也一样。
+    过场演出（story.scene）不等人：点 SKIP 之前就认出来的点「決定」；点キャンセル后才认出来的返回 "scene"，让它自己放完。
+    live：等人时画面横屏（LIVE）就调一次，按 HIRO_LIVE 处理那一拍，和主循环一样。
     gate：暂停关口（pause_flag.WaitGate）。等人时用户点了暂停 / 接管就停在那里，点「继续」后才接着判断、重新计时。"""
     env = env if env is not None else os.environ
     from hiro.loop.pause_flag import flag_pauses
 
     want = waits(env)
     story = _settle(_read_story(before), clock()) if before is not None else UNKNOWN
-    if outside:
+    if outside and not story.scene:
         story = replace(story, outside=True)
     if story.outside:
-        want, look = frozenset(KINDS), None  # 一律等：不用为了分类再读一次
+        want = frozenset(KINDS)
+    elif story.scene:
+        want = frozenset()
     elif story.kind == "X" and clock() < _again[1] and _again[2] == flag_pauses():
         story, look = _again[0], None  # 刚重读过、就是为了跳它才再点的 SKIP
     _again[1] = float("-inf")
     agreed = _agreed(story, clock())
-    # 没认出来、而且等不等要看是哪一类：点キャンセル后再读一次
-    reread = story.kind == "X" and look is not None and want not in (frozenset(), frozenset(KINDS))
+    # 没认出来：点キャンセル后再读一次（都等的也要读，可能是不用等的过场演出）
+    reread = story.kind == "X" and look is not None and bool(want)
     if agreed or (story.kind not in want and not reread):
         logger.info("未读剧情：%s → %s", story, "你删了等人文件，跳过" if agreed else "自动跳过")
         _done(story, clock())
@@ -530,7 +538,12 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     cancel()
     if reread and look is not None:
         story = _look_again(look, story.tab, sleep, clock)
-        if story.kind not in want and not story.outside:
+        if story.scene:
+            logger.info("未读剧情：点キャンセル后重读是%s，不暂停", story)
+            return "scene"
+        if outside or story.outside:
+            story = replace(story, outside=True)
+        elif story.kind not in want:
             logger.info("未读剧情：点キャンセル后重读是%s → 自动跳过，再点一次 SKIP", story)
             _again[:] = [story, clock() + AGAIN_SKIP_S, flag_pauses()]
             return "again"
@@ -546,15 +559,15 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     with hold():
         passed = _scene_passes(texts, sleep, clock)
     if passed:
-        logger.info("未读剧情：没有台词、已经到选拔后的删卡画面（突破过场），不暂停")
+        logger.info("未读剧情：没有台词，已经到选拔后的删卡画面（突破过场）或 LIVE，不暂停")
         return "passed"
     try:
-        return _wait(story, texts=texts, snap=snap, sleep=sleep, clock=clock, close=close, notifier=notifier, env=env, gate=gate)  # fmt: skip
+        return _wait(story, texts=texts, snap=snap, sleep=sleep, clock=clock, close=close, notifier=notifier, env=env, gate=gate, live=live)  # fmt: skip
     finally:
         _done(story, clock())
 
 
-def _wait(story: Story, *, texts, snap, sleep, clock, close, notifier, env, gate) -> str:
+def _wait(story: Story, *, texts, snap, sleep, clock, close, notifier, env, gate, live) -> str:
     """通知、等人，直到看完 / 同意跳过 / 超时（见 handle）。"""
     from hiro.loop.pause_flag import WaitGate, hold
 
@@ -563,11 +576,15 @@ def _wait(story: Story, *, texts, snap, sleep, clock, close, notifier, env, gate
     limit = timeout_s(env)
     msg = (f"{time.strftime('%Y-%m-%d %H:%M:%S')} 遇到未读剧情（{story}），已暂停。\n"
            f"看完剧情程序会自己继续；想跳过就删掉这个文件；剧情 {limit:.0f} 秒没推进会关闭游戏。\n")  # fmt: skip
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(msg, encoding="utf-8")
-    except OSError as e:
-        logger.warning("写等人文件 %s 失败：%r", path, e)
+
+    def write() -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(msg, encoding="utf-8")
+        except OSError as e:
+            logger.warning("写等人文件 %s 失败：%r", path, e)
+
+    write()
     logger.warning("未读剧情：点了キャンセル，暂停等人（%s；剧情 %.0f 秒没推进就关游戏）", path, limit)
     _save_frame(snap)
     notifier(
@@ -592,6 +609,10 @@ def _wait(story: Story, *, texts, snap, sleep, clock, close, notifier, env, gate
                 return "user"
             if cur is not None:
                 portrait = getattr(cur, "portrait", True)
+                if not portrait and live is not None:
+                    live()
+                    if not path.exists():  # HIRO_LIVE=watch 等人用的是同一个文件，用完删了：不是用户同意跳过剧情
+                        write()
                 # 横屏（剧情里的 LIVE）不算回到游戏：字幕 / 曲目信息里也有假名
                 # 主循环认得出的游戏页；剧情底栏还在就不算（判页把剧情里的选项框之类认成别的页时不提前继续，11-28 review）
                 known = portrait and not is_commu(cur) and getattr(cur, "page", None) not in NOT_GAME_PAGES

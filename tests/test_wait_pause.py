@@ -24,6 +24,7 @@ PAGES = {
     "commu": [("おはようございます", 1000), *BAR],
     "home": [("プロデュース", 900), ("ホーム", 1200)],
     "song": [("Campus mode!!", 200), ("TAP TO START", 650)],
+    "playing": [("SKIP", 60)],
     "photo": [("メモリーにするフォト", 100), ("次へ", 1157)],
     "result": [("再挑戦", 1100)],
     "prompt": [("横画面で開始", 300), ("TAP TO START", 900)],
@@ -49,7 +50,7 @@ class World:
         monkeypatch.setattr(Frame, "has_dialog", False)
         monkeypatch.setattr(Frame, "texts", property(lambda f: boxes(f.img)))
         monkeypatch.setattr(scenes, "screen_texts", boxes)
-        monkeypatch.setattr(unread_story, "read_screen", lambda img, classify=None: unread_story.Screen(items(img)))
+        monkeypatch.setattr(unread_story, "read_screen", lambda img, classify=None: _screen(img))
         monkeypatch.setattr(unread_story, "_save_frame", lambda *a, **k: None)
         monkeypatch.setattr(unread_story, "_over", [float("-inf"), None])
         monkeypatch.setattr(unread_story, "_allow_until", [0.0])
@@ -79,7 +80,7 @@ class World:
         i = NAMES.index(self.page)
         img = np.kron(np.random.default_rng(i).integers(0, 255, (16, 9, 3), np.uint8), np.ones((80, 80, 1), np.uint8))
         img[0, 0] = i
-        return img.transpose(1, 0, 2).copy() if self.page == "song" else img
+        return img.transpose(1, 0, 2).copy() if self.page in ("song", "playing") else img
 
     def tap(self, x, y):
         self.taps.append((self.t, x, y))
@@ -98,12 +99,19 @@ class World:
             return scenes.unread_confirm(self.rt)
 
 
+def _screen(img):
+    s = unread_story.Screen(items(img))
+    s.portrait = img.shape[0] >= img.shape[1]
+    return s
+
+
 def items(img):
     return [*PAGES[NAMES[int(img[0, 0, 0])]]]
 
 
 def boxes(img):
-    return [NS(text=t, rect=Box(300, y - 10, 400, y + 10), conf=1.0) for t, y in items(img)]
+    x = 1200 if NAMES[int(img[0, 0, 0])] == "playing" else 350
+    return [NS(text=t, rect=Box(x - 50, y - 10, x + 50, y + 10), conf=1.0) for t, y in items(img)]
 
 
 @pytest.fixture
@@ -195,6 +203,75 @@ def test_outer_step_does_not_go_on_with_the_old_picture(make, monkeypatch):
         with pytest.raises(TakeoverInterrupted):
             w.rt.device.tap(1, 1)
     assert len(w.taps) == n
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B,X", "stop"])
+@pytest.mark.parametrize("mode", ["play", "watch", "pick", "auto"])
+def test_live_right_after_a_story_ignores_the_story_setting(make, monkeypatch, mode, setting):
+    """剧情 / 演出一结束就横屏开播（12-17 选拔突破后）：HIRO_LIVE 照做，和未读剧情设置无关，等人期间开播的也一样。"""
+    w = make("dialog")
+    w.env.update(HIRO_UNREAD_STORY=setting, HIRO_LIVE=mode)
+    monkeypatch.setenv("HIRO_UNREAD_STORY", setting)
+    monkeypatch.setenv("HIRO_WAIT_FILE", str(w.wait_file))
+    w.rt.family = "hif"
+    songs = []
+    driver = live_mode.LiveDriver(**{k: w.kw[k] for k in ("env", "clock")}, notifier=lambda *a: songs.append(a),
+                                  close=w.close["close"])  # fmt: skip
+    watch = live_mode.watch_wait
+    monkeypatch.setattr(
+        live_mode, "watch_wait", functools.partial(watch, clock=lambda: w.t, sleep=lambda s: w.sleep(s))
+    )
+    monkeypatch.setattr(live_mode, "_driver", [driver])
+    real_tap, real_sleep, lives = w.tap, w.sleep, []
+
+    def tap(x, y):
+        landscape = w.page in ("song", "playing")
+        real_tap(x, y)
+        if landscape:
+            lives.append((w.page, x, y))
+            w.page = "playing" if w.page == "song" else "home"
+
+    def sleep(s):
+        real_sleep(s)
+        if w.page == "commu" and w.t > 20:
+            w.page = "song"
+        elif w.page == "song" and mode == "watch" and w.t > 40:
+            w.page = "playing"  # 用户自己点了开始
+        elif w.page == "playing" and w.t > 200:
+            w.page = "home"
+
+    w.tap, w.sleep, w.rt.sleep = tap, sleep, sleep
+    monkeypatch.setattr(w.rt.device, "tap", tap)
+    monkeypatch.setattr(unread_story, "handle", functools.partial(unread_story.handle, **{**w.kw, **w.close}))
+    with w.rt.step_scope():
+        scenes.first_run_settings(w.rt, NS(texts=boxes(w.screenshot())))
+    if setting == "skip":  # 剧情跳过了，LIVE 由主循环处理
+        w.page = "song"
+        while w.page != "home":
+            with w.rt.step_scope():
+                scenes.live_start(w.rt, w.rt.screen.shot())
+            sleep(3)
+    assert w.closed == [] and w.page == "home"
+    want = {"play": ["song"], "watch": [], "pick": ["song", "playing"], "auto": ["song", "playing"]}[mode]
+    assert [p for p, *_ in lives] == want and len(songs) == (mode == "watch")
+    assert not unread_story.allow_skip(w.t)  # LIVE 的等人文件没了，不能当成同意跳过剧情
+
+
+@pytest.mark.parametrize("mode", ["play", "watch"])
+def test_live_starting_right_after_cancel_does_not_wait_for_a_story(make, monkeypatch, mode):
+    """点キャンセル后几秒内就横屏开播：剧情已经完了，不通知等剧情，交回主循环按 HIRO_LIVE 处理。"""
+    w = make("dialog")
+    w.env["HIRO_LIVE"] = mode
+    w.rt.family = "hif"
+    w.kw["notifier"] = lambda *a: pytest.fail("不该通知等剧情")
+    real = w.tap
+
+    def tap(x, y):
+        real(x, y)
+        w.page = "song"
+
+    monkeypatch.setattr(w.rt.device, "tap", tap)
+    assert w.story(monkeypatch) is True and w.page == "song" and w.closed == []
 
 
 def _live(w):
