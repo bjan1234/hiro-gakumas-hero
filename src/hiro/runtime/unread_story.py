@@ -3,6 +3,7 @@
 开关 HIRO_UNREAD_STORY：哪几类（S / A / B / C / X，见 hiro.story_kind）要等，如 "S,A,B,X"（缺省）；stop = 都等，skip = 都跳。
 - 分类：确认框弹着时背景是糊的，读不出页签，所以点 SKIP 之前先留一帧（scenes.note_story），弹框后才认字分类；
   没留到、或认不出时，点「キャンセル」后再读一次。要跳的点「決定」；重读后才知道要跳的，交回主循环再点一次 SKIP，下一个确认框按「決定」。
+- 不是培育的剧情（日常等任务、回首页路上，例如过 0 点的偶像生日剧情）不看开关，一律停下等人（用户 12-30）。
 - 授業 / 営業 / おでかけ 的后半段左上角换成行动页信息、没有标题：刚处理过同一来源的前半段才接着算那一类，否则未识别
   （支援卡剧情中间掉体力、花 P 时也会盖出这行字）。
 要等的那几类：
@@ -39,6 +40,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from hiro.loop.errors import ResumeBlocked
@@ -377,7 +379,7 @@ def notify(title: str, body: str) -> None:
 
 
 _allow_until = [0.0]
-_allow_tab = [""]  # 同意跳过的那一段的页签
+_allow_story = [UNKNOWN]  # 同意跳过的是哪一段
 
 
 _over: list = [float("-inf"), None]  # 上次按「剧情已经完了」交回的时刻、那一页的台词
@@ -482,30 +484,42 @@ def _is_intro(intro: Callable[[], bool]) -> bool:
         return False
 
 
+def _agreed(story: Story, now: float) -> bool:
+    """同意跳过只管那一段：时限内又来了另一段重要剧情 / 非培育剧情，照样按它自己的处理。"""
+    was = _allow_story[0]
+    same = story.tab == was.tab and story.outside == was.outside
+    return allow_skip(now) and (same or not (story.kind == "S" or story.outside))
+
+
 def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts: Callable[[], list],
            snap: Callable[[], object] | None = None,
            sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
            close: Callable[..., object] | None = None, notifier: Callable[[str, str], None] = notify,
            env: Mapping[str, str] | None = None, intro: Callable[[], bool] | None = None,
            advance: Callable[[], object] | None = None, gate: Callable[[], object] | None = None,
-           before: Callable[[], Story] | None = None, look: Callable[[], Story | None] | None = None) -> str:  # fmt: skip
+           before: Callable[[], Story] | None = None, look: Callable[[], Story | None] | None = None,
+           outside: bool = False) -> str:  # fmt: skip
     """未读确认框在屏幕上时调。before：点 SKIP 之前那一帧的分类；look：现在画面上的分类（还弹着框返回 None）。
     这一类要跳 / 刚同意过跳过：点「決定」返回 "skipped"；点キャンセル重读后才知道要跳：返回 "again"（主循环再点一次 SKIP）。
     要等：点「キャンセル」，等人；返回 "user"（删了等人文件）/ "left"（剧情页不在了）；超时关游戏并抛 UnreadStoryTimeout。
     intro() 为真（授業开场）且给了 advance（点台词框）：先点一下，点完剧情就没了返回 "intro"（不等人、不通知）；
     还有下一句就照常等人。真剧情不多点（不跳过第一句）。
     点キャンセル后没有台词、自己走进结算（突破过场）：返回 "passed"（不等人、不通知）。
+    outside：不是培育剧情（日常等任务、回首页路上），不管设置选了什么都等人；没给、但页签认出是生日剧情的也一样。
     gate：暂停关口（pause_flag.WaitGate）。等人时用户点了暂停 / 接管就停在那里，点「继续」后才接着判断、重新计时。"""
     env = env if env is not None else os.environ
     from hiro.loop.pause_flag import flag_pauses
 
     want = waits(env)
     story = _settle(_read_story(before), clock()) if before is not None else UNKNOWN
-    if story.kind == "X" and clock() < _again[1] and _again[2] == flag_pauses():
+    if outside:
+        story = replace(story, outside=True)
+    if story.outside:
+        want, look = frozenset(KINDS), None  # 一律等：不用为了分类再读一次
+    elif story.kind == "X" and clock() < _again[1] and _again[2] == flag_pauses():
         story, look = _again[0], None  # 刚重读过、就是为了跳它才再点的 SKIP
     _again[1] = float("-inf")
-    # 同意跳过只管那一段：时限内又来了另一段重要剧情，照样按它自己的类别处理
-    agreed = allow_skip(clock()) and (story.kind != "S" or story.tab == _allow_tab[0])
+    agreed = _agreed(story, clock())
     # 没认出来、而且等不等要看是哪一类：点キャンセル后再读一次
     reread = story.kind == "X" and look is not None and want not in (frozenset(), frozenset(KINDS))
     if agreed or (story.kind not in want and not reread):
@@ -516,7 +530,7 @@ def handle(*, cancel: Callable[[], object], confirm: Callable[[], object], texts
     cancel()
     if reread and look is not None:
         story = _look_again(look, story.tab, sleep, clock)
-        if story.kind not in want:
+        if story.kind not in want and not story.outside:
             logger.info("未读剧情：点キャンセル后重读是%s → 自动跳过，再点一次 SKIP", story)
             _again[:] = [story, clock() + AGAIN_SKIP_S, flag_pauses()]
             return "again"
@@ -573,7 +587,7 @@ def _wait(story: Story, *, texts, snap, sleep, clock, close, notifier, env, gate
                 last_change, away, sure, last_text, playing_since, over = clock(), 0, 0, None, None, None
                 continue
             if deleted:
-                _allow_until[0], _allow_tab[0] = clock() + ALLOW_SKIP_S, story.tab
+                _allow_until[0], _allow_story[0] = clock() + ALLOW_SKIP_S, story
                 logger.warning("未读剧情：等人文件删了，继续（%.0f 秒内的未读确认框按「決定」）", ALLOW_SKIP_S)
                 return "user"
             if cur is not None:

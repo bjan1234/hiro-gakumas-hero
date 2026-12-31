@@ -11,6 +11,8 @@
 设置写成一个字符串（环境变量 HIRO_UNREAD_STORY、settings.json 的 unread_story、run start --unread-story 都用它）：
 要等的类用逗号连起来（"S,A,B,X"）；"stop" = 都等，"skip" = 都跳（原来就有的两个值，意思不变）；没设 = 缺省。
 
+只管培育剧情：日常等非培育任务、回首页路上遇到的（偶像生日剧情等）一律等，和设置无关（12-30 用户定）。
+
 分类只看左上角页签（日文；汉化插件开着时也是日文）。只有认得准的才归类：C 的标题要逐字对上（「H.I.F本戦」和夺冠剧情
 「『H.I.F本戦』優勝！」很像），拿不准一律 X。S 反过来放宽：先看是不是 S，再看别的。
 """
@@ -50,14 +52,17 @@ def dump(waits: Iterable[str]) -> str:
 @dataclass(frozen=True)
 class Story:
     """一段剧情的分类。source：来源（授業 / 営業 / おでかけ），后半段靠它接上；half：左上角已经换成行动页信息（后半段），
-    只有页签上的来源、没有剧情标题；tab：页签原文（写日志用）。"""
+    只有页签上的来源、没有剧情标题；tab：页签原文（写日志用）；outside：不是培育剧情（偶像生日剧情等），不按类、一律等。"""
 
     kind: str = "X"
     source: str = ""
     half: bool = False
     tab: str = ""
+    outside: bool = False
 
     def __str__(self) -> str:
+        if self.outside:
+            return f"非培育剧情（页签：{self.tab or '没读到'}）"
         return f"{self.kind} 类 {NAMES[self.kind]}（页签：{self.tab or '没读到'}）"
 
 
@@ -67,6 +72,7 @@ LESSON, SALES, OUTING = "授業", "営業", "おでかけ"
 COMMU = "プロデュースコミュ"
 GOAL = "育成課題達成"
 DEARNESS = "親愛度"
+BIRTHDAY = "誕生日"  # 过 0 点后游戏自己放的偶像生日剧情，标题「十王星南誕生日」
 
 # 页签的位置（720×1280，字的中心）。两行的：第一行 y≈50、第二行 y≈79；只有一行的 y≈69。换成行动页信息后（後半段）那一行在 y≈61，
 # 右边还有体力「31/36」。263 张实机帧里每种都只差 1–2 像素
@@ -219,6 +225,8 @@ def classify(boxes, family: str | None = None) -> Story:
     named = bool(first) and not _like(first, COMMU) and not _like(first, GOAL)
     if named and any(_like(_bare(first), n) for n in support_names()):
         return Story("S", tab=tab)
+    if any(t.endswith(BIRTHDAY) for _, _, t in left):
+        return Story(tab=tab, outside=True)
     top = [(t, x) for t, x, y in items if y < HUD_AREA[1]]
     if any(HUD_WORD in t or (x < HUD_AREA[0] and HUD_HP.fullmatch(t)) for t, x in top):
         # 还留着剧情标题（淡入淡出叠在一起）：说不准是哪一段。图标会读成「oo」「+10」，有日文字才算标题

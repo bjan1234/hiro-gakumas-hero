@@ -317,7 +317,8 @@ def test_runtime_skip_confirm_goes_to_unread_story_when_stopping(monkeypatch):
     called = []
     monkeypatch.setattr(us, "handle", lambda **kw: called.append(sorted(kw)) or "left")
     frame = NS(texts=[NS(text="スキップ確認"), NS(text="未読のコミュです")])
-    rt = NS(session=None, screen=NS(shot=lambda: NS(img=None)), device=NS(tap=lambda x, y: None), sleep=lambda s: None)
+    rt = NS(session=None, screen=NS(shot=lambda: NS(img=None)), device=NS(tap=lambda x, y: None), sleep=lambda s: None,
+            family="hif")  # fmt: skip
     monkeypatch.setenv("HIRO_UNREAD_STORY", "stop")
     assert scenes.first_run_settings(rt, frame) is True and called and "cancel" in called[0]
     called.clear()

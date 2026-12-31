@@ -416,6 +416,9 @@ func (s *S) storyBox(c *ui.Context) {
 				s.scrollTo = ""
 			}
 			kit.RichNote(c, "跳过设置仅针对游戏本身**未自动跳过**的剧情，一般为未读剧情。")
+			if cur != common.StoryNone {
+				kit.RichNote(c, "使用前请先在游戏内关闭**「未读剧情也快进」**（未読コミュでも早送りする），否则以下分类不生效。")
+			}
 			kit.SettingFrame(c).Children(func() {
 				vals, labels := split(userWaits)
 				kit.SettingRow(c, "story-preset", "快捷选择", "暂停等待最长 "+labels[choiceIndex(st.UserWait, vals, 1)]+"，超时后关闭游戏", func() ui.Element {

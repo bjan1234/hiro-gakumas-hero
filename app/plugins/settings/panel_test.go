@@ -225,12 +225,19 @@ func TestLiveDropdown(t *testing.T) {
 // 未读剧情：打开不写值；快捷选择和逐类选都存成 hiro.story_kind 的写法；重要 / 未识别设为跳过时出红字；等待时间跟着「培育」页。
 func TestStoryBox(t *testing.T) {
 	const red, unsure = "将跳过重要未读剧情", "可能跳过重要未读剧情"
+	game := func(tt *ui.Tester) bool { return strings.Contains(strings.Join(tt.Texts(), "\n"), "未読コミュでも早送りする") }
 	f, _, tt := openTab(t, Settings{UserWait: "180"}, "story")
 	if f.s.UnreadStory != "" || tt.HasText(red) || tt.HasText(unsure) || !tt.HasText("暂停等待最长 3 分钟，超时后关闭游戏") {
 		t.Fatalf("%q %q", f.s.UnreadStory, tt.Texts())
 	}
+	if !game(tt) {
+		t.Errorf("没有提醒先关闭游戏内的快进开关：%q", tt.Texts())
+	}
 	click(t, tt, "全部跳过")
 	tt.Frame()
+	if game(tt) {
+		t.Error("全部跳过时不需要提醒")
+	}
 	if f.s.UnreadStory != "skip" || !tt.HasText(red) || !tt.HasText(unsure) {
 		t.Errorf("%q %q", f.s.UnreadStory, tt.Texts())
 	}

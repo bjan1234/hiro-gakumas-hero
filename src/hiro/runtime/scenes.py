@@ -190,10 +190,10 @@ class _DialogGone(Exception):
     """重截的画面上已经没有「スキップ確認」框了（只在 unread_confirm 里用）。"""
 
 
-def unread_confirm(rt) -> bool:
+def unread_confirm(rt, outside: bool = False) -> bool:
     """剧情点 SKIP 后弹的「スキップ確認：未読のコミュです」：交给 unread_story.handle 按类处理——
     要跳的类点「決定」；要等的点キャンセル、停下等人（看完自动继续 / 删等人文件 = 跳过 / 剧情框文字 60 秒没变就关游戏，抛 UnreadStoryTimeout 停机）。
-    SKIP 按钮本身照常点（scenes.commu_skip）：读过的剧情不弹这个框，直接跳。"""
+    outside：不是培育剧情，一律等。SKIP 按钮本身照常点（scenes.commu_skip）：读过的剧情不弹这个框，直接跳。"""
     from hiro.loop.skip_settings import is_ok_text
     from hiro.runtime import unread_story
     from hiro.vision.textnorm import same
@@ -257,7 +257,7 @@ def unread_confirm(rt) -> bool:
                                   intro=lambda: unread_story.is_lesson_intro(screen_texts(rt.screen.shot().img)),
                                   advance=lambda: rt.device.tap(*EVENT_TAP),
                                   gate=getattr(rt, "user_gate", None),
-                                  before=lambda: _story_before(rt), look=look)  # fmt: skip
+                                  before=lambda: _story_before(rt), look=look, outside=outside)  # fmt: skip
     except _DialogGone:
         return True
     logger.warning("未读剧情确认框：%s", got)
@@ -266,8 +266,17 @@ def unread_confirm(rt) -> bool:
     return True
 
 
-def first_run_settings(rt, frame) -> bool:
-    """重新登录后游戏重置本地设置弹的一次性设置框：选推荐项（有的话）→ 点「決定」。"""
+def _story_dialog(rt, texts: list[str]) -> bool:
+    """「スキップ確認」是不是剧情的（TOPS 换卡也有同名的框）：正文读到了，或刚点过剧情的 SKIP。"""
+    from hiro.runtime.unread_story import is_unread_dialog
+
+    seen = getattr(rt, "_story_seen", None)
+    return is_unread_dialog(texts) or (seen is not None and _clock(rt) - seen[2] <= STORY_SEEN_S)
+
+
+def first_run_settings(rt, frame, outside: bool = False) -> bool:
+    """重新登录后游戏重置本地设置弹的一次性设置框：选推荐项（有的话）→ 点「決定」。
+    outside：回首页路上。这时、以及不是培育的任务（rt.family 为空），未读剧情一律停下等人，不按类。"""
     from hiro.loop.skip_settings import is_ok_text
 
     texts = [t.text for t in frame.texts]
@@ -276,8 +285,19 @@ def first_run_settings(rt, frame) -> bool:
         return False
     from hiro.runtime import unread_story
 
-    if hit[0] == "スキップ確認" and unread_story.stopping():
-        return unread_confirm(rt)  # 有哪一类要等：按类处理，不直接点決定（review #13）
+    story = UNKNOWN
+    if hit[0] == "スキップ確認":
+        if outside or getattr(rt, "family", None) is None:
+            if _story_dialog(rt, texts):
+                return unread_confirm(rt, outside=True)
+        elif unread_story.stopping():
+            return unread_confirm(rt)  # 有哪一类要等：按类处理，不直接点決定（review #13）
+        else:  # 五类都跳：只看是不是生日剧情，页签照样写进日志
+            seen = getattr(rt, "_story_seen", None)
+            story = unread_story._read_story(lambda: _story_before(rt))
+            if story.outside:
+                rt._story_seen = seen  # 那边还要读一次页签
+                return unread_confirm(rt, outside=True)
     boxes = screen_texts(rt.screen.shot().img)
     opt = next((b for b in boxes if hit[1] in b.text), None) if hit[1] else None
     if opt is not None:
@@ -288,8 +308,8 @@ def first_run_settings(rt, frame) -> bool:
         return False
     rt.device.tap(*btn.rect.center)
     logger.warning("一次性设置「%s」：选「%s」→「%s」", hit[0], hit[1], hit[2])
-    if hit[0] == "スキップ確認":  # 五类都跳：不用分类，页签照样写进日志
-        logger.info("未读剧情：%s → 自动跳过", unread_story._read_story(lambda: _story_before(rt)))
+    if hit[0] == "スキップ確認":
+        logger.info("未读剧情：%s → 自动跳过", story)
     if rt.session is not None:
         rt.session.recover("dialog", f"一次性设置「{hit[0]}」选「{hit[1]}」")
     return True

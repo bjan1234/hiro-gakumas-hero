@@ -271,7 +271,7 @@ def test_deleting_the_wait_file_still_allows_skipping(game, monkeypatch):
     g = game("stop")
 
     def agree(story, *a, **k):
-        us._allow_until[0], us._allow_tab[0] = g.t + us.ALLOW_SKIP_S, story.tab
+        us._allow_until[0], us._allow_story[0] = g.t + us.ALLOW_SKIP_S, story
         g.waited.append(story.kind)
         return "user"  # 画面还停在剧情页
 
@@ -295,6 +295,37 @@ def test_second_half_after_a_takeover_is_not_joined(game, monkeypatch):
 
 def test_title_showing_through_the_hud_is_unknown():
     assert sk.classify([*LESSON_HALF, T("きっと、ずっと", 100, 79)], "hif").kind == "X"
+
+
+BIRTHDAY = [T("十王星南誕生日", 110, 69)]
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B", "S,A,B,X"])
+def test_story_outside_a_run_always_waits(game, setting, caplog):
+    """日常等非培育任务不按类：遇到未读剧情一律等人，和设置无关；培育收尾路上碰到的生日剧情也一样。"""
+    for family, tab in ((None, LESSON), (None, BIRTHDAY), (None, []), ("hif", BIRTHDAY)):
+        g = game(setting, family=family)
+        with caplog.at_level("INFO"):
+            assert g.story(tab) == "waited" and OK not in g.taps
+        assert f"非培育剧情（页签：{tab[-1].text if tab else '没读到'}" in caplog.text or tab is LESSON
+        caplog.clear()
+
+
+def test_agreeing_to_skip_a_produce_story_does_not_cover_a_birthday(game, monkeypatch):
+    g = game("stop")
+    monkeypatch.setattr(us, "_allow_until", [g.t + 100])
+    monkeypatch.setattr(us, "_allow_story", [sk.Story()])
+    assert g.story(BIRTHDAY) == "waited"
+
+
+def test_other_skip_dialogs_outside_a_run_are_not_stories(game):
+    """TOPS 换卡的「スキップ確認」不是剧情：不走等人。"""
+    g = game("skip", family=None)
+    boxes = [T("スキップ確認", 150, 938), T("スキップしますか", 150, 1020), *DIALOG[2:]]
+    g.boxes = lambda img: boxes
+    g.page = "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=boxes))
+    assert g.waited == [] and g.taps == [OK]
 
 
 def test_support_names_come_from_master_data(monkeypatch):
