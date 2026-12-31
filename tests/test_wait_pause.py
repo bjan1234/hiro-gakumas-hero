@@ -4,6 +4,7 @@
 等人的时间按暂停计（pause_flag.hold），看守以为已经在暂停，用户的旗标一直没送到暂停关口。
 走真的 Runtime / 暂停关口 / scenes.unread_confirm，设备、文字、时钟是假的。"""
 
+import contextlib
 import functools
 from types import SimpleNamespace as NS
 
@@ -102,6 +103,7 @@ class World:
 def _screen(img):
     s = unread_story.Screen(items(img))
     s.portrait = img.shape[0] >= img.shape[1]
+    s.page = {"home": "home"}.get(NAMES[int(img[0, 0, 0])])
     return s
 
 
@@ -272,6 +274,110 @@ def test_live_starting_right_after_cancel_does_not_wait_for_a_story(make, monkey
 
     monkeypatch.setattr(w.rt.device, "tap", tap)
     assert w.story(monkeypatch) is True and w.page == "song" and w.closed == []
+
+
+def _story_with_live(w, monkeypatch, live_start):
+    """等人 20 秒后开播，200 秒后回首页。"""
+    w.env["HIRO_LIVE"], w.rt.family = "play", "hif"
+    monkeypatch.setattr(live_mode, "_driver", [live_mode.LiveDriver(env=w.env, clock=lambda: w.t)])
+
+    def sleep(s):
+        w.t += s
+        if w.page == "commu" and w.t > 20:
+            w.page = "playing"
+        elif w.page == "playing" and w.t > 200:
+            w.page = "home"
+
+    w.rt.sleep = sleep
+    monkeypatch.setattr(scenes, "live_start", live_start)
+    assert w.story(monkeypatch) is True
+
+
+def test_deleting_the_wait_file_during_a_live_beat_counts(make, monkeypatch):
+    w = make("dialog")
+
+    def live_start(rt, frame):
+        if w.t > 40:
+            w.wait_file.unlink(missing_ok=True)  # 正在处理这一拍 LIVE 时用户删了文件
+
+    _story_with_live(w, monkeypatch, live_start)
+    assert w.t < 60 and unread_story.allow_skip(w.t)
+
+
+def test_live_beat_error_does_not_end_the_wait(make, monkeypatch):
+    w, calls = make("dialog"), []
+
+    def live_start(rt, frame):
+        calls.append(1)
+        raise RuntimeError("截图失败")
+
+    _story_with_live(w, monkeypatch, live_start)
+    assert len(calls) > 5 and w.t > 200 and not w.wait_file.exists()
+
+
+def test_live_after_a_takeover_can_still_be_started(make, monkeypatch):
+    """等剧情时接管过、点了继续，之后开播的 LIVE 照样点得动开始（点击不能一直算成按旧画面做的）。"""
+    w = make("dialog")
+    w.at, w.env["HIRO_LIVE"], w.rt.family = [10], "play", "hif"
+    monkeypatch.setattr(live_mode, "_driver", [live_mode.LiveDriver(env=w.env, clock=lambda: w.t)])
+    real_sleep, real_tap = w.rt.sleep, w.tap
+
+    def sleep(s):
+        real_sleep(s)
+        if w.page == "commu" and w.t > AWAY + 30:
+            w.page = "song"
+        elif w.page == "playing":
+            w.page = "home"
+
+    def tap(x, y):
+        real_tap(x, y)
+        if w.page == "song":
+            w.page = "playing"
+
+    w.tap, w.rt.sleep = tap, sleep
+    assert w.story(monkeypatch) is True
+    assert w.stops and w.page == "home" and w.closed == []
+
+
+def test_live_wait_file_used_up_before_an_error_is_not_consent(make, monkeypatch):
+    """HIRO_LIVE=watch 的等人文件被用户删掉（这场不看），接着点击失败：不能当成同意跳过剧情。"""
+    from hiro.devices.base import DeviceError
+
+    w, done = make("dialog"), []
+
+    def live_start(rt, frame):
+        if not done:
+            done.append(1)
+            live_mode.driver().waits += 1
+            w.wait_file.unlink()
+            raise DeviceError("点击失败")
+
+    _story_with_live(w, monkeypatch, live_start)
+    assert done and w.t > 200 and not unread_story.allow_skip(w.t)
+
+
+def test_line_with_a_game_word_and_a_misread_bar_still_waits(make, monkeypatch):
+    """台词里有「レッスン」、底栏漏读「早送り」：还是剧情，照常通知。"""
+    w, notes = make("dialog"), []
+    w.kw["notifier"] = lambda *a: notes.append(a)
+    monkeypatch.setitem(PAGES, "commu", [("レッスン、頑張りましょう", 1000), *BAR[:3]])
+    with contextlib.suppress(unread_story.UnreadStoryTimeout):
+        w.story(monkeypatch)
+    assert len(notes) == 1
+
+
+def test_unrecognised_scene_that_ended_after_cancel_does_not_notify(make, monkeypatch):
+    """过场演出没来得及认出就弹了框：点キャンセル后几秒内它自己放完、到了认得出的游戏页，不通知。"""
+    w = make("dialog")
+    w.kw["notifier"] = lambda *a: pytest.fail("不该通知")
+    real = w.tap
+
+    def tap(x, y):
+        real(x, y)
+        w.page = "home"
+
+    monkeypatch.setattr(w.rt.device, "tap", tap)
+    assert w.story(monkeypatch) is True
 
 
 def _live(w):

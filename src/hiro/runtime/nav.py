@@ -157,8 +157,9 @@ def goto_home(rt, timeout: float = HOME_TIMEOUT):
         # 这里同样交给它，不然卡在确认框上 60 秒停（#422 review）
         from hiro.runtime import scenes
 
-        if scenes.commu_skip(rt, f):
-            skipped_at.append(now())
+        if did := scenes.commu_skip(rt, f):
+            if did != "playing":
+                skipped_at.append(now())
         else:
             scenes.first_run_settings(rt, f, outside=True)
         return None

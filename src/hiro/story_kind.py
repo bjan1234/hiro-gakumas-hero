@@ -4,8 +4,8 @@
 |---|---|---|
 | S 重要 | 偶像卡、支援卡、親愛度 | 等 |
 | A 次要 | 考试没过的剧情；初的「試験の結果は…」（过没过标题相同） | 等 |
-| B 一般 | おでかけ、结局、育成課題達成、开局和考试前后的短剧情、「気になる様子」、初的授業 | 等 |
-| C 凑数 | H.I.F 的授業、「第N回『選抜試験』へ」、开场说明「H.I.F選抜試験」「H.I.F本戦」、N.I.A 営業 | 跳 |
+| B 一般 | おでかけ、结局、育成課題達成、开局和考试前后的谈话、老师讲解（赛制说明、追い込みレッスン、试镜选择）、「気になる様子」、初的授業 | 等 |
+| C 凑数 | H.I.F 的授業、N.I.A 営業、只有一两句的过场（考试前日 / 前、「第N回『選抜試験』へ」、「最終評価は……」等结果、「今日は休もう」） | 跳 |
 | X 未识别 | 页签读不到、对不上 | 等 |
 
 设置写成一个字符串（环境变量 HIRO_UNREAD_STORY、settings.json 的 unread_story、run start --unread-story 都用它）：
@@ -14,8 +14,7 @@
 只管培育剧情：日常等非培育任务、回首页路上遇到的（偶像生日剧情等）一律等，和设置无关（12-30 用户定）。
 零台词的过场演出（选拔突破、本战 R1 终了 / 开场 / 优胜，NO_LINE_TITLES）不算剧情，任何设置下都不等人、不通知（12-30 用户定）。
 
-分类只看左上角页签（日文；汉化插件开着时也是日文）。只有认得准的才归类：C 的标题要逐字对上（「H.I.F本戦」和夺冠剧情
-「『H.I.F本戦』優勝！」很像），拿不准一律 X。S 反过来放宽：先看是不是 S，再看别的。
+分类只看左上角页签（日文；汉化插件开着时也是日文）。只有认得准的才归类：C 的标题要逐字对上，拿不准一律 X。S 反过来放宽：先看是不是 S，再看别的。
 """
 
 from __future__ import annotations
@@ -115,9 +114,16 @@ SALES_TITLES = frozenset(
         "試飲販売",
     )
 )
-OPENING_TITLES = frozenset(("H.I.F選抜試験", "H.I.F本戦"))
-# 考前提示「第1回『選抜試験』へ」：末尾的「へ」OCR 每次都漏，允许没有
-BEFORE_SELECTION = re.compile(r"第[1-3]回『選抜試験』[へヘ]?")
+OPENING_TITLES = frozenset(
+    ("H.I.F選抜試験", "H.I.F本戦")
+)  # 赛制说明。和过场演出「『H.I.F本戦』優勝！」很像，带标点逐字比
+# 一两句的过场。连引号一起逐字比：「『選抜試験』の結果は……」和初的「試験の結果は…」（A，三十多句）很像；只有末尾的省略号不计
+SHORT_TITLES = re.compile(
+    r"第[1-3]回『選抜試験』[へヘ]?"  # 考前送行：末尾的「へ」OCR 每次都漏，允许没有
+    r"|第[1-3]回『選抜試験』前|『本戦』ラウンド[12]前|(中間|最終)試験前日|([12]次|最終)オーディション前日"
+    r"|(『選抜試験』の結果は|『H\.I\.F』本戦の結果は|最終評価は)[.・]*"
+    r"|今日は休もう"
+)
 
 # A、B 的标题去掉标点再比（「試験の結果は…」的点数、「！」有没有读到不影响）
 FAILED_TITLES = frozenset(
@@ -154,12 +160,17 @@ SCENE_TITLES = frozenset(
         "TrueEnd",
         "NormalEnd",
         "プロデュース開始",
+        # 老师讲解
+        "追い込みレッスン開始",
+        "定期公演初",
+        "NEXTIDOLAUDITION",
+        "決戦の舞台へ",
+        "1次オーディション選択",
+        "2次オーディション選択",
+        "最終オーディション選択",
     )
 )
-SCENE_PATTERN = re.compile(
-    r"【[A-Z]End】.*|.{2,8}始動"
-    r"|第[1-3]回選抜試験前|本戦ラウンド[12]前|決戦の舞台へ|(中間|最終)試験前日|([12]次|最終)オーディション(前日|選択)"  # 考前
-)
+SCENE_PATTERN = re.compile(r"【[A-Z]End】.*|.{2,8}始動")
 
 JAPANESE = re.compile(r"[ぁ-んァ-ヶ一-龥]")
 PUNCT = re.compile(r"[・,、.。…!?~\-「」『』]")
@@ -177,6 +188,14 @@ def _bare(t: str) -> str:
 
 def _like(a: str, b: str) -> bool:
     return SequenceMatcher(None, a, b).ratio() >= NAME_SAME
+
+
+def same_tab(a: str, b: str) -> bool:
+    """两次读到的页签是不是同一段剧情：逐行比，容错一两个字，话数 / 回数的数字要一样；都没读到不算。"""
+    rows = [[t for x in s.split(" / ") if len(t := _bare(_text(x))) > 1] for s in (a, b)]  # 单个字是图标读出来的
+    if not rows[0] or len(rows[0]) != len(rows[1]):
+        return False
+    return all(_like(x, y) and re.findall(r"\d+", x) == re.findall(r"\d+", y) for x, y in zip(*rows, strict=True))
 
 
 @functools.lru_cache(maxsize=1)
@@ -202,12 +221,12 @@ def _commu_kind(title: str) -> tuple[str, str]:
     """「プロデュースコミュ」下面那一行标题 →（类, 来源）。"""
     if title in SALES_TITLES:
         return "C", SALES
-    if title in OPENING_TITLES or BEFORE_SELECTION.fullmatch(title):
+    if SHORT_TITLES.fullmatch(title):
         return "C", ""
     bare = _bare(title)
     if bare in FAILED_TITLES:
         return "A", ""
-    if bare in SCENE_TITLES or SCENE_PATTERN.fullmatch(bare):
+    if title in OPENING_TITLES or bare in SCENE_TITLES or SCENE_PATTERN.fullmatch(bare):
         return "B", ""
     return "X", ""
 

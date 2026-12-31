@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import time
 
-from hiro.story_kind import UNKNOWN, Story, classify
+from hiro.story_kind import UNKNOWN, Story, classify, same_tab
 from hiro.vision.ocr import screen_texts
 
 logger = logging.getLogger(__name__)
@@ -142,18 +143,27 @@ def scene_playing(rt, boxes) -> bool:
     if not story.scene:
         return False
     now = _clock(rt)
-    start, last = getattr(rt, "_scene_at", None) or (now, now)
-    if now - last > SCENE_GAP_S or now < last:
+    start, last, tab = getattr(rt, "_scene_at", None) or (now, now, story.tab)
+    if now - last > SCENE_GAP_S or now < last or not same_tab(tab, story.tab):
         start = now
     if start == now:
         logger.info("%s：不点，等它放完", story)
-    rt._scene_at = (start, now)
+    rt._scene_at = (start, now, story.tab)
     return now - start < SCENE_PLAY_S
+
+
+SKIP_GAP_S = 3.0  # 点过 SKIP /「決定」这么久内不再点 SKIP（12-22 实机：点完底栏还留了约 2 秒）
+
+
+def skip_too_soon(rt) -> bool:
+    """刚点过 SKIP 或「決定」：画面多半还没换完，再点会落在下一段剧情上，弹出的框却照旧标题分类（可能跳掉重要剧情）。"""
+    last = getattr(rt, "_skip_at", None)
+    return last is not None and 0 <= _clock(rt) - last < SKIP_GAP_S
 
 
 def commu_skip(rt, frame) -> bool | str:
     """培育剧情逐句播放（底栏有「早送り」+ ログ / AUTO / SKIP）：点认出来的 SKIP（左下、y > 1120）。点之前重新截图核对。
-    过场演出先不点，返回 "playing"。"""
+    过场演出还在放、或刚点过（skip_too_soon）：先不点，返回 "playing"。"""
     texts = [t.text for t in frame.texts]
     if not any("早送" in t for t in texts) or not any(
         "ログ" in t or "AUT" in t.upper() or "SKI" in t.upper() for t in texts
@@ -166,7 +176,7 @@ def commu_skip(rt, frame) -> bool | str:
     btn = next((b for b in fresh if "SKI" in b.text.upper() and b.rect.center.y > 1120 and b.rect.center.x < 360), None)
     if btn is None:
         return False
-    if scene_playing(rt, fresh):
+    if skip_too_soon(rt) or scene_playing(rt, fresh):
         return "playing"
     note_story(rt, img, fresh)
     rt.device.tap(*btn.rect.center)
@@ -189,6 +199,7 @@ def note_story(rt, img, boxes=None) -> None:
     if boxes is None and hasattr(img, "copy"):
         img = img.copy()
     rt._story_seen = (img if boxes is None else None, boxes, _clock(rt), flag_pauses())
+    rt._skip_at = _clock(rt)
 
 
 def _story_before(rt) -> Story:
@@ -263,10 +274,13 @@ def unread_confirm(rt, outside: bool = False) -> bool:
             missing("決定", img, boxes)
             raise RuntimeError("未读剧情确认框上没找到「決定」")
         rt.device.tap(*btn.rect.center)
+        rt._skip_at = _clock(rt)
         rt.sleep(0.8)
 
     def live() -> None:
-        live_start(rt, rt.screen.shot())
+        fresh = getattr(rt, "fresh_look", None)  # 现截现点：等人期间接管过也照常点
+        with fresh() if fresh else contextlib.nullcontext():
+            live_start(rt, rt.screen.shot())
 
     def look() -> Story | None:
         boxes = screen_texts(rt.screen.shot().img)
@@ -334,6 +348,7 @@ def first_run_settings(rt, frame, outside: bool = False) -> bool:
     rt.device.tap(*btn.rect.center)
     logger.warning("一次性设置「%s」：选「%s」→「%s」", hit[0], hit[1], hit[2])
     if hit[0] == "スキップ確認":
+        rt._skip_at = _clock(rt)
         logger.info("未读剧情：%s → 自动跳过", story)
     if rt.session is not None:
         rt.session.recover("dialog", f"一次性设置「{hit[0]}」选「{hit[1]}」")

@@ -49,18 +49,12 @@ SUPPORT = [T("すっかり秋色ですわね!", 171, 50), T("きっと、ずっ�
         ([T("育成課題達成", 76, 50), T("千里の道も一歩から", 122, 80)], "hajime", "B"),
         (commu("【C End】頂戴したいお言葉"), "hajime", "B"),
         (commu("気になる様子"), "hajime", "B"),
-        (commu("第1回『選抜試験』前"), "hif", "B"),  # 和考前提示「…へ」（C）只差一个字
-        (commu("『本戦』ラウンド2前"), "hif", "B"),
-        (commu("決戦の舞台へ!"), "hif", "B"),
-        (commu("１次オーディション前日"), "nia", "B"),
         (commu("第1回『選拔試験』へ"), "hif", "C"),
         (LESSON, "hajime", "B"),
         (LESSON, "hif", "C"),
         ([T("签授業", 110, 68)], "hif", "C"),  # 图标和字读成一框
         (commu("第2回『選抜試験』"), "hif", "C"),  # 末尾的「へ」每次都漏
         (commu("第2回『選抜試験』へ"), "hif", "C"),
-        (commu("H.I.F選抜試験"), "hif", "C"),
-        (commu("H.I.F本戦"), "hif", "C"),
         ([*commu("試飲販売"), T("国区", 246, 66)], "nia", "C"),
         (commu("スパリゾートPR"), "nia", "C"),
         # 拿不准的一律 X
@@ -90,6 +84,28 @@ def test_classify(boxes, family, kind):
 )
 def test_titles_that_look_like_filler_are_never_filler(title):
     assert sk.classify(commu(title), "hif").kind in ("B", "X")
+
+
+@pytest.mark.parametrize(
+    ("kind", "titles"),
+    [
+        # 一两句的
+        ("C", ["今日は休もう", "中間試験前日", "最終試験前日", "１次オーディション前日", "２次オーディション前日",
+               "最終オーディション前日", "第1回『選抜試験』前", "第3回『選拔試験』前", "『本戦』ラウンド2前",
+               "『選抜試験』の結果は……", "『H.I.F』本戦の結果は……", "最終評価は……", "最終評価は…"]),
+        # 老师讲解的
+        ("B", ["追い込みレッスン開始！", "定期公演『初』", "NEXT IDOL AUDITION", "H.I.F選抜試験", "H.I.F本戦",
+               "１次オーディション選択", "２次オーディション選択", "最終オーディション選択", "決戦の舞台へ！",
+               "いざ！最終試験へ", "いざ！ 中間試験へ"]),
+        # 初的考试结果有三十多句，每个偶像不同：标题和上面三个「結果は……」很像
+        ("A", ["試験の結果は…", "試験の結果は……", "試験の結果は"]),
+        # 只读到一部分的不猜
+        ("X", ["の結果は……", "『H.I.F』本戦", "本戦の結果は……", "最終評価", "前日", "オーディション前日", "今日は休も",
+               "ラウンド2前", "選抜試験の結果は"]),
+    ],
+)  # fmt: skip
+def test_short_talks_are_filler_and_lectures_are_not(kind, titles):
+    assert {t: sk.classify(commu(t), "hif").kind for t in titles} == dict.fromkeys(titles, kind)
 
 
 def test_setting_string():
@@ -376,6 +392,119 @@ def test_other_skip_dialogs_outside_a_run_are_not_stories(game):
     g.page = "dialog"
     scenes.first_run_settings(g.rt, NS(texts=boxes))
     assert g.waited == [] and g.taps == [OK]
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B,X"])
+@pytest.mark.parametrize("quick", [False, True])
+def test_stale_frame_after_a_skip_is_not_tapped_again(game, setting, quick):
+    """刚点过 SKIP / 決定、旧画面还没换完：再点会落在下一段上，却照旧标题分类。先不点。"""
+    g = game(setting)
+    assert g.story(LESSON, quick) == "skipped"
+    n, g.page, g.t = len(g.taps), "commu", g.t - 2  # story() 每拍加了 3 秒
+    beat = (lambda: play._quick_tap(g.rt, {"page": "commu", "tap": SKIP}, g.t, None)) if quick else (
+        lambda: scenes.commu_skip(g.rt, NS(texts=g.boxes((g.page, g.tab)))))  # fmt: skip
+    beat()
+    assert len(g.taps) == n
+    g.t += scenes.SKIP_GAP_S
+    beat()
+    assert len(g.taps) == n + 1
+
+
+@pytest.mark.parametrize("setting", ["skip", "S,A,B", "S,A,B,X", "stop"])
+@pytest.mark.parametrize(("family", "tab", "want"), [("hif", "BIRTHDAY", "waited"), (None, "BIRTHDAY", "waited"),
+                                                     ("hif", "DEAR", None), ("hif", "SCENE", "skipped")])  # fmt: skip
+def test_a_lost_tap_changes_nothing(game, setting, family, tab, want):
+    """第一次点 SKIP 丢了，几秒后再点：结果和没丢一样，不来回点。"""
+    g = game(setting, family=family)
+    boxes = {"BIRTHDAY": BIRTHDAY, "DEAR": DEAR, "SCENE": commu(SCENES[-1])}[tab]
+    real, lost = g.tap, []
+
+    def tap(x, y):
+        if not lost:
+            lost.append((x, y))
+        else:
+            real(x, y)
+
+    g.rt.device.tap = tap
+    assert g.story(boxes) == (want or ("skipped" if setting == "skip" else "waited")) and len(g.taps) <= 2
+
+
+def test_agreeing_to_an_unread_tab_outside_a_run_ends_quickly(game, monkeypatch):
+    """日常里读不出页签的剧情，用户同意跳过：重读一次后就跳，不来回点。"""
+    g = game("stop", family=None)
+    monkeypatch.setattr(us, "_allow_until", [100.0])
+    monkeypatch.setattr(us, "_allow_story", [sk.Story(outside=True)])
+    assert g.story([]) == "skipped" and g.taps.count(CANCEL) == 1
+
+
+def test_story_after_a_reread_is_read_again_when_its_tab_is_missing(game):
+    """重读定下跳授業之后，下一个框没读到页签：再读一次，读出是重要剧情就等。"""
+    g = game()
+    g.tab, g.page = LESSON, "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=DIALOG))
+    g.tab, g.page = DEAR, "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=DIALOG))
+    assert g.waited == ["S"] and g.skipped == []
+
+
+def test_consent_to_one_unlisted_story_does_not_cover_another(game):
+    """重读后要跳的是名单外的甲，下一个框前清楚读到的是乙：不是同一段，照样等。"""
+    g = game()
+    us._again[:] = [sk.Story(tab="カード甲 / はじまり"), g.t + 10, 0]
+    from hiro.loop.pause_flag import flag_pauses
+
+    us._again[2] = flag_pauses()
+    assert g.story([T("新しいカード名", 171, 50), T("新しい話", 163, 79)]) == "waited"
+
+
+def test_gives_up_and_waits_when_it_never_gets_skipped(game):
+    g = game()
+    for _ in range(us.AGAIN_MAX + 1):
+        g.tab, g.page = LESSON, "dialog"  # 点 SKIP 前的页签总是没读到
+        scenes.first_run_settings(g.rt, NS(texts=DIALOG))
+        g.t += 3
+    assert g.waited == ["C"]
+
+
+def test_agreeing_does_not_cover_a_story_whose_tab_was_not_read(game, monkeypatch):
+    g = game("stop")
+    monkeypatch.setattr(us, "_allow_until", [100.0])
+    monkeypatch.setattr(us, "_allow_story", [sk.Story("B", tab="おでかけ")])
+    g.tab, g.page = DEAR, "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=DIALOG))
+    assert g.waited == ["S"] and g.skipped == []
+
+
+def test_agreeing_survives_a_misread_character(game, monkeypatch):
+    g = game("stop")
+    monkeypatch.setattr(us, "_allow_until", [100.0])
+    monkeypatch.setattr(us, "_allow_story", [sk.classify(SUPPORT, "hif")])
+    assert g.story([T("すっかり秋色ですわね", 171, 50), T("きっと、ずっと", 163, 79)]) == "skipped"
+    assert sk.same_tab("親愛度 / 第31話", "C / 親愛度 / 第31話") and not sk.same_tab(
+        "親愛度 / 第31話", "親愛度 / 第32話"
+    )
+    assert not sk.same_tab("", "") and not sk.same_tab(
+        "プロデュースコミュ / 第1回『選抜試験』へ", "プロデュースコミュ / 今日は休もう"
+    )
+
+
+def test_reread_result_is_not_used_for_another_tab(game):
+    g = game()
+    g.tab, g.page = LESSON, "dialog"
+    scenes.first_run_settings(g.rt, NS(texts=DIALOG))  # 重读出授業：交回主循环再点一次 SKIP
+    assert g.page == "commu" and g.waited == []
+    assert g.story([T("新しいカード名", 171, 50), T("新しい話", 163, 79)]) == "waited"
+
+
+def test_each_scene_gets_its_own_time(game):
+    g = game()
+    g.tab = commu(SCENES[2])
+    beat = lambda: scenes.commu_skip(g.rt, NS(texts=g.boxes((g.page, g.tab))))  # noqa: E731
+    assert beat() == "playing"
+    g.t += 4
+    assert beat() == "playing"
+    g.tab, g.t = commu(SCENES[3]), g.t + 4
+    assert beat() == "playing" and g.taps == []
 
 
 def test_support_names_come_from_master_data(monkeypatch):

@@ -175,6 +175,10 @@ def _commu_tap_ok(rt) -> bool:
     if last is not None and _clock(rt) - last < COMMU_RETAP_S:
         logger.info("快速判页 commu：%.1f 秒前刚点过 SKIP，不再点（等剧情收尾）", _clock(rt) - last)
         return False
+    from hiro.runtime import scenes
+
+    if scenes.skip_too_soon(rt):
+        return False
     if getattr(rt, "screen", None) is None:
         return True  # 没有截图通道（离线替身）：只按间隔
     try:
@@ -184,8 +188,6 @@ def _commu_tap_ok(rt) -> bool:
     if not commu_bar(fresh):
         logger.info("快速判页 commu：点之前重截，剧情底栏已经不在，不点 SKIP")
         return False
-    from hiro.runtime import scenes
-
     boxes = scenes.screen_texts(fresh)
     if scenes.scene_playing(rt, boxes):
         return False
