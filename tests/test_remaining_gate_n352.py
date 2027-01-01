@@ -411,3 +411,17 @@ def test_unreadable_extra_pill_is_not_guessed(monkeypatch):
     m.observe_turn(5)
     st = screen_state(m, CAMPUS_HIRO, {"hand": []}, _exec_frame(monkeypatch, 4, None))
     assert st.remaining_turns is None and m.last_remaining == 5 and m.turn == 1
+
+
+def test_extra_turns_come_from_the_pill_only(monkeypatch):
+    """加了几回合只认胶囊：累计取最大，普通回合打完胶囊消失也记着；胶囊和采信的剩余回合对不上时不记。"""
+    m = ExamMemory(exam="r2")
+    for remaining, disc, extra, want in ((9, 9, 0, 0), (9, 8, 1, 1), (11, 8, 3, 1), (11, 8, 3, 3), (10, 7, 3, 3)):
+        screen_state(m, CAMPUS_HIRO, {"remaining_turns": remaining, "hand": []}, _exec_frame(monkeypatch, disc, extra))
+        assert m.extra_turns == want
+    assert ExamMemory.from_dict(m.to_dict()).extra_turns == 3
+    assert "extra_turns" not in ExamMemory(exam="r1").to_dict()
+    m = ExamMemory(exam="r2")
+    for remaining in (10, 9, 10):  # 一拍读歪又读回来：不是加回合
+        screen_state(m, CAMPUS_HIRO, {"remaining_turns": remaining, "hand": []}, _exec_frame(monkeypatch, remaining, 0))
+    assert m.extra_turns == 0

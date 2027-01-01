@@ -1071,28 +1071,26 @@ class BenchAdvisor:
         return [m.get(t) for t in tt]
 
     _types_diff: tuple = ()  # 上次日程改掉的回合属性（同样的差别只记一次日志）
+    _extra_turns: int = 0  # 本场加了几回合（ExamMemory.extra_turns，每步更新）
     _types_skip: tuple = ()  # 上次因回合表对不齐没按日程改的（局面长度, 日程长度）
 
     def _table_actual(self, types) -> bool:
         """局面回合表是不是按实际回合编号：from_screen 在编成 / 主数据给了总回合数（exam["turns"]）且画面读到剩余回合时，
-        turn = 总数 − 剩余 + 1，表长 = 总数（加了回合就比总数长）；否则 turn 是本场计数（续跑没恢复记忆从 1 数起），编号不确定。"""
+        turn = 总数 − 剩余 + 1，表长 = 总数（加了回合再加上加的）；否则 turn 是本场计数（续跑没恢复记忆从 1 数起），编号不确定。"""
         turns = self.exam.get("turns")
-        return bool(turns and getattr(self, "_remaining", None) and len(types) >= int(turns))
+        return bool(turns and getattr(self, "_remaining", None) and len(types) == int(turns) + self._extra_turns)
 
     def _align_schedule(self, raw: list, types: list) -> tuple[list | None, bool]:
         """审查日程对齐到局面回合表：(对齐后的日程或 None, 是不是加了回合)。局面路径和搜索路径共用。
         回合表比日程长有两种情况：加了回合（原日程继续用，加出来的按最后一回合）；续跑没恢复考试记忆 / 读数错位（编号不同，不能套）。
-        只有本场两边确实是同一编号（按实际回合编号，或一样长过），而且见过的回合属性和日程对得上，才算前一种。"""
-        actual, n, tr = self._table_actual(types), len(raw), self.tracker
-        if tr is not None:
-            if len(types) == n:
-                tr.schedule_len = n
-            if actual or tr.schedule_len == n:
-                m = {"Vo": 1, "Da": 2, "Vi": 3}
-                full = extend_known_types(raw, len(types), {t: m.get(a) for t, a in tr.attrs.items()})
-                if full is not None:
-                    return full, True
-        return align_known_types(raw, len(types), actual=actual), False
+        只有画面上读到过胶囊「+n」、多出来的正好是 n，而且见过的回合属性和日程对得上，才算前一种。"""
+        extra = self._extra_turns
+        if extra and self.tracker is not None and len(types) == len(raw) + extra:
+            m = {"Vo": 1, "Da": 2, "Vi": 3}
+            full = extend_known_types(raw, len(types), {t: m.get(a) for t, a in self.tracker.attrs.items()})
+            if full is not None:
+                return full, True
+        return align_known_types(raw, len(types), actual=self._table_actual(types)), False
 
     def _fix_obs(self, obs: dict) -> None:
         """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
@@ -1216,6 +1214,8 @@ class BenchAdvisor:
         # 考前说明页的三项是本场真值（exam_session.brief_permil，考完一场 reduce 就清掉）：可信读数，直接用（rc.3 q2）
         es = getattr(getattr(self._session, "state", None), "exam_session", None) if self._session is not None else None
         brief = getattr(es, "brief_permil", None) if es is not None else None
+        if "attr" in (getattr(es, "brief_doubt", None) or {}):
+            brief = None  # 刚发现说明页可能读早了、还没确认：这一步不当真值
         r = hif_permil.resolve(getattr(self, "_hif_base", None), self._seen_pm, star=int(star) if star is not None else None,
                                stage=self._hif_stage, a=a, trusted=brief if isinstance(brief, dict) else None)  # fmt: skip
         if r.a != a and r.s == hif_permil.S_MAX:
@@ -1381,6 +1381,7 @@ class BenchAdvisor:
 
         keys = [a.legal_key() for a in legal]
         self.tracker.observe(state, memory)
+        self._extra_turns = int(getattr(memory, "extra_turns", 0) or 0)
         self._seen_pm.update({k: v for k, v in (getattr(state, "attr_permils", None) or {}).items() if v})
         self._resolve_hif_permil()
         game = getattr(state, "sim_game", None) if OBS_SOURCE == "engine" else None

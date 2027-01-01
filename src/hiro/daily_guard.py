@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 
-from hiro.vision.textnorm import contains  # OCR 容错匹配（用户 11-21）
+from hiro.vision.textnorm import contains, same  # OCR 容错匹配（用户 11-21）
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,7 @@ def _center(b) -> tuple[int, int]:
 
 
 PASS_PT_TITLE = "ミッションパスPt獲得"
+LINE_DY = 12  # 中心高低差这么多以内算同一行
 PAID_TEXTS = ("ジュエル", "プレミアム", "購入", "解放", "消費")  # 框里出现任何一个都不算说明框
 _JP_WORD = re.compile(r"[ぁ-んァ-ヶ一-龥]{2,}")
 
@@ -55,10 +56,16 @@ def _pass_pt_notice(texts) -> tuple[int, int] | None:
     """「ミッションパスPt獲得」说明框（只有「閉じる」）→ 「閉じる」的位置，不是它返回 None。
     12-31 日常：框从屏幕下半部弹出，背后的通行证横幅「ジュエル 5,000」还露着，被当成花钻框，又没有キャンセル可点，一直等到超时。
     所以只看标题以下（框里）的字：有付费字样、或按钮行有「閉じる」以外的按钮，都不认，照原来的规则走。"""
-    title = next((c for t, c in texts if len(t) == len(PASS_PT_TITLE) and contains(t, PASS_PT_TITLE)), None)
+
+    def line(y: int) -> str:  # 同一行的框连起来：标题可能被拆成两个框
+        return "".join(
+            t for t, _ in sorted(((t, c) for t, c in texts if abs(c[1] - y) <= LINE_DY), key=lambda x: x[1][0])
+        )
+
+    title = next((c for t, c in texts if same(t, PASS_PT_TITLE) or same(line(c[1]), PASS_PT_TITLE)), None)
     if title is None:
         return None
-    inside = [(t, c) for t, c in texts if c[1] > title[1]]
+    inside = [(t, c) for t, c in texts if c[1] >= title[1] - LINE_DY]
     if any(contains(t, k) for t, _ in inside for k in PAID_TEXTS):
         return None
     buttons = [(t, c) for t, c in inside if BUTTON_BAND[0] <= c[1] <= BUTTON_BAND[1]]

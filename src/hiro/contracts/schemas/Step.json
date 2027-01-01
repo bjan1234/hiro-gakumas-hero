@@ -220,9 +220,7 @@
         "object",
         "null"
        ],
-       "additionalProperties": {
-        "type": "integer"
-       }
+       "additionalProperties": {}
       },
       "brief_exam_no": {
        "type": [
@@ -1386,9 +1384,7 @@
         "object",
         "null"
        ],
-       "additionalProperties": {
-        "type": "integer"
-       }
+       "additionalProperties": {}
       },
       "brief_exam_no": {
        "type": [

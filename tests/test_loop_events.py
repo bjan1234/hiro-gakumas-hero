@@ -224,7 +224,7 @@ def test_brief_permil_cleared_between_finals_rounds():
     st = feed_pages(
         ("HIF_EXAM_BRIEFING", {"multiplier_pct": {"Vo": 1185, "Da": 1058, "Vi": 2126}, "complete": True}),
         ("HIF_EXAM", {"attr": "Da", "multiplier_permil": 10580}),
-        ("HIF_FINALS_RANKING", {}),
+        ("HIF_FINALS_RANKING", {"kind": "round_result"}),
         ("HIF_EXAM", {"attr": "Vi", "multiplier_permil": 20140}),
     )
     assert st.exam_session.brief_permil is None
@@ -241,3 +241,13 @@ def feed_pages(*pages):
                 st, Observation(seq=seq, t=0, page=PageObs(page, "produce", 1.0, 3), fields=fields, source="screen"), []
             )
     return st
+
+
+def test_brief_permil_kept_through_standings_page():
+    """开考前的名次页（standings）在说明页和考试之间（12-08 本战 R2）：刚读到的倍率要留着，考试里的首位误读才拦得住。"""
+    st = feed_pages(
+        ("HIF_EXAM_BRIEFING", {"multiplier_pct": {"Vo": 1398, "Da": 2404, "Vi": 1420}, "complete": True}),
+        ("HIF_FINALS_RANKING", {"kind": "standings"}),
+        ("HIF_EXAM", {"attr": "Da", "multiplier_permil": 24040}),
+    )
+    assert st.exam_session.brief_permil == {"Vo": 13980, "Da": 24040, "Vi": 14200}

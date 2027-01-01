@@ -134,6 +134,8 @@ class ExamMemory:
     resync_turn: bool = False  # 手动接管后，用第一帧可靠的剩余回合数校准效果持续时间
     pending_remaining: int | None = None  # 和 last_remaining 对不上、等下一拍确认的剩余回合读数（N352）
     unread_remaining: int = 0  # 上一次采信剩余回合之后，连着几拍没读到（N352：每拍可能过了一回合）
+    # 本场加了几回合：剩余回合圆盘旁胶囊「+n」的最大值（n 是累计的，普通回合打完胶囊消失、圆盘变成 n）。只认读到的胶囊，不从剩余回合推
+    extra_turns: int = 0
 
     def set_max_hp(self, value: int | None, source: str) -> bool:
         """记下最大体力（> 0 才算）。返回是否采用。"""
@@ -192,6 +194,8 @@ class ExamMemory:
             del data["pending_remaining"]  # 默认值不写：旧记忆文件格式不变；挂起的 0 要写（10 → 0 的错读）
         if data["unread_remaining"] == 0:
             del data["unread_remaining"]
+        if data["extra_turns"] == 0:
+            del data["extra_turns"]
         return data
 
     @classmethod

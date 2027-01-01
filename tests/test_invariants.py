@@ -333,3 +333,27 @@ def test_repeated_attr_misread_does_not_replace_brief():
 def test_two_different_misreads_do_not_replace_brief():
     s = feed(brief_state(), mult(1, "Vo", 19000), mult(2, "Vo", 25330), mult(3, "Vo", 14810), mult(4, "Vo", 25330))
     assert s.exam_session.brief_permil == {"Vo": 14810, "Da": 12470, "Vi": 10850}
+
+
+def test_early_brief_not_trusted_while_in_doubt():
+    """第一拍就对不上：还不能断定谁错，说明页和读数这一拍都不给决策用；下一拍和说明页一致就恢复。"""
+    s = feed(early_state(), mult(1, "Da", 22730))
+    assert s.exam["multiplier_permil"] is None and not s.exam["attr_permil"]
+    s = feed(s, mult(2, "Da", 12450))
+    assert s.exam["attr_permil"] == {"Vo": 7700, "Da": 12450, "Vi": 11480}
+
+
+def test_same_frame_from_plugin_is_not_a_second_reading():
+    first = mult(1, "Vo", 19000)
+    again = mult(1, "Vo", 19000)
+    plugin = mult(1, "Vo", 19000)
+    plugin.source, plugin.trust = "plugin", "screen"
+    s = feed(brief_state(), first, again, plugin)
+    assert s.exam_session.brief_permil == {"Vo": 14810, "Da": 12470, "Vi": 10850}
+
+
+def test_brief_already_confirmed_by_reading_is_never_raised():
+    """本场已有读数和说明页一致：说明页是加完的，之后另一属性连着读错几拍也不改。"""
+    s = feed(brief_state(), mult(1, "Vo", 14810), *(mult(i, "Vi", 18030) for i in range(2, 6)))
+    assert s.exam_session.brief_permil == {"Vo": 14810, "Da": 12470, "Vi": 10850}
+    assert s.exam["multiplier_permil"] == 10850

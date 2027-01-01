@@ -82,3 +82,13 @@ def test_pass_pt_notice_never_matches_paid_dialogs():
         box("OK", 500, 1160),
     ]
     assert classify_popup(jewel) == ("cancel", (212, 1160))
+
+
+def test_pass_pt_notice_title_tolerates_ocr_slips():
+    body = PASS_BANNER + PASS_PT[1:]
+    for title in (
+        [box("ミッションパスP獲得", 215, 900)],
+        [box("ミッションバスPt獲得×", 215, 900)],
+        [box("ミッションパスPt", 150, 899), box("獲得", 320, 902)],
+    ):
+        assert classify_popup([*title, *body]) == ("close", (379, 1158))

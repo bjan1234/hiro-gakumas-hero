@@ -146,11 +146,16 @@ class Frame:
     def remaining_total(self) -> int | None:
         """剩余回合 = 圆盘数字 + 胶囊「+n」（加出来的回合），和识别层 hif.read_hif_hud 同一口径；胶囊读不清时 None，不拿圆盘数字顶替
         （12-31 本战：真值 4+3，只报 4，和上一次的 5 差 1 被采信，考试记忆多数一回合，之后的正确读数一直被拒）。"""
+        if self.remaining is None or self.extra_turns is None:
+            return None
+        return self.remaining + self.extra_turns
+
+    @property
+    def extra_turns(self) -> int | None:
+        """胶囊「+n」：没有胶囊 0，读不清 None（hiro.vision.hif.read_extra_turns，带区域缓存）。"""
         from hiro.vision.hif import read_extra_turns
 
-        if self.remaining is None or (extra := read_extra_turns(self.img, EXAM_CACHE)) is None:
-            return None
-        return self.remaining + extra
+        return read_extra_turns(self.img, EXAM_CACHE)
 
     @property
     def hand(self) -> list[dict] | None:

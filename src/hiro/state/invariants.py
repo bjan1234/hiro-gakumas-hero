@@ -374,33 +374,44 @@ def raise_brief_by_panel(brief: dict | None, panel: dict | None) -> dict | None:
 
 
 def confirm_brief(state: GameState, obs: Observation) -> GameState:
-    """考试画面连着两次读数（中间没有和说明页一致的读数）都说明说明页少加了同一段：改正说明页倍率（12-31 本战 R2：
-    说明页读成 770 / 1245 / 1148，真值 1405 / 2273 / 2095，正确读数整场被当读错拦掉）。只有一次先记着，可能是读错。"""
+    """考试画面连着两帧读数都说明说明页少加了同一段：改正说明页倍率（12-31 本战 R2：说明页读成 770 / 1245 / 1148，真值
+    1405 / 2273 / 2095，正确读数整场被当读错拦掉）。只有一帧时先记着（可能是读错），这一拍说明页和读数都不用。
+    本场有过读数和说明页一致，就证明说明页是加完的，之后对不上的都是读错。插件的补充观测和画面是同一张图，不算另一帧。"""
     es = state.exam_session
     brief, f = es.brief_permil, obs.fields or {}
     attr, mp = f.get("attr"), f.get("multiplier_permil")
-    if obs.page.name != "HIF_EXAM" or not brief or attr not in brief or not isinstance(mp, int):
+    if obs.page.name != "HIF_EXAM" or obs.source == "plugin" or not brief:
         return state
-    ratio = _star_short(attr, mp, brief)
+    if attr not in brief or not isinstance(mp, int):
+        return state
     old = es.brief_doubt or {}
-    if ratio is None:
-        if old and abs(mp - brief[attr]) <= brief[attr] * MULT_TOL:
-            return dataclasses.replace(state, exam_session=dataclasses.replace(es, brief_doubt=None))
+    if old.get("ok"):
         return state
-    if not any(abs(v / brief[a] / ratio - 1) <= MULT_TOL for a, v in old.items()):
-        return dataclasses.replace(state, exam_session=dataclasses.replace(es, brief_doubt={attr: mp}))
-    new = _raised(brief, {**old, attr: mp}, ratio)
     exam = dict(state.exam or {})
-    table = exam.get("attr_permil")
-    if isinstance(table, dict):  # 从说明页填进来的旧值一起换掉；画面 / 面板读到的留着
-        exam["attr_permil"] = {a: new[a] if a in new and v == brief.get(a) else v for a, v in table.items()}
-    note = f"seq {obs.seq}: 说明页倍率没加完（{brief}），考试画面连着读到 {attr} {mp}，改成 {new}"
-    return dataclasses.replace(
-        state,
-        exam=exam if state.exam is not None else None,
-        exam_session=dataclasses.replace(es, brief_permil=new, brief_doubt=None),
-        conflicts=[*state.conflicts, note],
+    table = dict(exam.get("attr_permil") or {})
+
+    def put(new_table: dict, **session) -> GameState:
+        return dataclasses.replace(
+            state,
+            exam={**exam, "attr_permil": new_table} if state.exam is not None else None,
+            exam_session=dataclasses.replace(es, **session),
+        )
+
+    if abs(mp - brief[attr]) <= brief[attr] * MULT_TOL:
+        return put({**brief, **table}, brief_doubt={"ok": True})
+    ratio = _star_short(attr, mp, brief)
+    if ratio is None:
+        return state
+    before = old.get("permil", 0) / brief[old["attr"]] if old.get("attr") in brief else 0
+    if old.get("seq") == obs.seq or abs(before / ratio - 1) > MULT_TOL:
+        unsure = {a: v for a, v in table.items() if v != brief.get(a)}  # 从说明页填进来的先拿掉
+        return put(unsure, brief_doubt={"attr": attr, "permil": mp, "seq": obs.seq})
+    new = _raised(brief, {old["attr"]: old["permil"], attr: mp}, ratio)
+    fixed = put(
+        {**new, **{a: v for a, v in table.items() if v != brief.get(a)}}, brief_permil=new, brief_doubt={"ok": True}
     )
+    note = f"seq {obs.seq}: 说明页倍率没加完（{brief}），考试画面连着读到 {attr} {mp}，改成 {new}"
+    return dataclasses.replace(fixed, conflicts=[*state.conflicts, note])
 
 
 def _brief_check(seq: int, attr: str | None, mp: int | None, brief: dict | None, ok: list | None) -> list[Check]:
