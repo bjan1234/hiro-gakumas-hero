@@ -245,11 +245,7 @@ def build(base: str, traces: Path) -> dict:
                 continue
             label = (st.get("exam_session") or {}).get("label") or "exam"
             rem = ex.get("remaining_turns")
-            new = (
-                cur is None
-                or cur["label"] != label
-                or (rem is not None and prev_rem is not None and rem > prev_rem + 1)
-            )
+            new = cur is None or cur["label"] != label or _restarted(cur, rem, prev_rem, ex.get("score"))
             if new:
                 attempt = 1 + sum(1 for e in exams if e["label"] == label)
                 cur = {"label": label, "name": exam_name(label), "attempt": attempt, "steps": [], "result": None}
@@ -311,6 +307,20 @@ def build(base: str, traces: Path) -> dict:
         "exams": [e for e in exams if e["steps"]],
         "uses_hidden": hidden,
     }
+
+
+def _restarted(cur: dict, rem, prev_rem, score) -> bool:
+    """同一标签下剩余回合一下多了 2 以上：是另一场（再挑戦）还是考试中加了回合（12-31 本战 5 → 4+3，一场被拆成两场）。
+    再挑戦分数从头来：已经出过结算，或分数比刚才低。加回合分数接着往上，不拆。
+    分数读不到、或到现在还是 0 分时看不出来，就看剩余回合是不是正好回到开局那么多。"""
+    if rem is None or prev_rem is None or rem <= prev_rem + 1:
+        return False
+    if cur.get("result") is not None:
+        return True
+    last = next((s["score"] for s in reversed(cur["steps"]) if s["score"] is not None), None)
+    if score is not None and last:
+        return score < last
+    return rem == cur["steps"][0]["rem"]
 
 
 def _turns(steps: list[dict]) -> list[dict]:
