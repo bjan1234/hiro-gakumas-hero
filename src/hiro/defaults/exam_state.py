@@ -121,7 +121,7 @@ def screen_state(memory: ExamMemory, profile, exam_fields: dict, frame=None, *, 
     kw["remaining_turns"] = gate_remaining(memory, [kw["remaining_turns"], _frame_remaining(frame)], conflicts)
     extra = getattr(frame, "extra_turns", None) or 0
     if extra and _frame_remaining(frame) == kw["remaining_turns"]:  # 圆盘 + 胶囊就是采信的剩余回合：胶囊读对了
-        memory.extra_turns = max(memory.extra_turns, extra)
+        memory.observe_extra(extra)
     memory.observe_turn(kw["remaining_turns"])
     return BattleState.build(memory, profile, target_score=target_score, source="screen", **kw)
 

@@ -136,6 +136,14 @@ class ExamMemory:
     unread_remaining: int = 0  # 上一次采信剩余回合之后，连着几拍没读到（N352：每拍可能过了一回合）
     # 本场加了几回合：剩余回合圆盘旁胶囊「+n」的最大值（n 是累计的，普通回合打完胶囊消失、圆盘变成 n）。只认读到的胶囊，不从剩余回合推
     extra_turns: int = 0
+    extra_lower: int = 0  # 上一拍读到的、比 extra_turns 小的「+n」：连着两拍一样就降回来（先前那次读大了）
+
+    def observe_extra(self, n: int) -> None:
+        """记下读到的胶囊「+n」（n > 0）：变大马上采用；变小只可能是先前读大了，连着两拍一样才降。"""
+        if n >= self.extra_turns or n == self.extra_lower:
+            self.extra_turns, self.extra_lower = n, 0
+        else:
+            self.extra_lower = n
 
     def set_max_hp(self, value: int | None, source: str) -> bool:
         """记下最大体力（> 0 才算）。返回是否采用。"""
@@ -196,6 +204,8 @@ class ExamMemory:
             del data["unread_remaining"]
         if data["extra_turns"] == 0:
             del data["extra_turns"]
+        if data["extra_lower"] == 0:
+            del data["extra_lower"]
         return data
 
     @classmethod

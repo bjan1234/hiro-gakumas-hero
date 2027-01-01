@@ -2464,3 +2464,12 @@ def test_overcounted_memory_is_not_an_extra_turn(monkeypatch, caplog, turns):
     if turns:
         assert [(g["turn"], g["limit"]) for g in got[-2:]] == [(3, 12), (4, 12)]
         assert got[-1]["types"] == [2, 2, 3, 2, 3, 1, 1, 3, 1, 1, 2, 3]
+
+
+@pytest.mark.bench_on
+def test_extra_turn_hidden_by_turn_change_is_not_misaligned(monkeypatch):
+    """换回合的同时加 1（5 → 4 +1，剩余数没变）：记忆少数一回合，表长碰巧等于日程长，不能当成对齐。"""
+    beats = [(1, 9, "Da"), (5, 5, "Vi"), (5, 5, "Da", 1)]
+    none, _ = _walk(monkeypatch, beats, None)
+    got, _ = _walk(monkeypatch, beats)
+    assert got[-1]["types"] == none[-1]["types"] and got[-1]["types"][4] == 2  # 当前回合按画面 Da

@@ -425,3 +425,13 @@ def test_extra_turns_come_from_the_pill_only(monkeypatch):
     for remaining in (10, 9, 10):  # 一拍读歪又读回来：不是加回合
         screen_state(m, CAMPUS_HIRO, {"remaining_turns": remaining, "hand": []}, _exec_frame(monkeypatch, remaining, 0))
     assert m.extra_turns == 0
+
+
+def test_pill_misread_high_recovers(monkeypatch):
+    """胶囊一拍把 +1 读成 +2：之后连着两拍读回 +1 就降回来，不粘住整场。"""
+    m, got = ExamMemory(exam="qualify-2"), []
+    for remaining, disc, extra in ((10, 9, 1), (11, 9, 2), (10, 9, 1), (9, 8, 1), (8, 7, 1)):
+        screen_state(m, CAMPUS_HIRO, {"remaining_turns": remaining, "hand": []}, _exec_frame(monkeypatch, disc, extra))
+        got.append(m.extra_turns)
+    assert got == [1, 2, 2, 1, 1]
+    assert "extra_lower" not in m.to_dict()

@@ -1090,7 +1090,10 @@ class BenchAdvisor:
             full = extend_known_types(raw, len(types), {t: m.get(a) for t, a in self.tracker.attrs.items()})
             if full is not None:
                 return full, True
-        return align_known_types(raw, len(types), actual=self._table_actual(types)), False
+        actual = self._table_actual(types)
+        if extra and not actual and len(types) != len(raw) + extra:
+            return None, False  # 换回合的同时加了回合（5 → 4+1），本场计数少一回合：就算一样长，编号也错开了
+        return align_known_types(raw, len(types), actual=actual), False
 
     def _fix_obs(self, obs: dict) -> None:
         """按实测审查日程修正 UIObs 回合属性（H.I.F / 初 / N.I.A 均生效）；初 / N.I.A 同时按 _exam_permils 修正三项倍率
