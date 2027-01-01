@@ -108,7 +108,7 @@ func TestTimesPanel(t *testing.T) {
 	tt.Type("2")
 	tt.Frame()
 	a, _ := tt.AccessByRole(ui.RoleButton, "开始")
-	if !a.Disabled || !tt.HasText("连跑时不会写入编成方案：请勾选「使用自己在游戏里编好的编成」并选好编成号。") {
+	if !a.Disabled || !tt.HasText("连跑暂不支持使用编成方案：请勾选「使用自己在游戏里编好的编成」并选好编成号。") {
 		t.Errorf("初没用现成编成不能连跑：%v %q", a.Disabled, tt.Texts())
 	}
 	ss := searchState{}

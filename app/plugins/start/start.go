@@ -862,7 +862,7 @@ func (s *state) args() ([]string, string) {
 	a = append(a, s.search.boostArgs()...)
 	sets, ok := s.formSetArgs()
 	if !ok {
-		return nil, "选好游戏里的支援卡、回忆编成号"
+		return nil, "请选择支援卡、回忆各使用游戏里的第几号编成"
 	}
 	a = append(a, sets...)
 	a = append(a, s.search.eventArgsFor(m.id)...)

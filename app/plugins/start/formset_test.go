@@ -29,7 +29,7 @@ func TestFormSetArgs(t *testing.T) {
 		t.Errorf("勾了要带编成号：%q", a)
 	}
 	s.search.formSets["hajime/"+hski] = formSet{On: true, Support: 18}
-	if a, why := s.args(); a != nil || !strings.Contains(why, "编成号") {
+	if a, why := s.args(); a != nil || !strings.Contains(why, "请选择支援卡、回忆各使用游戏里的第几号编成") {
 		t.Errorf("回忆编成号没选不能发起：%q %q", a, why)
 	}
 	s.search.formSets["hajime/"+hski] = formSet{Support: 18, Memory: 19}
@@ -69,13 +69,16 @@ func TestFormSetPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !tt.HasText("不勾选时使用初星助手的编成方案；方案已写进游戏的会直接沿用，不会每局重新编成。") {
+	if !tt.HasText("不勾选时使用初星助手的编成方案：尚未写进游戏的，开局前自动写入；已写进游戏的直接沿用，不会每局重新编成。") {
 		t.Errorf("没勾时要写明用的是编成方案：%q", tt.Texts())
 	}
 	if err := tt.Click("使用自己在游戏里编好的编成"); err != nil {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
+	if tt.HasText("不勾选时使用初星助手的编成方案：尚未写进游戏的，开局前自动写入；已写进游戏的直接沿用，不会每局重新编成。") {
+		t.Error("勾上后不再显示「不勾选时」的说明")
+	}
 	a, _ := tt.AccessByRole(ui.RoleButton, "开始")
 	_ = plugintest.ClickButton(tt, "开始")
 	if !a.Disabled || len(h.RunArgs_) != 0 || !tt.HasText("请选择支援卡、回忆各使用游戏里的第几号编成。") {

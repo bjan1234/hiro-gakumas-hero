@@ -93,7 +93,7 @@ func (s *state) drawTimes(c *ui.Context, h plugin.Host) {
 		s.search.setTimes(s.timesFor, n)
 	}
 	if n > 1 && !s.timesOK() {
-		kit.Note(c, "连跑时不会写入编成方案：请勾选「使用自己在游戏里编好的编成」并选好编成号。")
+		kit.Note(c, "连跑暂不支持使用编成方案：请勾选「使用自己在游戏里编好的编成」并选好编成号。")
 	}
 }
 
