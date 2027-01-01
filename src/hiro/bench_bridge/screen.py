@@ -139,6 +139,8 @@ class ScreenTracker:
         self.lost: Counter = Counter()
         self.trend = tuple(trend or ())
         self.attrs: dict[int, str] = {}
+        # 本场回合表和审查日程一样长过（两边同一编号）时的长度，见 advisor._align_schedule
+        self.schedule_len: int | None = None
         self.turn: int | None = None
         self.hand: list[list] = []  # [看到的 key, 原始 key]
         self.played: list[dict] = []
@@ -404,13 +406,16 @@ def _with_initial_cards(deck: list, idol: str | None) -> list:
 
 def from_screen(state: Any, memory: Any, legal: list, tracker: ScreenTracker, exam: dict) -> tuple[dict, list]:
     """画面读数 → UIObs。返回 (UIObs, 饮料下标 → 画面饮料槽位)。legal 是 hiro 的合法动作键（play:i / drink:j / skip）。
-    exam 里有 turns（偶像之路编成给的回合数）时：limit 固定、turn = limit − 残りターン + 1（不靠本场计数，中途重启也对）；
+    exam 里有 turns（偶像之路编成给的回合数）时：limit 固定、turn = limit − 残りターン + 1（不靠本场计数，中途重启也对），
+    本场计数 + 剩余超过它就是加了回合，limit 跟着变多；
     有 permil_fixed 时三属性倍率用它（画面一次只显示当前属性那一项）；max_stamina 读不到时用 exam 的。"""
     turn = max(1, int(getattr(memory, "turn", 0) or 1))
     remaining = getattr(state, "remaining_turns", None)
     if exam.get("turns"):
         limit = int(exam["turns"])
-        if remaining:
+        if remaining and not exam.get("lesson") and turn + int(remaining) - 1 > limit:
+            limit = turn + int(remaining) - 1  # 加了回合：总数变多、当前是第几回合不变（按原总数倒推会退回前面的回合）
+        elif remaining:
             turn = max(1, limit - int(remaining) + 1)
     else:
         limit = turn + int(remaining) - 1 if remaining else max(turn, len(tracker.attrs) or turn)

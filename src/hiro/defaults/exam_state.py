@@ -56,8 +56,13 @@ def hand_mismatch(a: list, b: list) -> list[str]:
     ]
 
 
+def _frame_remaining(frame) -> int | None:
+    """执行器这一帧的剩余回合，要含胶囊「+n」（Frame.remaining_total）；没有这一项的帧（回放 / 测试）用 remaining。"""
+    return getattr(frame, "remaining_total", getattr(frame, "remaining", None))
+
+
 def gate_remaining(memory: ExamMemory, candidates: list, conflicts: list[str] | None = None) -> int | None:
-    """本拍的剩余回合（N352）：候选依次是识别读数、执行器读数（Frame.remaining，识别读不到时原本就用它）。先取和上一次采信的
+    """本拍的剩余回合（N352）：候选依次是识别读数、执行器读数（Frame.remaining_total，识别读不到时原本就用它）。先取和上一次采信的
     （memory.last_remaining）相同或差 1 的；没有再取 plausible_remaining 放行的（上跳 = 新的一场、连续两拍对得上）。都不放行：本拍按
     未识别处理，沿用上一次的值，读数记进 memory.pending_remaining 等下一拍。12-15 job 1d2f 那一拍识别读成 1、执行器读的是 10，就取 10。
     超过 REMAINING_MAX 的候选当没读到；都没读到时 None（不猜）。
@@ -113,9 +118,7 @@ def screen_state(memory: ExamMemory, profile, exam_fields: dict, frame=None, *, 
         for k, v in (("hp", frame.hp), ("genki", frame.genki)):
             if kw[k] is None:
                 kw[k] = v
-    kw["remaining_turns"] = gate_remaining(
-        memory, [kw["remaining_turns"], getattr(frame, "remaining", None) if frame is not None else None], conflicts
-    )
+    kw["remaining_turns"] = gate_remaining(memory, [kw["remaining_turns"], _frame_remaining(frame)], conflicts)
     memory.observe_turn(kw["remaining_turns"])
     return BattleState.build(memory, profile, target_score=target_score, source="screen", **kw)
 

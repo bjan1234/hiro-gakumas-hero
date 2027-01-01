@@ -381,3 +381,33 @@ def test_screen_state_reading_above_cap_is_unread():
     assert st.remaining_turns == 10 and m.pending_remaining is None  # 执行器读数对得上：取它
     st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 70, "hand": []}, _Frame(None))
     assert st.remaining_turns is None and m.unread_remaining == 1 and m.pending_remaining is None
+
+
+# ---------------------------------------------------------------- 加回合：执行器的读数也要含胶囊「+n」（12-31 本战）
+def _exec_frame(monkeypatch, disc, extra):
+    from hiro.exec.exam import Frame
+    from hiro.vision import hif
+
+    monkeypatch.setattr(hif, "read_extra_turns", lambda img, cache=None: extra)
+    f = Frame.__new__(Frame)
+    f.img, f.cards, f.drinks, f.remaining, f.hp, f.genki, f._hand = None, [], [], disc, 18, 5, None
+    return f
+
+
+def test_extra_turn_disc_is_not_taken_as_next_turn(monkeypatch):
+    """R1 第 6 回合：圆盘 4、胶囊 +3，真值 7；上一次 5。执行器只报圆盘的 4 时差 1 被当成换回合，之后 7 / 6 / 5 一直被拒。"""
+    m = ExamMemory(exam="r1")
+    m.observe_turn(5)
+    m.turn = 6
+    for _ in range(2):
+        st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 7, "hand": []}, _exec_frame(monkeypatch, 4, 3))
+    assert (st.remaining_turns, m.last_remaining, m.turn) == (7, 7, 6)
+    st = screen_state(m, CAMPUS_HIRO, {"remaining_turns": 6, "hand": []}, _exec_frame(monkeypatch, 3, 3))
+    assert (st.remaining_turns, m.turn) == (6, 7)
+
+
+def test_unreadable_extra_pill_is_not_guessed(monkeypatch):
+    m = ExamMemory(exam="r1")
+    m.observe_turn(5)
+    st = screen_state(m, CAMPUS_HIRO, {"hand": []}, _exec_frame(monkeypatch, 4, None))
+    assert st.remaining_turns is None and m.last_remaining == 5 and m.turn == 1

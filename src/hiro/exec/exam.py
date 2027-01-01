@@ -143,6 +143,16 @@ class Frame:
         self._hand: list[dict] | bool | None = False  # 识别层手牌，按需读（见 hand）
 
     @property
+    def remaining_total(self) -> int | None:
+        """剩余回合 = 圆盘数字 + 胶囊「+n」（加出来的回合），和识别层 hif.read_hif_hud 同一口径；胶囊读不清时 None，不拿圆盘数字顶替
+        （12-31 本战：真值 4+3，只报 4，和上一次的 5 差 1 被采信，考试记忆多数一回合，之后的正确读数一直被拒）。"""
+        from hiro.vision.hif import read_extra_turns
+
+        if self.remaining is None or (extra := read_extra_turns(self.img, EXAM_CACHE)) is None:
+            return None
+        return self.remaining + extra
+
+    @property
     def hand(self) -> list[dict] | None:
         """识别层手牌（hiro.vision.hif.read_hand：卡面 + 卡名栏核对，带强化次数与预计得分徽章），与 KAA 定位同一组卡名首字母框，
         槽位一一对应。只在决策时读（带区域缓存）；与 KAA 张数不一致（动画中）或读取异常时为 None。"""
@@ -1642,7 +1652,7 @@ def _frame_fields(frame: Frame, exam: str) -> dict:
     """一帧画面 → HIF_EXAM 的契约字段（与 hiro.vision.observe.battle_observation 同名）。"""
     return {
         "exam_label": exam,
-        "remaining_turns": frame.remaining,
+        "remaining_turns": frame.remaining_total,
         "hp": frame.hp,
         "genki": frame.genki,
         "hand": [v.to_dict() for v in frame.hand_views()],
