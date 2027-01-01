@@ -69,13 +69,16 @@ func TestFormSetPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := tt.Click("用游戏里现成的编成"); err != nil {
+	if !tt.HasText("不勾选时使用初星助手的编成方案；方案已写进游戏的会直接沿用，不会每局重新编成。") {
+		t.Errorf("没勾时要写明用的是编成方案：%q", tt.Texts())
+	}
+	if err := tt.Click("使用自己在游戏里编好的编成"); err != nil {
 		t.Fatalf("%v %q", err, tt.Texts())
 	}
 	tt.Frame()
 	a, _ := tt.AccessByRole(ui.RoleButton, "开始")
 	_ = plugintest.ClickButton(tt, "开始")
-	if !a.Disabled || len(h.RunArgs_) != 0 || !tt.HasText("选好支援卡、回忆各用第几号编成。") {
+	if !a.Disabled || len(h.RunArgs_) != 0 || !tt.HasText("请选择支援卡、回忆各使用游戏里的第几号编成。") {
 		t.Errorf("号没选全：点不动、写原因：%v %v %q", a.Disabled, h.RunArgs_, tt.Texts())
 	}
 	ss := searchState{}
@@ -89,7 +92,7 @@ func TestFormSetPanel(t *testing.T) {
 	if err := tt.Click("本战"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("用游戏里现成的编成") {
+	if tt.HasText("使用自己在游戏里编好的编成") {
 		t.Error("本战不出这一项")
 	}
 
