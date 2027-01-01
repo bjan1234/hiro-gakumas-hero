@@ -215,6 +215,15 @@
         "type": "integer"
        }
       },
+      "brief_doubt": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "additionalProperties": {
+        "type": "integer"
+       }
+      },
       "brief_exam_no": {
        "type": [
         "integer",
@@ -1364,6 +1373,15 @@
        ]
       },
       "brief_permil": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "additionalProperties": {
+        "type": "integer"
+       }
+      },
+      "brief_doubt": {
        "type": [
         "object",
         "null"

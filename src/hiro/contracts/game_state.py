@@ -47,6 +47,8 @@ class ExamSession:
     brief_permil: dict[str, int] | None = (
         None  # 最近一次考前说明页的三属性倍率（千分比，{Vo, Da, Vi}），进考试时填 exam.attr_permil
     )
+    # 考试画面读到的倍率比说明页大出一段スター性加成（说明页可能读早了）、等下一拍确认：{属性: 千分比}；没有时不写
+    brief_doubt: dict[str, int] | None = field(default=None, metadata=OPTIONAL)
     brief_exam_no: int | None = None  # 最近一次考前说明页读到的选拔场次（選抜試験N）；续跑后计数从头算时以它为准
     # 初的练习课（hiro.runtime.hajime）：开课画面读数 + 主数据对照。{kind, attr, nth（同种同属性第几次）, turns_total, clear_target,
     # perfect_target, param_start, level_ids, exam_extra_turn, lesson_limit_up_score}；读不到 / 对不上的项是 None
