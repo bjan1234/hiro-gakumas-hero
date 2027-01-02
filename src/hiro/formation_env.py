@@ -44,7 +44,8 @@ MEMORY_CARDS = tuple(c.strip() for c in (os.environ.get("HIRO_MEMORY_CARDS") or 
 
 logger = logging.getLogger(__name__)
 ACTIVE_PLAN: dict | None = None  # 采用的开局编成方案（开局第 2 / 3 步按它核对）
-PLAN_MAIN_ATTR: str | None = None
+PLAN_MAIN_ATTR: str | None = None  # 方案的主属性；两侧编成号都是玩家选的（ACTIVE_PLAN 为 None）时也留着
+PLAN_MODE: str | None = None  # PLAN_MAIN_ATTR 是给哪个模式的
 # 上一次 apply_formation_plan 从方案带出来的编成号 / 回忆卡（变量名 → 值）。H.I.F 一局读两次方案（run_hif.main、play.run），
 # 第二次要分得清 SUPPORT_SET / MEMORY_SET 是玩家显式选的还是上次从方案带出来的：后者照旧按方案核对
 _FROM_PLAN: dict[str, object] = {}
@@ -67,12 +68,12 @@ def apply_formation_plan(
 ) -> dict | None:
     """读开局编成方案；环境变量 / 参数没设的那一侧编成号与回忆卡用方案的。
     某一侧由玩家显式指定了编成号（参数 / 环境变量）时，用的是玩家自己在游戏里编好的编成，和方案同不同号都剥离那一侧的方案字段
-    （不按方案的卡核对，也不带方案的回忆卡），不影响另一侧；两侧都指定时不用方案，返回 None。"""
-    global SUPPORT_SET, MEMORY_SET, MEMORY_CARDS, ACTIVE_PLAN, PLAN_MAIN_ATTR
+    （不按方案的卡核对，也不带方案的回忆卡），不影响另一侧；两侧都指定时不用方案，返回 None，只留主属性 PLAN_MAIN_ATTR。"""
+    global SUPPORT_SET, MEMORY_SET, MEMORY_CARDS, ACTIVE_PLAN, PLAN_MAIN_ATTR, PLAN_MODE
     from hiro.brain.formation_plan import PLAN_PATH, load
 
     env = os.environ.get("HIRO_FORMATION_PLAN")
-    ACTIVE_PLAN, PLAN_MAIN_ATTR = None, None
+    ACTIVE_PLAN, PLAN_MAIN_ATTR, PLAN_MODE = None, None, None
     _undo_from_plan()
     if env == "off":
         return None
@@ -100,7 +101,9 @@ def apply_formation_plan(
     sup_usable = sup_given is None and bool(sup.get("own") or sup.get("set"))
     mem_usable = mem_given is None and bool(mem.get("cards") or mem.get("chosen") or mem.get("set"))
     if (sup_given is not None or mem_given is not None) and not sup_usable and not mem_usable:
-        logger.warning("支援卡和回忆编成都没有用方案的：这一局不用开局编成方案")
+        # 主属性是这张偶像卡 × 这个模式的，和用哪个编成无关：留着（租借格、策略用；没有它租借会退回 Da）
+        PLAN_MAIN_ATTR, PLAN_MODE = plan.get("main_attr"), plan.get("mode")
+        logger.warning("支援卡和回忆编成都没有用方案的：这一局不用开局编成方案，只用它的主属性 %s", PLAN_MAIN_ATTR)
         return None
     if sup_given is None and sup.get("set") and sup.get("own"):
         SUPPORT_SET = _FROM_PLAN["SUPPORT_SET"] = int(sup["set"])
@@ -108,7 +111,7 @@ def apply_formation_plan(
         MEMORY_SET = _FROM_PLAN["MEMORY_SET"] = int(mem["set"])
     if mem_given is None and not MEMORY_CARDS and mem.get("cards"):
         MEMORY_CARDS = _FROM_PLAN["MEMORY_CARDS"] = tuple(mem["cards"])
-    ACTIVE_PLAN, PLAN_MAIN_ATTR = out, out.get("main_attr")
+    ACTIVE_PLAN, PLAN_MAIN_ATTR, PLAN_MODE = out, out.get("main_attr"), out.get("mode")
     logger.info("开局编成方案（%s）：支援卡编成 %s、回忆编成 %s、主属性 %s、回忆带的卡 %s", out.get("created"), SUPPORT_SET, MEMORY_SET,
                 PLAN_MAIN_ATTR, "/".join(MEMORY_CARDS))  # fmt: skip
     return out

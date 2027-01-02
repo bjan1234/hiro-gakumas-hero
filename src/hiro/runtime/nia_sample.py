@@ -1081,7 +1081,7 @@ def run(args) -> int:
         rt.screen.shot = opening_shot
         finish.finish_produce_end(rt, go_home=True)
         new_produce(rt, args.difficulty, idol=args.idol, support_set=support_set, memory_set=memory_set, plan=formation_env.ACTIVE_PLAN,
-                    rental_attr=args.main_attr, main_attr=args.main_attr, **opening.start_kw(args))  # fmt: skip
+                    rental_attr=args.main_attr, main_attr=args.main_attr or formation_env.PLAN_MAIN_ATTR, **opening.start_kw(args))  # fmt: skip
 
     def resume():
         rt.screen.shot = opening_shot

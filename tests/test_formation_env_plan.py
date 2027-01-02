@@ -138,7 +138,7 @@ def test_explicit_same_number_drops_that_side_of_the_plan(monkeypatch, plan_file
     assert left == {"support", "memory"} - set(sides)
     assert out is formation_env.ACTIVE_PLAN
     assert (() if "memory" in sides else tuple(_plan()["memory"]["cards"])) == formation_env.MEMORY_CARDS
-    assert ("Da" if left else None) == formation_env.PLAN_MAIN_ATTR
+    assert formation_env.PLAN_MAIN_ATTR == "Da"  # noqa: SIM300  主属性跟偶像卡走，和用哪个编成无关
 
 
 def test_numbers_taken_from_the_plan_stay_checked_when_applied_twice(plan_file):
@@ -172,9 +172,46 @@ def test_explicit_same_number_is_not_checked_and_keeps_written_mark(monkeypatch,
         formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
     assert forgot == ["support"]
 
+    # 只选支援卡号：支援卡放过，回忆照旧拦；反过来也一样
+    monkeypatch.setattr("hiro.vision.ocr.screen_texts", lambda img: [])
+    monkeypatch.setattr("hiro.produce.formation_check.check_memory_step3", lambda n, plan: (["回忆卡不对"], []))
+    forgot.clear()
+    _reset_env(monkeypatch, support_set=20)
+    plan = formation_env.apply_formation_plan(IDOL)
+    formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
+    with pytest.raises(FormationMismatch):
+        formation_steps.check_memory_set(None, plan, formation_env.MEMORY_SET)
+    assert forgot == ["memory"]
+    forgot.clear()
+    _reset_env(monkeypatch, memory_set=20)
+    plan = formation_env.apply_formation_plan(IDOL)
+    formation_steps.check_memory_set(None, plan, formation_env.MEMORY_SET)
+    with pytest.raises(FormationMismatch):
+        formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
+    assert forgot == ["support"]
+
     forgot.clear()
     _reset_env(monkeypatch, support_set=20, memory_set=20)
     plan = formation_env.apply_formation_plan(IDOL)
     formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
     formation_steps.check_memory_set(None, plan, formation_env.MEMORY_SET)
     assert forgot == []
+
+
+def test_rental_uses_the_main_attr_when_the_formation_is_the_players_own(monkeypatch):
+    """方案的支援卡剥离后没法打分：按主属性租，不落到写死的缺省 Da。"""
+    from hiro.produce import formation_steps, rental
+
+    got = []
+    monkeypatch.setattr(rental, "pick_rental", lambda attr, **k: got.append((attr, k["scorer"])) or True)
+    formation_steps.rental_pick(None, None, "Vo")
+    formation_steps.rental_pick({"main_attr": "Vi", "memory": {}}, None)
+    assert got == [("Vo", None), ("Vi", None)]
+
+
+def test_chained_finals_keeps_the_players_own_sets():
+    from hiro.cli import jobs
+
+    p = {"idol": IDOL, "then_main": True, "support_set": 20, "memory_set": 20}
+    out = jobs.chain_main_params("hif", p, 0, "done")
+    assert out is not None and (out["support_set"], out["memory_set"]) == (20, 20)

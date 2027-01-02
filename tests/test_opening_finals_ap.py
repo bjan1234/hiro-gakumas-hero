@@ -20,7 +20,7 @@ WORDS = {
     "short": [("AP不足", 111, 974), ("APが18不足しています", 184, 1055), ("キャンセル", *CANCEL), ("回復する", *REFILL)],
     "list": [("AP不足", 111, 476), ("キャンセル", 239, 663), ("回復する", 522, 663), ("AP回復", 111, 782), ("APドリンク", 289, 923),
              ("使う", *USE), ("閉じる", *CLOSE)],
-    "jewel_list": [("AP回復", 111, 782), ("ジュエル", 289, 923), ("使う", *USE), ("閉じる", *CLOSE)],
+    "jewel_list": [("AP不足", 111, 476), ("キャンセル", 239, 663), ("回復する", 522, 663), ("AP回復", 111, 782), ("ジュエル", 289, 923), ("使う", *USE), ("閉じる", *CLOSE)],
     "confirm": [("使う", 571, 249), ("閉じる", 381, 468), ("APドリンクを消費して、APを回復しますか?", 355, 677), ("使用数", 138, 902),
                 ("0", 328, 905), ("1", 547, 905), ("キャンセル", *CANCEL), ("回復する", *REFILL)],
     "connecting": [("AP回復", 111, 742), ("閉じる", 380, 1119), ("CONNECTING", 640, 1263)],
@@ -42,14 +42,12 @@ class Game:
         self.state, self.ap, self.drinks, self.assist, self.per_drink = "page", ap, drinks, assist, per_drink
         self.now, self.taps, self.drunk, self.started = 0.0, [], 0, 0
         self.later = []  # [(时刻, 状态)]：到点自己换画面（动画、读取、用户在游戏里点的）
-        self.on_sleep = None
+        self.lose = []  # [(状态, 坐标)]：这一下丢掉（DMM 后台点击偶尔丢），各丢一次
 
     def sleep(self, s):
         self.now += s
         while self.later and self.later[0][0] <= self.now:
             self.state = self.later.pop(0)[1]
-        if self.on_sleep:
-            self.on_sleep()
 
     def screenshot(self):
         return np.zeros((1280, 720, 3), np.uint8)
@@ -62,6 +60,9 @@ class Game:
     def tap(self, x, y):
         self.taps.append((self.state, x, y))
         s, at = self.state, (x, y)
+        if (s, at) in self.lose:
+            self.lose.remove((s, at))
+            return
         if s == "page" and at == START:
             if self.ap < 20:
                 self.state = "loading"  # 弹框淡入的那一下什么都认不出
@@ -157,6 +158,50 @@ def test_old_short_dialog_left_after_drinking_is_cancelled_not_judged(world):
     rt.raw_device.tap = sticky
     assert opening.prepare(rt, "main", idol="x") is True
     assert (g.drunk, g.started) == (1, 1)
+
+
+@pytest.mark.parametrize("lost", [("short", REFILL), ("list", USE), ("confirm", REFILL)])
+def test_one_lost_tap_is_retried(world, lost):
+    g, rt = world()
+    g.lose = [lost]
+    assert opening.prepare(rt, "main", idol="x") is True
+    assert (g.drunk, g.started) == (1, 1) and g.now < 60
+
+
+def test_lost_cancel_on_the_old_dialog_is_retried(world):
+    g, rt = world()
+    tap = g.tap
+
+    def sticky(x, y):
+        was = g.state
+        tap(x, y)
+        if was == "confirm" and g.state == "connecting":
+            g.later, g.lose = [(g.now + 1.2, "short")], [("short", CANCEL)]
+
+    rt.raw_device.tap = sticky
+    assert opening.prepare(rt, "main", idol="x") is True
+    assert (g.drunk, g.started) == (1, 1)
+
+
+def test_confirm_box_that_never_closes_is_not_counted_as_drunk(world):
+    g, rt = world()
+    g.lose = [("confirm", REFILL)] * 9
+    with pytest.raises(ResumeBlocked, match="没补上：点了「回復する」确认框还在"):
+        opening.prepare(rt, "main", idol="x")
+    assert g.drunk == g.started == 0 and g.state == "page" and g.now < 90
+
+
+def test_user_started_during_takeover_hands_over_to_main_loop(world, monkeypatch):
+    """接管期间用户自己喝了药、点了开始，点继续时还在读取：本战已经开了，不停机，也不再点。"""
+    g, rt = world()
+
+    def refill(*a, **k):
+        g.state, g.later = "loading", [(g.now + 15, "produce")]
+        raise TakeoverInterrupted
+
+    monkeypatch.setattr(ap_refill, "refill", refill)
+    assert opening.prepare(rt, "main", idol="x") is True
+    assert g.started == 0 and len(g.taps) == 1
 
 
 def test_user_drinks_while_program_waits(world, monkeypatch):

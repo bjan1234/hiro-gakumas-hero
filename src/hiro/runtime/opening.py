@@ -312,7 +312,7 @@ def set_event_mode(rt, want: bool | None, *, scenario: str = "hif", timeout: flo
 
 
 def _refill_ap(rt, refilled: dict, extra_ap: int) -> str | None:
-    """「AP不足」弹窗：喝 APドリンク 补（绝不用ジュエル）。补上了返回 None 并记 refilled["done"]，没补上返回原因（弹窗已点取消）。
+    """「AP不足」弹窗：喝 APドリンク 补（绝不用ジュエル）。补上了返回 None 并记 refilled["done"]，没补上返回原因（refill 已点了最上层的取消 / 关闭）。
     喝过一次还不足就停（ResumeBlocked）。"""
     from hiro.loop import ap_refill
 
@@ -909,7 +909,8 @@ def step3(rt, *, set_no: int | None, plan: dict | None = None) -> None:
             if (b := next((t for t in f.texts if "キャンセル" in t.text and t.rect.center.y > 1080), None)) is not None:
                 rt.device.tap(*b.rect.center)
             raise ResumeBlocked(
-                f"第 3 步回忆格有空的（方案要 {want or '?'} 份），游戏问「このまま編成を完了」：点了キャンセル，不开局"
+                f"第 3 步回忆格有空的（{f'方案要 {want} 份' if want else '没有方案可对，不知道是不是有意空着'}），"
+                "游戏问「このまま編成を完了」：点了キャンセル，不开局；请在游戏里把这个回忆编成补满"
             )
         if nav.find(f, "Produce.TextRentAvailable") is not None:
             if (m := nav.find(f, "Produce.RentAvailableConfirmButton")) is not None:
@@ -1168,6 +1169,10 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     return True
                 raise ResumeBlocked("暂停或接管后培育已开始，请改用 resume 继续") from None
             if step is None:
+                if ap.get("pressed") and not nav.at_home(rt.screen.shot()):
+                    # 点过开始、接管期间用户自己处理完弹窗又点了开始：多半在读取 / 播开场剧情，这些页主循环认得
+                    logger.warning("本战开局：点过开始后被接管，现在不在开始确认页，当作本战已经开始，交给主循环")
+                    return True
                 raise ResumeBlocked("暂停或接管后不在开局编成或开始确认页，无法继续开局") from None
             if isinstance(step, int):  # "finals_start"：起步不变，再走一遍会认出开始确认页
                 first_step = step
@@ -1176,6 +1181,7 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
 FINALS_ROUNDS = 4  # 点完又回到开始确认页（补了 AP / 用户自己喝了药 / 关了框）最多重点几轮，再多就停
 FINALS_BACK_S = 3.0  # 离开过的开始确认页又连续看到这么久才算回来了（框淡出、等通信时它也会露出来，太快会重复开局）
 AP_DIALOG_WAIT_S = 120.0  # 用户自己在喝药（AP回復 列表 / 确认框开着）或开始确认页一直在通信：最多等这么久
+AP_LEFT_S = 2.0  # refill 之后弹窗还留着这么久就动手关（每关一层重新算）
 AP_CLOSE_TAPS = 6  # 接管后退出 AP 补充的弹窗最多点几下
 
 
@@ -1194,6 +1200,25 @@ def _ap_dialog_close(f) -> tuple[int, int] | None:
     return None if p is None else (int(p.x), int(p.y))
 
 
+def _close_ap_dialogs(rt) -> None:
+    """refill 之后等 AP 补充的弹窗全关掉：一般喝完自己关；AP_LEFT_S 秒后还留着（没补上、点击丢了）就从最上层一层层关。
+    关不掉就停。不留给 _confirm_assist_start：那边把开着的弹窗当成用户在喝药，会等很久。"""
+    since, taps = rt.clock(), 0
+    while True:
+        f = rt.screen.shot()
+        if _ap_dialog(f) is None:
+            return
+        busy = any("CONNECTING" in t.text.upper() for t in f.texts)
+        if rt.clock() - since >= (AP_LEFT_S if not busy else AP_DIALOG_WAIT_S):
+            if taps >= AP_CLOSE_TAPS:
+                raise ResumeBlocked(f"AP 补充的弹窗点了 {taps} 次关不掉，停下")
+            if (b := _ap_dialog_close(f)) is not None:
+                rt.device.tap(*b)
+            taps += 1
+            since = rt.clock()
+        rt.sleep(0.5)
+
+
 def _press_finals_start(rt, ap: dict | None = None) -> bool:
     """「開始確認」页核对过选拔回忆后点「H.I.F本戦へ」（按钮模板，退路 OCR 字），等离开这一页。返回 True（本战已开始，不用再点プロデュース開始）。
     选拔后保留的本战不经过 H.I.F 页（choose_mode），AP 在这里点开始时才查：弹「AP不足」就喝 APドリンク（_refill_ap），回到这一页再点
@@ -1207,27 +1232,20 @@ def _press_finals_start(rt, ap: dict | None = None) -> bool:
         if (pos := _finals_button(f)) is not None:
             logger.info("本战开局：点「H.I.F本戦へ」%s", pos)
             rt.device.tap(*pos)
+            ap["pressed"] = True
             rt.sleep(1.5)
         return None
 
     for _ in range(FINALS_ROUNDS):
         rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ", progress_text="开始 H.I.F 本战")
-        drank = False  # 这一轮刚喝完、还没再点开始
         while (after := _confirm_assist_start(rt)) == "ap":
-            if drank:
-                # 喝完一般连同「AP不足」框一起自己关掉；还留着的是点开始那次弹的旧框，不算「仍然不足」：取消，回去再点开始看
-                drank = False
-                if (b := _ap_dialog_close(rt.screen.shot())) is not None:
-                    rt.device.tap(*b)
-                rt.sleep(1.5)
-                continue
+            if failed is not None or ap["done"]:
+                _close_ap_dialogs(rt)  # 停下前把框关掉
             if failed is not None:
-                if (b := _ap_dialog_close(rt.screen.shot())) is not None:
-                    rt.device.tap(*b)
                 raise ResumeBlocked(f"AP 不足，APドリンク 没补上：{failed}")
             # 没补上先不停：用户可能抢先自己喝了，回到开始确认页就再点一次；还弹 AP不足 才按这个原因停
             failed = _refill_ap(rt, ap, 0)
-            drank = failed is None
+            _close_ap_dialogs(rt)
         if after is None:
             return True
         logger.info("本战开局：又回到开始确认页，再点「H.I.F本戦へ」")
