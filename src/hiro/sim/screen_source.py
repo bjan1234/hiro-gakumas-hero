@@ -136,6 +136,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         self.tracker = self.game = self.meta = None
         self._turn_shift: int | None = 0  # 引擎回合号和这一场回合号差几（_build、_align_turns）
         self._reentered = False  # 建跟踪时这一场已经打了几回合
+        self._resumed = False  # 建跟踪时这一场已经打过牌
         self._off_turns: set[int] = set()  # 画面和日程不符的回合（引擎回合下标）
         self._reset_turns()
         self.drinks_unread = 0
@@ -406,6 +407,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         self.tracker = SimTracker(game, self.meta)
         # 从第 1 回合开考：回合号一致（这一帧剩余回合读错 1 或没读到也一样）。记忆在第 1 回合、画面却少了好几回合 = 记忆丢了，对不齐
         self._reentered = (getattr(memory, "turn", None) or 1) > 1
+        self._resumed = self._reentered or bool(getattr(memory, "history", None))  # 第 1 回合里也可能已经打过牌
         self._off_turns = set()
         fresh = state.remaining_turns is None or state.remaining_turns >= len(game.env.turns) - 1
         self._turn_shift = 0 if fresh and not self._reentered else None
@@ -619,7 +621,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         if want is None:
             return env
         short = want - (0 if env.ended else SimTracker.screen_remaining(env))
-        sure = env.ended or self._short > 0 or self._turn_added
+        # 中途重进的第一帧：已经加过的回合引擎里一定没有，没有上一拍可比，当场补
+        sure = env.ended or self._short > 0 or self._turn_added or (self._resumed and self._level_at is None)
         if not sure:
             self._short = short
             notes.append(f"引擎比画面少 {short} 回合，等下一拍确认")

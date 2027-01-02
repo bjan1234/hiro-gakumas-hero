@@ -276,6 +276,24 @@ def test_stale_frame_after_adding_two_turns(monkeypatch):
     assert src._turn_shift == 0 and src.stats["lost"] == 0
 
 
+@pytest.mark.sim_master
+@pytest.mark.parametrize("turn", [1, 2])
+def test_reentry_makes_up_added_turns_on_the_first_frame(turn):
+    """第 1 回合里加过 2 回合后崩溃续跑：新引擎里没有这 2 回合，第一帧就补上，回合号不错位。"""
+    deck, truth = _truth()
+    _add_turns(truth.env, 2)
+    src, mem = _source(deck, truth), ExamMemory(exam="r1", max_hp=33, turn=turn)
+    mem.history = ["x"]
+    if turn == 2:
+        truth.step({"kind": "end_turn"})
+    state = truth.state()
+    state.remaining_turns = _left(truth.env)
+    src._sync(state, mem)
+    assert src.game is not None
+    env = src.game.env
+    assert (_left(env), env.turn + src._turn_shift) == (_left(truth.env), truth.env.turn)
+
+
 # ---------------------------------------------------------------- 饮料
 def _drinks(*ids):
     return [SimpleNamespace(slot=i, drink_id=d, name=d) for i, d in enumerate(ids)]
