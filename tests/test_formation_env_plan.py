@@ -26,6 +26,7 @@ def _reset_env(monkeypatch, *, support_set=None, memory_set=None, memory_cards=(
         ("MEMORY_CARDS", memory_cards),
         ("ACTIVE_PLAN", None),
         ("PLAN_MAIN_ATTR", None),
+        ("_FROM_PLAN", {}),  # 新进程：还没从方案带过号
     ):
         monkeypatch.setattr(formation_env, k, v)
 
@@ -108,3 +109,72 @@ def test_hajime_and_nia_cli_sets_checked_against_plan(monkeypatch, tmp_path):
             )
         )
     assert formation_env.ACTIVE_PLAN is None and formation_env.MEMORY_CARDS == ()
+
+
+# ---------------------------------------------------------------- 玩家显式选的号恰好和方案同号（2027-01-01 读代码发现）
+IDOL = "i_card-skin-shro-3-007"
+
+
+@pytest.fixture
+def plan_file(monkeypatch, tmp_path):
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(_plan()), encoding="utf-8")
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    _reset_env(monkeypatch)
+    return path
+
+
+@pytest.mark.parametrize("via", ["env", "args"])
+@pytest.mark.parametrize("sides", [("support",), ("memory",), ("support", "memory")])
+def test_explicit_same_number_drops_that_side_of_the_plan(monkeypatch, plan_file, via, sides):
+    """显式选的号和方案同号：那一侧也不按方案核对、不带方案的回忆卡；没选的那一侧照旧按方案。"""
+    given = {f"{s}_set": 20 for s in sides}
+    if via == "env":
+        _reset_env(monkeypatch, **given)
+        out = formation_env.apply_formation_plan(IDOL)
+    else:
+        out = formation_env.apply_formation_plan(IDOL, **given)
+    left = {s for s in ("support", "memory") if s in (out or {})}
+    assert left == {"support", "memory"} - set(sides)
+    assert out is formation_env.ACTIVE_PLAN
+    assert (() if "memory" in sides else tuple(_plan()["memory"]["cards"])) == formation_env.MEMORY_CARDS
+    assert ("Da" if left else None) == formation_env.PLAN_MAIN_ATTR
+
+
+def test_numbers_taken_from_the_plan_stay_checked_when_applied_twice(plan_file):
+    """H.I.F 一局读两次方案（run_hif.main、play.run）：第一次从方案带出来的号，第二次不能当成玩家显式选的。"""
+    for _ in range(3):
+        out = formation_env.apply_formation_plan(IDOL)
+        assert out is not None and "support" in out and "memory" in out
+        assert (formation_env.SUPPORT_SET, formation_env.MEMORY_SET) == (20, 20)
+        assert tuple(_plan()["memory"]["cards"]) == formation_env.MEMORY_CARDS
+
+
+def test_explicit_side_stays_explicit_when_applied_twice(monkeypatch, plan_file):
+    _reset_env(monkeypatch, support_set=20)
+    for _ in range(3):
+        out = formation_env.apply_formation_plan(IDOL)
+        assert out is not None and "support" not in out and "memory" in out
+
+
+def test_explicit_same_number_is_not_checked_and_keeps_written_mark(monkeypatch, plan_file):
+    """玩家手动改过那个编成：开局核对不拦，也不把方案改记成「没写进游戏」。没显式选号时照旧拦。"""
+    from hiro.produce import formation_steps
+    from hiro.produce.formation_check import FormationMismatch
+
+    read = {"view": "step2", "slots": [{"slot": i, "support_card_id": f"s_card-9-000{i}"} for i in range(5)]}
+    monkeypatch.setattr("hiro.vision.support_screens.read_support_formation", lambda img: read)
+    forgot = []
+    monkeypatch.setattr(formation_steps, "_forget_written", lambda plan, what: forgot.append(what))
+
+    plan = formation_env.apply_formation_plan(IDOL)
+    with pytest.raises(FormationMismatch):
+        formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
+    assert forgot == ["support"]
+
+    forgot.clear()
+    _reset_env(monkeypatch, support_set=20, memory_set=20)
+    plan = formation_env.apply_formation_plan(IDOL)
+    formation_steps.check_support(None, plan, formation_env.SUPPORT_SET)
+    formation_steps.check_memory_set(None, plan, formation_env.MEMORY_SET)
+    assert forgot == []

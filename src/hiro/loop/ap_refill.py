@@ -28,6 +28,7 @@ BUTTON_MIN_Y = 1000
 # 失败时取消只点画面下半的キャンセル / 閉じる（N276：原来点到了顶上正在淡出那个框的キャンセル）
 CANCEL_MIN_Y = 600
 POLL = 0.5
+CLOSE_STILL_PX = 6  # 「閉じる」两次看到的位置差这么多以内算停稳
 JEWEL = "ジュエル"
 
 
@@ -209,10 +210,27 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
     click(*btn)
     out["drinks"] = n if n is not None else need
 
-    # 4. 关掉 AP回復 列表
-    t = wait_for(lambda t: not any("APドリンクを消費" in s for s, _, _ in t))
-    if t is not None and (close := _lowest(t, "閉じる")):
-        click(*close)
+    # 4. 关掉 AP回復 列表。实机（2027-01-01 本战開始確認页）：喝完列表还在滑、等通信，约半秒后连同 AP不足 框一起自己关掉；
+    # 滑动中就点「閉じる」会落到下面那一页的按钮上（那页是「H.I.F本戦へ」）。两次看到停在同一处、没在通信才点，自己关了就不点
+    deadline, prev = clock() + STEP_TIMEOUT, None
+    while True:
+        t = look()
+        if not any("APドリンクを消費" in s for s, _, _ in t):
+            close = _lowest(t, "閉じる")
+            if close is None:
+                break
+            busy = any("CONNECTING" in s.upper() for s, _, _ in t)
+            if (
+                not busy
+                and prev is not None
+                and max(abs(close[0] - prev[0]), abs(close[1] - prev[1])) <= CLOSE_STILL_PX
+            ):
+                click(*close)
+                break
+            prev = None if busy else close
+        if clock() >= deadline:
+            break
+        sleep(POLL)
     out["ok"] = True
     log(f"AP 补充：缺 {gap}，喝 APドリンク {out['drinks']} 瓶")
     return out

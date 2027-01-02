@@ -311,12 +311,25 @@ def set_event_mode(rt, want: bool | None, *, scenario: str = "hif", timeout: flo
     return r
 
 
+def _refill_ap(rt, refilled: dict, extra_ap: int) -> str | None:
+    """「AP不足」弹窗：喝 APドリンク 补（绝不用ジュエル）。补上了返回 None 并记 refilled["done"]，没补上返回原因（弹窗已点取消）。
+    喝过一次还不足就停（ResumeBlocked）。"""
+    from hiro.loop import ap_refill
+
+    if refilled["done"]:
+        raise ResumeBlocked("喝过 APドリンク 后仍然 AP 不足，停下")
+    r = ap_refill.refill(lambda: rt.screen.shot().img, rt.device.tap, _ocr, extra_ap=extra_ap, sleep=rt.sleep, clock=rt.clock,
+                         log=logger.warning)  # fmt: skip
+    if not r["ok"]:
+        return r["error"]
+    refilled["done"] = True
+    return None
+
+
 def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = MODE_TIMEOUT):
     """点 H.I.F 的选拔 / 本战，直到进了第 1 步（编成页）。AP 不足时喝 APドリンク 再点（只打选拔时本战还要 20 AP，一起补）。
     本战：选拔后保留的本战没有编成页，点了「本戦」直接到「開始確認」页（也算进了）；画面已经是培育里的页面（本战已经开始了）
     返回 "started"，开局到此为止（Mac 11-17：原来接着等「本战第 1 步」，20 秒超时停机）。"""
-    from hiro.loop import ap_refill
-
     name, mode_label = HIF_MODES[mode]
     extra = (0 if mode == "main" else 20) if extra_ap is None else extra_ap
     refilled = {"done": False}
@@ -329,13 +342,8 @@ def choose_mode(rt, mode: str, *, extra_ap: int | None = None, timeout: float = 
         if mode == "main" and _in_produce(rt, f):
             return "started"
         if nav.find(f, "Produce.TextAPInsufficient") is not None:
-            if refilled["done"]:
-                raise ResumeBlocked("喝过 APドリンク 后仍然 AP 不足，停下")
-            r = ap_refill.refill(lambda: rt.screen.shot().img, rt.device.tap, _ocr, extra_ap=extra, sleep=rt.sleep, clock=rt.clock,
-                                 log=logger.warning)  # fmt: skip
-            if not r["ok"]:
-                raise ResumeBlocked(f"AP 不足，APドリンク 没补上：{r['error']}")
-            refilled["done"] = True
+            if (why := _refill_ap(rt, refilled, extra)) is not None:
+                raise ResumeBlocked(f"AP 不足，APドリンク 没补上：{why}")
             return None
         if (m := nav.find(f, name)) is not None:
             logger.info("正在进入 H.I.F %s", mode_label)
@@ -1059,8 +1067,9 @@ RESUME_PAGE_WAIT_S = 6.0  # 暂停恢复后等步骤页认出来（页面切换�
 
 def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
     """编成中途被接管 / 暂停期间画面变了：现在在第几步（1–4）、"finals_start"（本战开始确认页）、"produce"（已在培育里）；
-    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在选择列表（租借、回忆、本战的选拔回忆）里：点「キャンセル」退回那一步重做，不点「決定」。"""
-    t0, cancelled = rt.clock(), None
+    等满 RESUME_PAGE_WAIT_S 秒都认不出 None。停在选择列表（租借、回忆、本战的选拔回忆）里：点「キャンセル」退回那一步重做，不点「決定」。
+    本战点了开始后停在 AP 补充的弹窗（AP不足 / AP回復 / 喝药确认框）里：同样一层层退回开始确认页，重新核对、再点开始。"""
+    t0, cancelled, ap_closed = rt.clock(), None, 0
     while True:
         f = rt.screen.shot()
         if mode != "qualify" and _finals_start(f):
@@ -1078,6 +1087,17 @@ def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
             logger.info("暂停 / 接管后停在选择列表里：点キャンセル %s 退回编成页重做", b)  # 不算降级
             rt.device.tap(*b)
             cancelled = rt.clock()
+        elif (
+            mode != "qualify"
+            and ap_closed < AP_CLOSE_TAPS
+            and (cancelled is None or rt.clock() - cancelled >= 2.0)
+            and _ap_dialog(f) is not None
+            and (b := _ap_dialog_close(f)) is not None
+        ):
+            logger.info("暂停 / 接管后停在 AP 补充的弹窗里：点 %s 退回开始确认页重做", b)
+            rt.device.tap(*b)
+            cancelled = t0 = rt.clock()  # 可能叠着三层，每退一层重新等
+            ap_closed += 1
         if rt.clock() - t0 >= RESUME_PAGE_WAIT_S:
             return None
         rt.sleep(0.5)
@@ -1107,6 +1127,7 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
         return f if nav.find(f, "Produce.TextStepIndicator1") is not None else None
 
     first_step = 1
+    ap = {"done": False}  # 本战开始确认页喝过 APドリンク 没有（接管后重走也算数，只喝一次）
     in_step = getattr(rt, "step_scope", nullcontext)
     while True:
         try:
@@ -1137,7 +1158,7 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                             # 离线核对过：两个勾 (544,1022) / (632,1022)，「使う」同一行，第 4 步指示器模板也命中，勾没勾读得对。
                             # 没给 --boost 时照旧不动画面上的勾
                             step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))
-                        return _press_finals_start(rt)
+                        return _press_finals_start(rt, ap)
                 step4(rt, note_boost=bool(note_boost), pt_boost=bool(pt_boost))  # None（没给 --boost）= 不勾
                 return False
         except TakeoverInterrupted:
@@ -1152,8 +1173,33 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                 first_step = step
 
 
-def _press_finals_start(rt) -> bool:
-    """「開始確認」页核对过选拔回忆后点「H.I.F本戦へ」（按钮模板，退路 OCR 字），等离开这一页。返回 True（本战已开始，不用再点プロデュース開始）。"""
+FINALS_ROUNDS = 4  # 点完又回到开始确认页（补了 AP / 用户自己喝了药 / 关了框）最多重点几轮，再多就停
+FINALS_BACK_S = 3.0  # 离开过的开始确认页又连续看到这么久才算回来了（框淡出、等通信时它也会露出来，太快会重复开局）
+AP_DIALOG_WAIT_S = 120.0  # 用户自己在喝药（AP回復 列表 / 确认框开着）或开始确认页一直在通信：最多等这么久
+AP_CLOSE_TAPS = 6  # 接管后退出 AP 补充的弹窗最多点几下
+
+
+def _ap_dialog(f) -> str | None:
+    """AP 补充的弹窗："short" = 「AP不足」框，"open" = 叠在它上面的「AP回復」列表 / 喝药确认框，都不是 None。"""
+    texts = [t.text.replace(" ", "") for t in f.texts]
+    if any("APドリンクを消費" in t or t == "AP回復" for t in texts):
+        return "open"
+    return "short" if nav.find(f, "Produce.TextAPInsufficient") is not None else None
+
+
+def _ap_dialog_close(f) -> tuple[int, int] | None:
+    """AP 补充弹窗最上面那层的「キャンセル」/「閉じる」（几层叠着时文字都读得到，取最下面的；同 ap_refill）。"""
+    hits = [t.rect.center for t in f.texts if any(w in t.text for w in ("キャンセル", "閉じる"))]
+    p = max((c for c in hits if c.y > 1000), key=lambda c: c.y, default=None)
+    return None if p is None else (int(p.x), int(p.y))
+
+
+def _press_finals_start(rt, ap: dict | None = None) -> bool:
+    """「開始確認」页核对过选拔回忆后点「H.I.F本戦へ」（按钮模板，退路 OCR 字），等离开这一页。返回 True（本战已开始，不用再点プロデュース開始）。
+    选拔后保留的本战不经过 H.I.F 页（choose_mode），AP 在这里点开始时才查：弹「AP不足」就喝 APドリンク（_refill_ap），回到这一页再点
+    （2027-01-01 实机：没人处理，180 秒停机）。用户自己喝了药、关了框回到这一页，也再点。ap：喝过没有（_refill_ap 的 refilled）。"""
+    ap = {"done": False} if ap is None else ap
+    failed = None  # APドリンク 没补上的原因
 
     def press(f):
         if not _finals_start(f):
@@ -1164,9 +1210,28 @@ def _press_finals_start(rt) -> bool:
             rt.sleep(1.5)
         return None
 
-    rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ", progress_text="开始 H.I.F 本战")
-    _confirm_assist_start(rt)
-    return True
+    for _ in range(FINALS_ROUNDS):
+        rt.drive(press, STEP_TIMEOUT, "点 H.I.F本戦へ", progress_text="开始 H.I.F 本战")
+        drank = False  # 这一轮刚喝完、还没再点开始
+        while (after := _confirm_assist_start(rt)) == "ap":
+            if drank:
+                # 喝完一般连同「AP不足」框一起自己关掉；还留着的是点开始那次弹的旧框，不算「仍然不足」：取消，回去再点开始看
+                drank = False
+                if (b := _ap_dialog_close(rt.screen.shot())) is not None:
+                    rt.device.tap(*b)
+                rt.sleep(1.5)
+                continue
+            if failed is not None:
+                if (b := _ap_dialog_close(rt.screen.shot())) is not None:
+                    rt.device.tap(*b)
+                raise ResumeBlocked(f"AP 不足，APドリンク 没补上：{failed}")
+            # 没补上先不停：用户可能抢先自己喝了，回到开始确认页就再点一次；还弹 AP不足 才按这个原因停
+            failed = _refill_ap(rt, ap, 0)
+            drank = failed is None
+        if after is None:
+            return True
+        logger.info("本战开局：又回到开始确认页，再点「H.I.F本戦へ」")
+    raise ResumeBlocked(f"点了 {FINALS_ROUNDS} 轮「H.I.F本戦へ」都又回到开始确认页，本战没开起来，停下")
 
 
 ASSIST_START_TEXT = "アシストモードでプロデュース開始"  # アシストモード开局确认框的正文（按 textnorm.contains 容错）
@@ -1187,12 +1252,15 @@ def _assist_start_dialog(f) -> tuple[int, int] | None:
     return (b.rect.center.x, b.rect.center.y) if b is not None else None
 
 
-def _confirm_assist_start(rt) -> None:
+def _confirm_assist_start(rt) -> str | None:
     """点「H.I.F本戦へ」后弹アシストモード开局确认框就点「決定」（玩家在游戏设置里开着アシストモード，每次开局都弹；
-    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环。
-    框出现得晚也要核对它真的关掉：每点一下重新计时，不和「等它出现」共用 10 秒（#656 审查：第 3 秒才弹时点满三次还在，也走不到停下）。"""
+    12-18 实机：原来没人点，主循环交给 LLM 兜底说停，框一直挂着要用户手点）。进了培育 / 等满 ASSIST_WAIT_S 秒就交主循环（返回 None）。
+    框出现得晚也要核对它真的关掉：每点一下重新计时，不和「等它出现」共用 10 秒（#656 审查：第 3 秒才弹时点满三次还在，也走不到停下）。
+    弹了「AP不足」返回 "ap"；又停在开始确认页（FINALS_BACK_S 秒）返回 "back"：都由 _press_finals_start 接着处理，主循环没有这两页的处理器。"""
     t0, taps = rt.clock(), 0
-    while rt.clock() - t0 < ASSIST_WAIT_S:
+    back = None  # 从什么时候起一直看到开始确认页
+    held = None  # 从什么时候起在等用户喝药 / 等通信
+    while back is not None or rt.clock() - t0 < ASSIST_WAIT_S:
         f, done = rt.tick()
         if done is None:
             if (pos := _assist_start_dialog(f)) is not None:
@@ -1202,11 +1270,27 @@ def _confirm_assist_start(rt) -> None:
                 rt.device.tap(*pos)
                 taps += 1
                 rt.sleep(ASSIST_RETAP_S)
-                t0 = rt.clock()
+                t0, back = rt.clock(), None
                 continue
             if _in_produce(rt, f):
-                return
+                return None
+            dialog, page = _ap_dialog(f), _finals_start(f)
+            if dialog == "short":
+                return "ap"
+            if dialog == "open" or (page and any("CONNECTING" in t.text.upper() for t in f.texts)):
+                t0, back = rt.clock(), None
+                held = t0 if held is None else held
+                if t0 - held >= AP_DIALOG_WAIT_S:
+                    what = "AP回復 的弹窗一直开着" if dialog else "开始确认页一直在通信"
+                    raise ResumeBlocked(f"{what}（等了 {AP_DIALOG_WAIT_S:.0f} 秒），本战没开起来，停下")
+            elif page:
+                held, back = None, rt.clock() if back is None else back
+                if rt.clock() - back >= FINALS_BACK_S:
+                    return "back"
+            else:
+                held = back = None
         rt.sleep(0.3)
+    return None
 
 
 STEP1_RETAP_S = 5.0  # 点过第 1 步「次へ」后这么久内不再点（等页面换掉，同 KAA prepare_hif_main 点完等 5 秒）
