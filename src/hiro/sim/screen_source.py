@@ -272,10 +272,11 @@ class SimScreenExamStateSource(ScreenExamStateSource):
 
     def _keep_turn(self, screen, state) -> None:
         """接着打的那一回合：崩溃前多出来的行动次数引擎不知道，打一张就以为行动用完、自己换了回合，这时剩余回合再读错 1，回合号就分不清了。
-        多给一次行动重推，手牌正好是画面这一手、还有能打的牌、回合属性也没变 = 没换回合，就从多给一次行动的局面推。"""
+        多给一次行动重推，手牌凑得出画面这一手、还有能打的牌、回合属性也没变 = 没换回合，就从多给一次行动的局面推。
+        凑手牌会从山札 / 弃牌里换，真换了回合也可能凑得出，主要靠回合属性分清；属性没读到又碰巧时晚一拍。"""
         from dataclasses import replace
 
-        from hiro.sim.env import clone
+        from hiro.sim.env import clone, fast_apply
         from hiro.sim.policies import ATTR_LESSON
 
         tracker = self.tracker
@@ -288,6 +289,10 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         attr = ATTR_LESSON.get(state.attr or "")
         if attr and attr != game.env.turns[self._resume_turn].get("lesson"):
             return
+        plain = clone(game.env)
+        fast_apply(plain, pending)
+        if not plain.ended and plain.turn == self._resume_turn and plain.actions > 0:
+            return  # 这张牌自己就带追加行动：再多给，搜索会以为还能多打一张
         more = clone(game.env)
         more.actions = more.actions + 1
         tracker.game = given = game.moved(more)

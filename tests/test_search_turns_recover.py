@@ -296,9 +296,10 @@ def test_real_added_turn_is_not_taken_back(monkeypatch):
         assert src._turn_shift == 0
 
 
-def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3, known=True):
+def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3, known=True, prefer=()):
     """第 1 回合能打 actions 张；打完第 1 张后加 add 回合，第 crash 拍前崩溃（记忆存盘再读回，引擎重建）。misread = {崩溃后第几拍: 差几}。
-    known：续跑后重建的引擎也知道能打 actions 张；实机不知道，只有基础 1 张。返回崩溃后每拍 (真实剩余, 引擎剩余, 真实回合下标, 引擎对应的回合下标)；引擎下标 None = 没有局面或日程对不齐。"""
+    known：续跑后重建的引擎也知道能打 actions 张；实机不知道，只有基础 1 张。prefer：先打哪几张。
+    返回崩溃后每拍 (真实剩余, 引擎剩余, 真实回合下标, 引擎对应的回合下标, 真实还能打几张, 引擎以为还能打几张)；引擎下标 None = 没有局面或日程对不齐。"""
     from hiro.sim.screen_source import SimScreenExamStateSource
 
     monkeypatch.setattr(exam_state, "screen_fields", lambda raw, session=None, img=None: dict(raw))
@@ -335,8 +336,9 @@ def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3,
         if n >= crash:
             env = src.game.env if src.game is not None else None
             at = None if env is None or src._turn_shift is None else env.turn + src._turn_shift
-            out.append((left, env and _left(env), truth.env.turn, at))
-        act = next((a for a in real.legal_actions() if a.startswith("play:")), "skip")
+            out.append((left, env and _left(env), truth.env.turn, at, truth.env.actions, env and env.actions))
+        plays = [a for a in real.legal_actions() if a.startswith("play:")]
+        act = next((a for a in plays if real.hand[int(a[5:])].card_id in prefer), (plays or ["skip"])[0])
         if act == "skip":
             mem.record_skip()
             truth.step({"kind": "end_turn"})
@@ -359,7 +361,17 @@ def test_resume_keeps_the_turn_number(monkeypatch, add, crash, misread, label, k
     out = _resume(monkeypatch, add=add, crash=crash, misread=misread, label=label, known=known)
     later = out[max(misread, default=-1) + 3 :] if misread else out
     assert len(later) >= 4
-    assert [(a, b, t, at) for a, b, t, at in later if a != b or t != at] == [], out
+    assert [(a, b, t, at) for a, b, t, at, *_ in later if a != b or t != at] == [], out
+
+
+@pytest.mark.sim_master
+@pytest.mark.parametrize("label", ["r1", "r2"])
+def test_resume_does_not_give_an_extra_play(monkeypatch, label):
+    """连着打两张自带追加行动的牌，中间崩溃续跑：引擎以为还能打几张和真值一样，搜索不会按多打一张来算。"""
+    extra = ("p_card-00-sup-3_027", "p_card-02-sup-3_178")
+    out = _resume(monkeypatch, add=0, crash=1, misread={}, label=label, actions=1, prefer=extra)
+    assert [t for _, _, t, *_ in out[:3]] == [0, 0, 1]  # 两张都打在第 1 回合
+    assert [(n, *x) for n, x in enumerate(out) if x[4] != x[5] or x[0] != x[1] or x[2] != x[3]] == []
 
 
 # ---------------------------------------------------------------- 饮料
