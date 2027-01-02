@@ -213,6 +213,69 @@ def test_one_beat_reading_one_too_many_gives_no_turn(monkeypatch):
     assert src.game is None or src.game.env.extra_turns_added == truth.env.extra_turns_added
 
 
+@pytest.mark.sim_master
+@pytest.mark.parametrize("at", [(0,), (2,), (4,), (6,), (4, 5)])
+def test_reading_one_too_few_does_not_shift_the_turn_number(monkeypatch, at):
+    """少读 1 会被直接采信（N352 照旧）：手牌还是引擎推出来的那一手 = 没换回合，不推引擎；读回后回合号、审查日程都不错位。"""
+    probe, *_ = _play_out(monkeypatch)
+    out, _, src = _play_out(monkeypatch, misread={n: probe[n][0] - 1 for n in at})
+    later = out[at[-1] + 3 :]
+    assert later and [(a, c) for a, _, c, *_ in later if a != c] == []
+    assert all(env.turn == turn for *_, env, turn in later)
+    assert src._turn_shift == 0 and src.stats["lost"] == 0
+
+
+@pytest.mark.sim_master
+def test_number_refreshed_one_beat_late_after_the_turn_changed(monkeypatch):
+    """换了回合、数字还是上一回合的（晚一拍刷新）：下一拍读到新数字后接上，引擎自己的回合数和回合表也一致。"""
+    probe, *_ = _play_out(monkeypatch)
+    turns = [n for n in range(1, len(probe)) if probe[n][0] == probe[n - 1][0] - 1]
+    for k in turns[:-1]:
+        out, _, src = _play_out(monkeypatch, misread={k: probe[k][0] + 1})
+        later = out[k + 3 :]
+        assert [(k, a, c) for a, _, c, *_ in later if a != c] == []
+        assert all(env.turn == turn for *_, env, turn in later)
+        assert all(env.rx.limit_turn + env.rx.extra_turn == len(env.turns) for *_, env, _ in later)
+        assert src._turn_shift == 0 and src.stats["lost"] == 0
+
+
+@pytest.mark.sim_master
+@pytest.mark.parametrize("at", [2, 4])
+def test_pushed_turn_is_taken_back(monkeypatch, at):
+    """手牌也对不上（只能按画面重建）时少读 1：引擎被推了一回合，读回后退回去，不当成漏算的追加回合。"""
+    from hiro.sim.track import SimTracker, SyncResult
+
+    probe, *_ = _play_out(monkeypatch)
+    monkeypatch.setattr(SimTracker, "sync", lambda self, screen: SyncResult(None, "hand"))
+    out, truth, src = _play_out(monkeypatch, misread={at: probe[at][0] - 1})
+    later = out[at + 3 :]
+    assert later and [(a, c) for a, _, c, *_ in later if a != c] == []
+    assert all(env.turn == turn for *_, env, turn in later)
+    assert len(out[-1][3].turns) == len(truth.env.turns) and src._turn_shift == 0
+
+
+@pytest.mark.sim_master
+def test_stale_frame_after_adding_two_turns(monkeypatch):
+    """加 2 回合后第一拍还是旧数字：引擎不往后推，下一拍读到新数字当拍采信。"""
+    from gakumas_exam.native_battle import NativeBattle
+
+    real = NativeBattle._apply
+
+    def twice(self, action):
+        before = self.rx.extra_turn
+        real(self, action)
+        if self.rx.extra_turn > before:
+            _add_turns(self, 1)
+
+    monkeypatch.setattr(NativeBattle, "_apply", twice)
+    probe, *_ = _play_out(monkeypatch, prefer=(STAR,))
+    k = next(i for i in range(1, len(probe)) if probe[i][0] >= probe[i - 1][0] + 2)
+    out, _, src = _play_out(monkeypatch, prefer=(STAR,), misread={k: probe[k - 1][0]})
+    assert [(a, b, c) for a, b, c, *_ in out[k + 1 :] if not a == b == c] == []
+    assert all(env.turn == turn for *_, env, turn in out)
+    assert src._turn_shift == 0 and src.stats["lost"] == 0
+
+
 # ---------------------------------------------------------------- 饮料
 def _drinks(*ids):
     return [SimpleNamespace(slot=i, drink_id=d, name=d) for i, d in enumerate(ids)]
@@ -333,8 +396,10 @@ def test_search_resumes_after_the_state_matches_again(adv, caplog):
     assert [_step(adv, engine=7) for _ in range(3)] == [False] * 3
     assert "先不搜" in caplog.text
     caplog.clear()
+    assert not _step(adv, engine=4) and "4" in caplog.text  # 停搜期间写这一步实际差在哪
+    caplog.clear()
     assert [_step(adv), _step(adv), _step(adv)] == [False, True, True]  # 连着两步核对上才恢复
-    assert "恢复" in caplog.text
+    assert "恢复" in caplog.text and "1/2" in caplog.text
 
 
 def test_resume_needs_consecutive_matches(adv):

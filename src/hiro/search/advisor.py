@@ -244,7 +244,8 @@ class SearchAdvisor(BenchAdvisor):
         if self.paused:
             self.matches = 0 if why else self.matches + 1
             if self.matches < RESUME_LIMIT:
-                return self._back(state, memory, previews, legal, self.paused)
+                now = f"这一步：{why}" if why else f"已核对上 {self.matches}/{RESUME_LIMIT} 步"
+                return self._back(state, memory, previews, legal, f"{self.paused}；{now}")
             logger.info("[%s] 连续 %d 步又和画面核对上，恢复搜索", self.label, self.matches)
             self.paused = None
         elif why:

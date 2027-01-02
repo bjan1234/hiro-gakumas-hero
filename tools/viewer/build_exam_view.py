@@ -318,7 +318,7 @@ def build(base: str, traces: Path) -> dict:
 def _restarted(cur: dict, rem, prev_rem, score, seen: list) -> bool:
     """同一标签下剩余回合一下多了 2 以上：是另一场（再挑戦）还是考试中加了回合（12-31 本战 5 → 4+3，一场被拆成两场）。
     再挑戦分数从头来：已经出过结算，或分数比刚才低。加回合分数接着往上，不拆。
-    比最近两次读数都低才算：只比一次低可能是那一次读大了。
+    光是变低不够（少读一位、前面连着读大都会变低）：比最近两次读数都低，并且剩余回合回到开局附近、或分数几乎归零，才算。
     分数读不到、到现在还是 0 分、或只比其中一次低时看不出来，就看剩余回合是不是正好回到开局那么多。"""
     if rem is None or prev_rem is None or rem <= prev_rem + 1:
         return False
@@ -327,7 +327,8 @@ def _restarted(cur: dict, rem, prev_rem, score, seen: list) -> bool:
     if score is not None and seen and seen[-1]:
         if score >= seen[-1]:
             return False
-        if score < min(seen[-2:]):
+        low = min(seen[-2:])
+        if score < low and (abs(rem - (cur["steps"][0]["rem"] or 0)) <= 1 or score * 20 < low):
             return True
     return rem == cur["steps"][0]["rem"]
 
