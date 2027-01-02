@@ -140,7 +140,25 @@ def test_extra_turns_do_not_split_an_exam(tmp_path, beats):
         [(9, 0), (1, 0), {"score": 10}, (9, 0), (8, 60)],  # 上一场一直 0 分，靠结算页分开
         [(9, 0), (3, 0), (9, 0), (8, 60)],  # 0 分就重来
         [(9, 0), (4, 800), (9, None), (8, 60)],  # 新一场第一拍没读到分数
+        [(9, 0), (4, 800), (9, 0), (8, 60)],  # 前一场只读到过一次分数
+        [(9, 0), (5, 800), (4, 900), (7, 0), (6, 60)],  # 新一场开头几步没记到
     ],
 )
 def test_retry_still_splits(tmp_path, beats):
     assert len(_exams(tmp_path, beats)) == 2
+
+
+def test_score_misread_high_does_not_split_on_extra_turns(tmp_path):
+    """01-01 本战 R2：491 读成 4911，之后的正确读数（660…1384）因为「变低」没写进状态；一拍 +2 回合时分数看着从 4911 掉到 1384，
+    一场被拆成 4,911 和 371,989 两条。按每步画面读数比，不拿停在错读上的状态比。"""
+    seg = tmp_path / "job1"
+    seg.mkdir()
+    beats = [(12, 0, 0), (10, 4911, 4911), (11, 4911, 4911), (10, 660, 4911), (9, 1034, 4911), (8, 1384, 4911), (8, None, 4911),
+             (10, 1384, 1384), (1, 220012, 220012)]  # fmt: skip
+    rows = [{"seq": i, "t": float(i), "state": {"page": {"name": "HIF_EXAM"}, "exam_session": {"label": "r2"},
+             "exam": {"remaining_turns": rem, "score": held}},
+             "observation": {"seq": i, "page": {"name": "HIF_EXAM"}, "fields": {"remaining_turns": rem, "score": raw}},
+             "decision": {"action": {"kind": "Skip"}, "source": "x"}} for i, (rem, raw, held) in enumerate(beats, 1)]  # fmt: skip
+    (seg / "steps.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    exams = build_exam_view.build("job1", tmp_path)["exams"]
+    assert [(e["label"], e["final_score"]) for e in exams] == [("r2", 220012)]
