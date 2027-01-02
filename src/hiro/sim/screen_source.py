@@ -735,7 +735,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         """饮料栏按画面（每格都认出时）：合成开局漏认的、中间喝掉的，原来会一直和画面差着（任务 ② 验证 2、01-01 本战 R2）。
         有没认出的格时不动：那一格可能正是引擎里有、画面上没认出的那瓶。"""
         seen = [getattr(d, "drink_id", None) for d in state.drinks or []]
-        if self.drinks_unread or not all(seen) or sorted(env.drinks.values()) == sorted(seen):
+        known = [x for x in seen if x]
+        if self.drinks_unread or len(known) != len(seen) or sorted(env.drinks.values()) == sorted(known):
             return
         rx = getattr(env, "rx", None)
         if rx is not None and hasattr(type(rx), "drinks") and getattr(type(rx).drinks, "__set__", None):

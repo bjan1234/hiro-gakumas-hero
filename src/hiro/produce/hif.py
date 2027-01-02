@@ -4368,6 +4368,7 @@ class HifCore:
                         tail = STOP_TAIL_WAIT if self._declined_why(label) else "已存帧，停止运行，需要补逻辑"
                         self._stop("HIF_EXAM_RESULT", why, tail=tail)
                     device.click(*btn.center)
+                    assert self.rec is not None and self.s is not None
                     self.rec.log("exam_failed", exam=label)
                     self.s.note(f"{label} 未过线，游戏提示重挑战 / 结束培育")
                 else:

@@ -248,9 +248,9 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
                 why = unsafe(t, use_count(t)) or (
                     "点了「回復する」确认框还在" if retried or busy or btn is None else None
                 )
-                if why:
+                if why or btn is None:
                     out["drinks"] = 0
-                    return fail(why, t)
+                    return fail(why or "确认框没有「回復する」", t)
                 click(*btn)
                 retried, deadline = True, clock() + STEP_TIMEOUT
         else:
