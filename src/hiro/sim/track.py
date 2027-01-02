@@ -237,7 +237,7 @@ def shift_turns(env, *, add: int = 0, back: int = 0) -> bool:
     rx = getattr(env, "rx", None)
     if rx is None or not hasattr(rx, "export_json"):
         return False
-    from gakumas_exam import native
+    from gakumas_exam import native  # pyright: ignore[reportMissingImports]
 
     st = json.loads(rx.export_json())  # 回合数没有单独的写入口：整份导出、改完再读回（同 NativeBattle 的序列化）
     st["extra_turn"] += add

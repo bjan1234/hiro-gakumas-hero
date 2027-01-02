@@ -245,6 +245,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
 
     def _mark_level(self) -> None:
         """引擎和画面的剩余回合一致：记下两边各在第几回合，之后引擎少了回合时分得清是多走了还是漏算了追加回合。"""
+        if self.tracker is None:
+            return
         env = self.tracker.game.env
         if self._remaining is not None and self.tracker.screen_remaining(env) == self._remaining:
             self._level_at, self._short = (env.turn, self._turn_no or 0), 0

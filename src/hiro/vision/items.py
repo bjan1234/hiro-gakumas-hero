@@ -169,11 +169,12 @@ def _read_drink_slots(img: MatLike) -> list[dict]:
         if best is None or total > best[0]:
             best = (total, centers, crops, tops)
     _, centers, crops, tops = best
-    weak = [i for i, t in enumerate(tops) if not _sure_drink(t[0][0], t[1][0])]
-    moved = [_crop(img, centers[i][0] - half + DRINK_NUDGE, centers[i][1] - half, DRINK_SIZE) for i in weak]
-    for i, crop, top in zip(weak, moved, lib.match_many(moved) if moved else [], strict=True):
+    for i, ((cx, cy), top) in enumerate(zip(centers, tops, strict=True)):
         if _sure_drink(top[0][0], top[1][0]):
-            crops[i], tops[i] = crop, top
+            continue
+        crop = _crop(img, cx - half + DRINK_NUDGE, cy - half, DRINK_SIZE)
+        if crop is not None and _sure_drink((again := lib.match(crop))[0][0], again[1][0]):
+            crops[i], tops[i] = crop, again
     out = []
     for slot, ((cx, cy), crop, top) in enumerate(zip(centers, crops, tops, strict=True)):
         (score, asset), (second, _) = top
