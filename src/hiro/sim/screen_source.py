@@ -222,7 +222,10 @@ class SimScreenExamStateSource(ScreenExamStateSource):
             return
         self._align_turns(state, memory)
         self._public_turns(None)
-        idle, turn = self.tracker.pending is None, self.tracker.game.env.turn
+        tracker = self.tracker
+        if tracker is None:
+            return
+        idle, turn = tracker.pending is None, tracker.game.env.turn
         r = self.tracker.sync(screen)
         if r.game is None:
             r = self._same_hand(screen) or r
