@@ -1094,7 +1094,7 @@ def _prepare_page_after_takeover(rt, mode: str) -> int | str | None:
             and _ap_dialog(f) is not None
             and (b := _ap_dialog_close(f)) is not None
         ):
-            logger.info("暂停 / 接管后停在 AP 补充的弹窗里：点 %s 退回开始确认页重做", b)
+            logger.info("暂停 / 接管后停在 AP 补充的弹窗里：点 %s 退回开始确认页重做", b)  # 不算降级
             rt.device.tap(*b)
             cancelled = t0 = rt.clock()  # 可能叠着三层，每退一层重新等
             ap_closed += 1
