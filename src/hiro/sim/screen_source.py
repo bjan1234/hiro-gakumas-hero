@@ -284,7 +284,9 @@ class SimScreenExamStateSource(ScreenExamStateSource):
             self._resume_turn = None
             return
         game, pending = tracker.game, tracker.pending
-        if (pending or {}).get("kind") != "play" or game.env.actions > 1 or not any(c.available for c in state.hand):
+        if pending is None or pending.get("kind") != "play" or game.env.actions > 1:
+            return
+        if not any(c.available for c in state.hand):
             return
         attr = ATTR_LESSON.get(state.attr or "")
         if attr and attr != game.env.turns[self._resume_turn].get("lesson"):
