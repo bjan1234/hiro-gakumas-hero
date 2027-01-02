@@ -72,23 +72,23 @@ def test_turn_evidence_is_for_the_last_action_only():
 
 
 # ---------------------------------------------------------------- 引擎跟踪（画面 = 模拟器自己打的一局）
-def _truth(drinks=()):
+def _truth(drinks=(), label="r1"):
     from hiro.brain.battle import BattleBrain
     from hiro.sim import interval as iv
     from hiro.sim import resource as rv
     from hiro.sim.env import SimGame
 
     deck = list(rv.REFERENCE_DECK)
-    setup, _ = rv.setup_for("r1", deck=deck, drinks=list(drinks), hp=30, max_hp=33, permil=None)
-    game = SimGame(iv._env(setup, seed=7), "r1", CAMPUS_HIRO)
-    game.memory = BattleBrain(CAMPUS_HIRO, None).new_memory("r1")
+    setup, _ = rv.setup_for(label, deck=deck, drinks=list(drinks), hp=30, max_hp=33, permil=None)
+    game = SimGame(iv._env(setup, seed=7), label, CAMPUS_HIRO)
+    game.memory = BattleBrain(CAMPUS_HIRO, None).new_memory(label)
     return deck, game
 
 
 LESSONS = {"vocal": "Vo", "dance": "Da", "visual": "Vi"}
 
 
-def _source(deck, truth):
+def _source(deck, truth, label="r1"):
     from hiro.sim.screen_source import SimScreenExamStateSource
 
     produce = {"deck": [{"card_id": c, "upgrade": u} for c, u in deck]}
@@ -97,7 +97,7 @@ def _source(deck, truth):
         state=SimpleNamespace(produce=produce, exam=exam, conflicts=[]), notes=[], note=lambda t: None
     )
     src = SimScreenExamStateSource()
-    src.begin({"exam": "r1", "profile": CAMPUS_HIRO, "session": ses})
+    src.begin({"exam": label, "profile": CAMPUS_HIRO, "session": ses})
     return src
 
 
@@ -276,22 +276,66 @@ def test_stale_frame_after_adding_two_turns(monkeypatch):
     assert src._turn_shift == 0 and src.stats["lost"] == 0
 
 
+def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3):
+    """第 1 回合能打 actions 张；打完第 1 张后加 add 回合，第 crash 拍前崩溃（记忆存盘再读回，引擎重建）。misread = {崩溃后第几拍: 差几}。
+    返回崩溃后每拍 (真实剩余, 引擎剩余, 真实回合下标, 引擎对应的回合下标)；引擎下标 None = 没有局面或日程对不齐。"""
+    from hiro.sim.screen_source import SimScreenExamStateSource
+
+    monkeypatch.setattr(exam_state, "screen_fields", lambda raw, session=None, img=None: dict(raw))
+    new_game = SimScreenExamStateSource._new_game
+
+    def more_actions(self, setup, memory):
+        game = new_game(self, setup, memory)
+        game.env.actions = actions
+        return game
+
+    monkeypatch.setattr(SimScreenExamStateSource, "_new_game", more_actions)
+    deck, truth = _truth(label=label)
+    truth.env.actions = actions
+    src, mem, out = _source(deck, truth, label), ExamMemory(exam=label, max_hp=33), []
+    for n in range(crash + beats):
+        if n == 1 and add:
+            _add_turns(truth.env, add)
+            mem.turn_added = True
+        if n == crash:
+            src, mem = _source(deck, truth, label), ExamMemory.from_dict(json.loads(json.dumps(mem.to_dict())))
+        real = truth.state()
+        assert real.hand and not truth.ended
+        left, off = _left(truth.env), misread.get(n - crash, 0)
+        pill = max(0, (add if n >= 1 else 0) + off)
+        raw = {"remaining_turns": left + off, "hp": real.hp, "genki": real.genki, "motivation": real.motivation, "score": real.score,
+               "impression": real.impression, "attr": LESSONS[truth.env.turns[truth.env.turn]["lesson"]],
+               "hand": [c.to_dict() for c in real.hand], "drinks": []}  # fmt: skip
+        fr = SimpleNamespace(raw=raw, img=None, cards=[SimpleNamespace(card=None, available=c.available) for c in real.hand], drinks=[],
+                             remaining=left + off - pill, remaining_total=left + off, extra_turns=pill, hp=real.hp, genki=real.genki, hand=None)  # fmt: skip
+        src.read(fr, mem)
+        if n >= crash:
+            env = src.game.env if src.game is not None else None
+            at = None if env is None or src._turn_shift is None else env.turn + src._turn_shift
+            out.append((left, env and _left(env), truth.env.turn, at))
+        act = next((a for a in real.legal_actions() if a.startswith("play:")), "skip")
+        if act == "skip":
+            mem.record_skip()
+            truth.step({"kind": "end_turn"})
+        else:
+            k = int(act.split(":")[1])
+            mem.record_play(real.hand[k], hp_before=real.hp, profile=None)
+            truth.step({"kind": "play", "id": truth._hand[k]})
+        src.executed(Action.from_legal(act), None)
+    return out
+
+
 @pytest.mark.sim_master
-@pytest.mark.parametrize("turn", [1, 2])
-def test_reentry_makes_up_added_turns_on_the_first_frame(turn):
-    """第 1 回合里加过 2 回合后崩溃续跑：新引擎里没有这 2 回合，第一帧就补上，回合号不错位。"""
-    deck, truth = _truth()
-    _add_turns(truth.env, 2)
-    src, mem = _source(deck, truth), ExamMemory(exam="r1", max_hp=33, turn=turn)
-    mem.history = ["x"]
-    if turn == 2:
-        truth.step({"kind": "end_turn"})
-    state = truth.state()
-    state.remaining_turns = _left(truth.env)
-    src._sync(state, mem)
-    assert src.game is not None
-    env = src.game.env
-    assert (_left(env), env.turn + src._turn_shift) == (_left(truth.env), truth.env.turn)
+@pytest.mark.parametrize("label", ["r1", "r2"])
+@pytest.mark.parametrize("misread", [{}, {0: 1}, {0: -1}, {1: 1}, {1: -1}], ids=str)
+@pytest.mark.parametrize("crash", [1, 2, 3, 5])
+@pytest.mark.parametrize("add", [0, 1, 2])
+def test_resume_keeps_the_turn_number(monkeypatch, add, crash, misread, label):
+    """打过牌后崩溃续跑（第 1 回合里 / 之后），头两拍各读错 1：之后剩余回合、回合号都对，日程不作废。"""
+    out = _resume(monkeypatch, add=add, crash=crash, misread=misread, label=label)
+    later = out[max(misread, default=-1) + 3 :] if misread else out
+    assert len(later) >= 4
+    assert [(a, b, t, at) for a, b, t, at in later if a != b or t != at] == [], out
 
 
 # ---------------------------------------------------------------- 饮料

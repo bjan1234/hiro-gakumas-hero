@@ -233,7 +233,7 @@ def set_turn_attrs(env, bonus: dict, attrs: dict[int, str], *, public: bool = Tr
 
 
 def shift_turns(env, *, add: int = 0, back: int = 0) -> bool:
-    """引擎剩余回合比画面少时补回来：add = 漏算的追加回合（加在末尾）；back = 多走了几回合，回合号退回去。没有原生后端时不动，返回 False。"""
+    """引擎剩余回合比画面少时补回来：add = 漏算的追加回合（加在末尾；负数 = 撤掉刚才多补的）；back = 多走了几回合，回合号退回去。没有原生后端时不动，返回 False。"""
     rx = getattr(env, "rx", None)
     if rx is None or not hasattr(rx, "export_json"):
         return False
@@ -244,6 +244,9 @@ def shift_turns(env, *, add: int = 0, back: int = 0) -> bool:
     st["current_turn"] -= back
     st["remain_turn"] += add + back
     env.rx = native._rs.Exam(native.master_path(env.master), json.dumps(st))
+    if add < 0:  # 引擎外面那份回合表只会自己变长，不会变短
+        del env.turns[add:]
+        env.rx.turn_types = list(env.rx.turn_types)[:add]
     env._sync_turns()
     return True
 
