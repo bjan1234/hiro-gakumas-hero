@@ -121,6 +121,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         self._added_now = 0  # 上一次核对时补了几个追加回合：下一拍读小、手牌没变，就是补多了
         self._turn_added = False  # 刚执行的动作写着ターン追加
         self._waiting = False  # 上一拍只有剩余回合比画面多、手牌还是引擎推出来的那一手：没推引擎，等这一拍确认
+        self._resume_turn: int | None = None  # 接着打的那一回合（引擎回合下标）：这一回合还能打几张，引擎不知道
         self._align_short = 0  # 对齐日程那一拍引擎少几回合：补上时日程的错位要减掉
 
     # ---------------------------------------------------------------- 生命周期
@@ -230,6 +231,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         tracker = self.tracker
         if tracker is None:
             return
+        if self._resume_turn is not None:
+            self._keep_turn(screen, state)
         idle, turn = tracker.pending is None, tracker.game.env.turn
         r = self.tracker.sync(screen)
         if r.game is None:
@@ -266,6 +269,31 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         self._public_turns(state)
         self.stats["rebuilt"] += 1
         logger.info("模拟器跟踪：%s 对不上（%s），按画面重建（%s）", self.label, r.reason, note)
+
+    def _keep_turn(self, screen, state) -> None:
+        """接着打的那一回合：崩溃前多出来的行动次数引擎不知道，打一张就以为行动用完、自己换了回合，这时剩余回合再读错 1，回合号就分不清了。
+        多给一次行动重推，手牌正好是画面这一手、还有能打的牌、回合属性也没变 = 没换回合，就从多给一次行动的局面推。"""
+        from dataclasses import replace
+
+        from hiro.sim.env import clone
+        from hiro.sim.policies import ATTR_LESSON
+
+        tracker = self.tracker
+        if tracker is None or tracker.game.env.turn != self._resume_turn:
+            self._resume_turn = None
+            return
+        game, pending = tracker.game, tracker.pending
+        if (pending or {}).get("kind") != "play" or game.env.actions > 1 or not any(c.available for c in state.hand):
+            return
+        attr = ATTR_LESSON.get(state.attr or "")
+        if attr and attr != game.env.turns[self._resume_turn].get("lesson"):
+            return
+        more = clone(game.env)
+        more.actions = more.actions + 1
+        tracker.game = given = game.moved(more)
+        r = tracker.sync(replace(screen, remaining=None))
+        same = r.game is not None and r.game.env.turn == self._resume_turn
+        tracker.game, tracker.pending = given if same else game, pending
 
     def _same_hand(self, screen):
         """画面剩余回合比引擎少，别的（手牌、数值）都和引擎推出来的一样：真换了回合手牌会重抽，所以是这一拍少读了、或加回合后
@@ -427,6 +455,7 @@ class SimScreenExamStateSource(ScreenExamStateSource):
         if self._before is not None and self._anchor(*self._before):
             # 接着打：引擎先对到崩溃前的局面，这一帧就和平常一拍一样核对，读错 1 也照平常的办法等一拍 / 退回
             self._turn_shift, self._level_at = 0, (self.tracker.game.env.turn, self._before[0])
+            self._resume_turn = self.tracker.game.env.turn
         logger.info("模拟器跟踪：%s 合成开局（牌组 %d 张、饮料 %s、体力 %s/%s%s）", self.label, len(deck), drinks, state.hp, max_hp,
                     "；" + "、".join(notes) if notes else "")  # fmt: skip
         return True
@@ -687,7 +716,8 @@ class SimScreenExamStateSource(ScreenExamStateSource):
             add = short - back
             if not shift_turns(env, add=add, back=back):
                 return env
-        self._short, self._added_now = 0, add
+        # 又补又退的是「漏算了加回合、这一拍其实已经换了回合」：下一拍读小是真的换了，不能撤
+        self._short, self._added_now = 0, 0 if back else add
         if self._turn_shift and self._align_short and add:
             fix = min(add, self._align_short)  # 对齐日程时引擎就少的回合：日程错位里已经算过一次
             self._turn_shift, self._align_short = self._turn_shift - fix, self._align_short - fix

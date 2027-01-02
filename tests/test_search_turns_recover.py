@@ -276,9 +276,29 @@ def test_stale_frame_after_adding_two_turns(monkeypatch):
     assert src._turn_shift == 0 and src.stats["lost"] == 0
 
 
-def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3):
+@pytest.mark.sim_master
+def test_real_added_turn_is_not_taken_back(monkeypatch):
+    """引擎漏算的加回合正在等确认，下一拍换了回合、数字晚一拍才刷新：再下一拍读小是真的换了回合，不撤刚补的。"""
+    probe, *_ = _play_out(monkeypatch)
+    turns = [n for n in range(1, len(probe)) if probe[n][4] != probe[n - 1][4]]
+    ks = [k for k in turns[1:-2] if k - 1 not in turns]  # 加回合和换回合在同一拍时剩余回合不变，画面上分不清
+    assert len(ks) >= 3
+    for k in ks:
+
+        def hidden(n, truth, at=k - 1):
+            if n == at:
+                _add_turns(truth.env, 1)
+
+        out, _, src = _play_out(monkeypatch, before=hidden, misread={k: probe[k][0] + 2})
+        later = out[k + 3 :]
+        assert [(k, a, c) for a, _, c, *_ in later if a != c] == []
+        assert all(env.turn == turn for *_, env, turn in later), k
+        assert src._turn_shift == 0
+
+
+def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3, known=True):
     """第 1 回合能打 actions 张；打完第 1 张后加 add 回合，第 crash 拍前崩溃（记忆存盘再读回，引擎重建）。misread = {崩溃后第几拍: 差几}。
-    返回崩溃后每拍 (真实剩余, 引擎剩余, 真实回合下标, 引擎对应的回合下标)；引擎下标 None = 没有局面或日程对不齐。"""
+    known：续跑后重建的引擎也知道能打 actions 张；实机不知道，只有基础 1 张。返回崩溃后每拍 (真实剩余, 引擎剩余, 真实回合下标, 引擎对应的回合下标)；引擎下标 None = 没有局面或日程对不齐。"""
     from hiro.sim.screen_source import SimScreenExamStateSource
 
     monkeypatch.setattr(exam_state, "screen_fields", lambda raw, session=None, img=None: dict(raw))
@@ -286,9 +306,11 @@ def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3)
 
     def more_actions(self, setup, memory):
         game = new_game(self, setup, memory)
-        game.env.actions = actions
+        if known or not resumed:
+            game.env.actions = actions
         return game
 
+    resumed = False
     monkeypatch.setattr(SimScreenExamStateSource, "_new_game", more_actions)
     deck, truth = _truth(label=label)
     truth.env.actions = actions
@@ -298,6 +320,7 @@ def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3)
             _add_turns(truth.env, add)
             mem.turn_added = True
         if n == crash:
+            resumed = True
             src, mem = _source(deck, truth, label), ExamMemory.from_dict(json.loads(json.dumps(mem.to_dict())))
         real = truth.state()
         assert real.hand and not truth.ended
@@ -326,13 +349,14 @@ def _resume(monkeypatch, *, add, crash, misread, label="r1", beats=9, actions=3)
 
 
 @pytest.mark.sim_master
+@pytest.mark.parametrize("known", [True, False], ids=["known", "one"])
 @pytest.mark.parametrize("label", ["r1", "r2"])
 @pytest.mark.parametrize("misread", [{}, {0: 1}, {0: -1}, {1: 1}, {1: -1}], ids=str)
 @pytest.mark.parametrize("crash", [1, 2, 3, 5])
 @pytest.mark.parametrize("add", [0, 1, 2])
-def test_resume_keeps_the_turn_number(monkeypatch, add, crash, misread, label):
+def test_resume_keeps_the_turn_number(monkeypatch, add, crash, misread, label, known):
     """打过牌后崩溃续跑（第 1 回合里 / 之后），头两拍各读错 1：之后剩余回合、回合号都对，日程不作废。"""
-    out = _resume(monkeypatch, add=add, crash=crash, misread=misread, label=label)
+    out = _resume(monkeypatch, add=add, crash=crash, misread=misread, label=label, known=known)
     later = out[max(misread, default=-1) + 3 :] if misread else out
     assert len(later) >= 4
     assert [(a, b, t, at) for a, b, t, at in later if a != b or t != at] == [], out
