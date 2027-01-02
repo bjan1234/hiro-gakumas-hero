@@ -167,10 +167,16 @@ def refill(shoot: Callable, click: Callable[[int, int], None], ocr: Callable, *,
     if btn is None:
         return fail("AP不足弹窗没有「回復する」", t)
 
+    def short_button(t):
+        """「AP不足」框的「回復する」。重试的那一帧也要核：还是这个框、整屏没有ジュエル（用户可能自己点开了ジュエル的确认框）、列表没开。"""
+        if shortfall(t) is None or any(JEWEL in s or "AP回復" in s or "消費" in s for s, _, _ in t):
+            return None
+        return _lowest(t, "回復する")
+
     # 2. AP回復 列表 → APドリンク 的「使う」
     t = click_until(
         t,
-        lambda t: None if any(s == "AP回復" for s, _, _ in t) else _lowest(t, "回復する"),
+        short_button,
         lambda t: drink_use_button(t) is not None,
     )
     if t is None:

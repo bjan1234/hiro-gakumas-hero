@@ -203,6 +203,7 @@ def test_formation_env_applies_plan(tmp_path, monkeypatch):
         ("MEMORY_CARDS", ()),
         ("ACTIVE_PLAN", None),
         ("PLAN_MAIN_ATTR", None),
+        ("PLAN_MODE", None),
         ("_FROM_PLAN", {}),
     ):
         monkeypatch.setattr(formation_env, k, v)  # 相当于没设 HIRO_SUPPORT_SET / HIRO_MEMORY_SET / HIRO_MEMORY_CARDS

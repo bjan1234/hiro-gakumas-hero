@@ -200,8 +200,59 @@ def test_user_started_during_takeover_hands_over_to_main_loop(world, monkeypatch
         raise TakeoverInterrupted
 
     monkeypatch.setattr(ap_refill, "refill", refill)
+    monkeypatch.setattr(opening, "_loading_beat", lambda f: f.state == "loading")
     assert opening.prepare(rt, "main", idol="x") is True
     assert g.started == 0 and len(g.taps) == 1
+
+
+def test_takeover_ending_on_another_page_still_stops(world, monkeypatch):
+    """接管后停在商店之类的页：没看到读取画面，不当成本战已经开始。"""
+    g, rt = world()
+
+    def refill(*a, **k):
+        g.state = "loading"
+        raise TakeoverInterrupted
+
+    monkeypatch.setattr(ap_refill, "refill", refill)
+    monkeypatch.setattr(opening, "_loading_beat", lambda f: False)
+    with pytest.raises(ResumeBlocked, match="无法继续开局"):
+        opening.prepare(rt, "main", idol="x")
+    assert g.now < 30
+
+
+def test_retry_never_confirms_a_jewel_box_opened_by_the_user(world):
+    """点了「AP不足」的「回復する」后用户自己点开了ジュエル的确认框：重试不能点它的「回復する」。"""
+    g, rt = world()
+    WORDS["jewel_box"] = [
+        ("ジュエルを消費して、APを回復しますか?", 355, 677),
+        ("キャンセル", *CANCEL),
+        ("回復する", *REFILL),
+    ]
+    tap = g.tap
+
+    def user_opens(x, y):
+        was = g.state
+        tap(x, y)
+        if (was, x, y) == ("short", *REFILL):
+            g.state = "jewel_box"
+        elif (was, x, y) == ("jewel_box", *CANCEL):
+            g.state = "page"
+
+    rt.raw_device.tap = user_opens
+    try:
+        with pytest.raises(ResumeBlocked, match="没补上"):
+            opening.prepare(rt, "main", idol="x")
+    finally:
+        del WORDS["jewel_box"]
+    assert ("jewel_box", *REFILL) not in g.taps and g.started == 0
+
+
+def test_closing_dialogs_has_a_total_limit_while_connecting(world):
+    g, rt = world()
+    g.state = "connecting"
+    with pytest.raises(ResumeBlocked, match="还没关掉"):
+        opening._close_ap_dialogs(rt)
+    assert g.taps == [] and g.now < 60
 
 
 def test_user_drinks_while_program_waits(world, monkeypatch):

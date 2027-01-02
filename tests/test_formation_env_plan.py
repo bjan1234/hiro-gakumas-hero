@@ -26,6 +26,7 @@ def _reset_env(monkeypatch, *, support_set=None, memory_set=None, memory_cards=(
         ("MEMORY_CARDS", memory_cards),
         ("ACTIVE_PLAN", None),
         ("PLAN_MAIN_ATTR", None),
+        ("PLAN_MODE", None),
         ("_FROM_PLAN", {}),  # 新进程：还没从方案带过号
     ):
         monkeypatch.setattr(formation_env, k, v)
@@ -215,3 +216,27 @@ def test_chained_finals_keeps_the_players_own_sets():
     p = {"idol": IDOL, "then_main": True, "support_set": 20, "memory_set": 20}
     out = jobs.chain_main_params("hif", p, 0, "done")
     assert out is not None and (out["support_set"], out["memory_set"]) == (20, 20)
+
+
+@pytest.mark.parametrize("want", ["Vi", None])
+def test_hajime_keeps_the_plan_main_attr_only_from_a_hajime_plan(monkeypatch, tmp_path, want):
+    """初：两侧都是玩家选的号，主属性仍取给初出的方案；给别的模式出的方案不拿来用。"""
+    from hiro.brain import guides
+    from hiro.runtime import hajime
+    from hiro.state.modes import HAJIME, MODES
+
+    mode = next(m for m, i in MODES.items() if (i.family == HAJIME) == (want is not None))
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps({**_plan(), "mode": mode, "main_attr": "Vi"}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("hiro.contracts.trace.TRACES", tmp_path / "traces")
+    monkeypatch.setenv("HIRO_FORMATION_PLAN", str(path))
+    monkeypatch.setattr(guides, "refresh_if_stale", lambda: None)
+    monkeypatch.setattr("hiro.brain.formation_plan.default_main", lambda idol, mode: None)
+    monkeypatch.setattr("hiro.devices.open_device", lambda: (_ for _ in ()).throw(RuntimeError("stop-after-plan")))
+    _reset_env(monkeypatch)
+    args = NS(idol=IDOL, command="new", support_set=20, memory_set=20, difficulty="regular", main_attr=None, final_rank=None,
+              no_llm=True, llm=None, trace=None, out=str(tmp_path / "out"))  # fmt: skip
+    with pytest.raises(RuntimeError, match="stop-after-plan"):
+        hajime.run(args)
+    assert args.main_attr == want

@@ -22,7 +22,7 @@ from contextlib import nullcontext
 
 from hiro.loop.errors import ResumeBlocked
 from hiro.runtime import nav
-from hiro.runtime.loop import TakeoverInterrupted
+from hiro.runtime.loop import TakeoverInterrupted, _loading_beat
 from hiro.vision import textnorm
 from hiro.vision.ocr import screen_texts
 from hiro.vision.ui_templates import box, point
@@ -1169,9 +1169,9 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
                     return True
                 raise ResumeBlocked("暂停或接管后培育已开始，请改用 resume 继续") from None
             if step is None:
-                if ap.get("pressed") and not nav.at_home(rt.screen.shot()):
-                    # 点过开始、接管期间用户自己处理完弹窗又点了开始：多半在读取 / 播开场剧情，这些页主循环认得
-                    logger.warning("本战开局：点过开始后被接管，现在不在开始确认页，当作本战已经开始，交给主循环")
+                if ap.get("pressed") and _loading_beat(rt.screen.shot()):
+                    # 点过开始、接管期间用户自己处理完弹窗又点了开始：看到读取画面才算（别的页不算，可能去了商店）
+                    logger.warning("本战开局：点过开始后被接管，现在在读取，当作本战已经开始，交给主循环")
                     return True
                 raise ResumeBlocked("暂停或接管后不在开局编成或开始确认页，无法继续开局") from None
             if isinstance(step, int):  # "finals_start"：起步不变，再走一遍会认出开始确认页
@@ -1181,6 +1181,7 @@ def prepare(rt, mode: str, *, idol: str, support_set: int | None = None, memory_
 FINALS_ROUNDS = 4  # 点完又回到开始确认页（补了 AP / 用户自己喝了药 / 关了框）最多重点几轮，再多就停
 FINALS_BACK_S = 3.0  # 离开过的开始确认页又连续看到这么久才算回来了（框淡出、等通信时它也会露出来，太快会重复开局）
 AP_DIALOG_WAIT_S = 120.0  # 用户自己在喝药（AP回復 列表 / 确认框开着）或开始确认页一直在通信：最多等这么久
+AP_CLOSE_MAX_S = 45.0  # 关这些弹窗总共最多花这么久
 AP_LEFT_S = 2.0  # refill 之后弹窗还留着这么久就动手关（每关一层重新算）
 AP_CLOSE_TAPS = 6  # 接管后退出 AP 补充的弹窗最多点几下
 
@@ -1203,19 +1204,24 @@ def _ap_dialog_close(f) -> tuple[int, int] | None:
 def _close_ap_dialogs(rt) -> None:
     """refill 之后等 AP 补充的弹窗全关掉：一般喝完自己关；AP_LEFT_S 秒后还留着（没补上、点击丢了）就从最上层一层层关。
     关不掉就停。不留给 _confirm_assist_start：那边把开着的弹窗当成用户在喝药，会等很久。"""
-    since, taps = rt.clock(), 0
+    t0 = since = rt.clock()
+    taps, prev = 0, None
     while True:
-        f = rt.screen.shot()
-        if _ap_dialog(f) is None:
-            return
-        busy = any("CONNECTING" in t.text.upper() for t in f.texts)
-        if rt.clock() - since >= (AP_LEFT_S if not busy else AP_DIALOG_WAIT_S):
-            if taps >= AP_CLOSE_TAPS:
-                raise ResumeBlocked(f"AP 补充的弹窗点了 {taps} 次关不掉，停下")
-            if (b := _ap_dialog_close(f)) is not None:
+        f, done = rt.tick()  # 通信エラー 之类的框由中断层处理
+        if done is None:
+            if _ap_dialog(f) is None:
+                return
+            b = _ap_dialog_close(f)
+            if any("CONNECTING" in t.text.upper() for t in f.texts):
+                since, b = rt.clock(), None
+            # 列表自己关掉时在往下滑，按钮会滑到下面那页的开始按钮上：两次看到停在同一处才点
+            still = b is not None and prev is not None and max(abs(b[0] - prev[0]), abs(b[1] - prev[1])) <= 6
+            prev = b
+            if b is not None and still and rt.clock() - since >= AP_LEFT_S and taps < AP_CLOSE_TAPS:
                 rt.device.tap(*b)
-            taps += 1
-            since = rt.clock()
+                taps, since, prev = taps + 1, rt.clock(), None
+        if rt.clock() - t0 >= AP_CLOSE_MAX_S:
+            raise ResumeBlocked(f"AP 补充的弹窗点了 {taps} 次、等了 {AP_CLOSE_MAX_S:.0f} 秒还没关掉，停下")
         rt.sleep(0.5)
 
 
